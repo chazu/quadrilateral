@@ -3155,3 +3155,38 @@ void test_size_rule_next_to_a_model(void)
         qi_free(ir);
     }
 }
+
+/* quad-4tl: a net flow of terms of very different scales. A tap of a kind with the scale -18 and the value 0, and
+ * the leak that saturates. Before, the sum took the scale -18, 10 m^3/s did not fit, the net flow had no bound,
+ * and the size rule gave no limit: the tank went to -199.5 m^3 (from 100 m^3 with 10 m^3/s) and to -2.0 m^3
+ * (from 1 m^3 with a tap of the scale -24). The scale of the sum now comes from the flows at the start. One stop
+ * only: a stop limits a step. */
+void test_size_rule_with_a_tap_of_a_fine_scale(void)
+{
+    static const struct { int scale; const char *start; int until; } cases[2] = {
+        { -18, "volume: 100m^3, half: 0.1m^3, most: 10m^3/s", 30 },
+        { -24, "volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s", 300 },
+    };
+    for (int c = 0; c < 2; c++) {
+        char text[2000];
+        snprintf(text, sizeof text,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "%%coarse: { dimension: \"m^3/s\", scale: %d }\n"
+                 "#Tank: #Phenomenon & { volume: %%volume, half: %%length*%%length*%%length, most: %%volume / %%time,\n"
+                 "  inflow: %%coarse, outflow: %%volume / %%time, speed: .outflow == .most * .volume / (.volume + .half),\n"
+                 "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "tank: #Tank & { %s, inflow: 0m^3/s }\n",
+                 cases[c].scale, cases[c].start);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, (int64_t) cases[c].until * SEC));
+            CHECK(stock(w, "tank.volume") >= -1 && stock(w, "tank.volume") < 1000);   /* one quantum below zero at most */
+            CHECK(qw_boundaries(w) < 20000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}

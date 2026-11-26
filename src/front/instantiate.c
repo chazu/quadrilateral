@@ -86,7 +86,7 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
             const QiGain *gn = &ku->gains[r];
             static const uint32_t kinds[] = { [QI_GAIN_LOOP] = QK_GAIN_LOOP, [QI_GAIN_RATE] = QK_GAIN_RATE, [QI_GAIN_FLOW] = QK_GAIN_FLOW,
                                               [QI_GAIN_LEVEL] = QK_GAIN_LEVEL, [QI_GAIN_NET] = QK_GAIN_NET,
-                                              [QI_GAIN_TOL] = QK_GAIN_TOL };
+                                              [QI_GAIN_TOL] = QK_GAIN_TOL, [QI_GAIN_OWN] = QK_GAIN_OWN };
             gains[r] = (QkRateGain) { kinds[gn->kind], gn->loop == QI_NONE ? QK_NONE : gn->loop, QK_NONE, QK_NONE, QK_NONE,
                                       gn->transfer == QI_NONE ? QK_NONE : gn->transfer, gn->minus };
             for (int end = 0; end < 2 && gn->kind == QI_GAIN_LOOP; end++) {
@@ -106,7 +106,7 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
                 else gains[r].row = at;
             }
             /* the value of a stock and the net flow on it: the number of the stock in its loop, from a gain */
-            if (gn->kind == QI_GAIN_LEVEL || gn->kind == QI_GAIN_NET)
+            if (gn->kind == QI_GAIN_LEVEL || gn->kind == QI_GAIN_NET || gn->kind == QI_GAIN_OWN)
                 for (uint32_t s = 0, num = 0; s < nstocks; s++)
                     if (loop[s] == gn->loop) {
                         if (stock[s] == gn->row) gains[r].row = num;

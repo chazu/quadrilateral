@@ -157,6 +157,9 @@ char *qi_text(const QIr *ir)
                     qf_buf_printf(&b, "    loop %u: the rate %s\n", gn->loop, cell_path(ir, gn->cell));
                 else if (gn->kind == QI_GAIN_LEVEL)
                     qf_buf_printf(&b, "    loop %u: the value of %s, %s\n", gn->loop, cell_path(ir, gn->row), cell_path(ir, gn->cell));
+                else if (gn->kind == QI_GAIN_OWN)
+                    qf_buf_printf(&b, "    loop %u: the transfer %s on %s%s\n", gn->loop, k->transfers[gn->transfer].name,
+                                  cell_path(ir, gn->row), gn->minus ? ", minus" : "");
                 else if (gn->kind == QI_GAIN_NET)
                     qf_buf_printf(&b, "    loop %u: the net flow on %s, %s\n", gn->loop, cell_path(ir, gn->row), cell_path(ir, gn->cell));
                 else if (gn->kind == QI_GAIN_TOL)

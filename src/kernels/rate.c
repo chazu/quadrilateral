@@ -19,8 +19,13 @@ typedef struct { uint32_t slot, row, column; bool minus; } LoopGain;
 typedef struct { uint32_t gain0, ngain, rate0, nrate, size0, nsize, tol0, ntol, n, s0; } Loop;
 
 /* The size rule for one stock of a loop: the slot with the value of the
- * stock, and the slot with the net flow on it. */
-typedef struct { uint32_t row, level, net; } Size;
+ * stock, the slot with the net flow on it, and `nmine` transfers of this
+ * kernel on the stock from `mine0` in Gen.mines. */
+typedef struct { uint32_t row, level, net, mine0, nmine; } Size;
+
+/* A transfer of this kernel on the stock of a size rule. minus: it takes
+ * from the stock. */
+typedef struct { uint32_t transfer; bool minus; } Mine;
 
 typedef struct {
     QkKernel        k;          /* first, so that a QkKernel pointer is a Gen pointer */
@@ -32,7 +37,8 @@ typedef struct {
     LoopGain       *lgains;     /* the gains of the loops, in the order of the loops */
     uint32_t        nlgains;
     uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
-    Size           *sizes;      /* the size rules of the loops, in the order of the loops */
+    Size           *sizes;
+    Mine           *mines;      /* the transfers of the kernel on the stocks of the size rules, in their order */      /* the size rules of the loops, in the order of the loops */
     uint32_t       *ltols;      /* the tolerance slots of the loops, in the order of the loops */
     uint32_t        most;       /* the largest count of stocks of a loop */
     uint32_t       *at0, *at;   /* the gains of each stock of each loop (see Loop) */
@@ -506,23 +512,74 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
 
 /* The longest step by the size rule for one stock, in ticks, or QK_NO_TIME
  * for no limit. */
+/* The flows of the kernel on the stock of the size rule sz, added with their
+ * signs: x × 10^-low quanta of the stock for each tick, in *x and *low.
+ * False if a rate or a ratio has no bound, or if the sum does not fit: the
+ * caller then takes the shortest step, one tick. */
+static bool mine_flow(QkInstance *inst, QkCall *call, const Size *sz, km_i128 *x, int *low)
+{
+    const QkHost *h = inst->host;
+    const Gen *g = inst->g;
+    *x = 0;
+    *low = INT32_MAX;
+    for (uint32_t i = 0; i < sz->nmine; i++) {
+        const uint32_t t = g->mines[sz->mine0 + i].transfer;
+        int e = g->slots[g->uses[t].rate].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+        if (g->uses[t].ratio != QK_NONE) e += g->slots[g->uses[t].ratio].scale;
+        if (e < *low) *low = e;
+    }
+    for (uint32_t i = 0; i < sz->nmine; i++) {
+        const Mine *m = &g->mines[sz->mine0 + i];
+        const uint32_t t = m->transfer;
+        QInterval rv = h->read(call, g->uses[t].rate);
+        if (rv.lo == Q_NINF || rv.hi == Q_INF) return false;
+        km_i128 f = km_mid(rv);
+        int e = g->slots[g->uses[t].rate].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+        if (g->uses[t].ratio != QK_NONE) {
+            QInterval q = h->read(call, g->uses[t].ratio);
+            if (q.lo == Q_NINF || q.hi == Q_INF) return false;
+            f *= km_mid(q);                                          /* two int64 values: it fits */
+            e += g->slots[g->uses[t].ratio].scale;
+        }
+        const int d = e - *low;
+        if (!f) continue;
+        if (d > 36 || km_abs(f) > KM_I128_MAX / 8 / km_pow10(d)) return false;
+        *x += (m->minus ? -f : f) * km_pow10(d);
+        if (km_abs(*x) > KM_I128_MAX / 8) return false;
+    }
+    return true;
+}
+
 static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
 {
     const QkHost *h = inst->host;
     const Gen *g = inst->g;
     QInterval v = h->read(call, sz->level), nv = h->read(call, sz->net);
-    if (v.lo == Q_NINF || v.hi == Q_INF || nv.lo == Q_NINF || nv.hi == Q_INF) return QK_NO_TIME;
-    /* A net flow whose range has zero in it is zero for the rule: the stock is at its balance within the
-     * rounding of the rates. Near an empty tank the rounding of an inner value gives the rate a range such
-     * as [-10^-9, 0] m^3/s. Its middle is not zero, so with the rule each step was one tick, each tick moved
-     * more than the stock, and the sign turned with no end (quad-nlg). The gains still limit the step */
-    if (nv.lo <= 0 && nv.hi >= 0) return QK_NO_TIME;
+    if (v.lo == Q_NINF || v.hi == Q_INF) return QK_NO_TIME;
     /* the amount that the flows can move in one step: in quanta of the stock, one at least */
-    km_i128 part = km_abs((km_i128) km_mid(v)) / SIZE_PART, x = km_abs((km_i128) km_mid(nv));
+    km_i128 part = km_abs((km_i128) km_mid(v)) / SIZE_PART, x;
     if (part < 1) part = 1;
+    int e;
+    if (nv.lo == Q_NINF || nv.hi == Q_INF) {
+        /* A net flow with no bound, as a sum that does not fit its cell, still gives a rule: the flows of
+         * this kernel on the stock. That guards the stock against the flows of the owner. A flow of another
+         * kernel is not in it (quad-4tl) */
+        int low;
+        if (!mine_flow(inst, call, sz, &x, &low)) return 1;
+        x = km_abs(x);
+        e = low;
+    } else {
+        /* A net flow whose range has zero in it is zero for the rule: the stock is at its balance within the
+         * rounding of the rates. Near an empty tank the rounding of an inner value gives the rate a range such
+         * as [-10^-9, 0] m^3/s. Its middle is not zero, so with the rule each step was one tick, each tick moved
+         * more than the stock, and the sign turned with no end (quad-nlg). The gains still limit the step */
+        if (nv.lo <= 0 && nv.hi >= 0) return QK_NO_TIME;
+        x = km_abs((km_i128) km_mid(nv));
+        /* the net flow is x × 10^e quanta of the stock for each tick */
+        e = g->slots[sz->net].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+    }
     if (x == 0) return QK_NO_TIME;
-    /* the net flow is x × 10^e quanta of the stock for each tick, and the step is part / (x × 10^e) */
-    int e = g->slots[sz->net].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+    /* the step is part / (x × 10^e) */
     int64_t step = km_scaled_floor(part, -e, x);
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : step;
 }
@@ -752,6 +809,7 @@ void qk_rate_free(QkKernel *k)
     free(g->lgains);
     free(g->lrates);
     free(g->sizes);
+    free(g->mines);
     free(g->ltols);
     free(g->at0);
     free(g->at);
@@ -802,6 +860,8 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
     case QK_GAIN_NET:
         return slot && (in || slots[a->slot].role == QK_STOCK) && a->loop != QK_NONE && a->row != QK_NONE &&
                a->column == QK_NONE && a->transfer == QK_NONE && !a->minus;
+    case QK_GAIN_OWN:
+        return a->slot == QK_NONE && a->loop != QK_NONE && a->row != QK_NONE && a->column == QK_NONE && a->transfer < ntransfers;
     default:
         return false;
     }
@@ -814,9 +874,13 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
  * slot. */
 static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntransfers)
 {
-    uint32_t nloops = 0, nl = 0, nr = 0, nt = 0, no = 0, nlevel = 0, nnet = 0;
+    uint32_t nloops = 0, nl = 0, nr = 0, nt = 0, no = 0, nlevel = 0, nnet = 0, nmine = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (i && !cmp_gain(&e[i - 1], &e[i])) return false;      /* two equal entries */
+        if (e[i].kind == QK_GAIN_OWN) {
+            nmine++;
+            continue;
+        }
         if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
             /* one value and one net flow for a stock of a loop with gains */
             if (e[i].loop >= nloops || (i && e[i - 1].kind == e[i].kind && e[i - 1].loop == e[i].loop && e[i - 1].row == e[i].row))
@@ -844,11 +908,12 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
     g->lrates = calloc(nr ? nr : 1, sizeof *g->lrates);
     g->sizes = calloc(nlevel ? nlevel : 1, sizeof *g->sizes);
     g->ltols = calloc(nt ? nt : 1, sizeof *g->ltols);
+    g->mines = calloc(nmine ? nmine : 1, sizeof *g->mines);
     if (nlevel != nnet) return false;
     g->own0 = calloc(ntransfers + 1, sizeof *g->own0);
     g->own = calloc(no ? no : 1, sizeof *g->own);
     uint8_t *seen = calloc(2 * (size_t) (nl ? nl : 1), 1), *empty = calloc(ntransfers, 1);
-    bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->ltols && g->own0 && g->own && seen && empty;
+    bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->ltols && g->mines && g->own0 && g->own && seen && empty;
     g->nloops = nloops;
     g->nlgains = nl;
     nl = nr = nt = 0;
@@ -863,7 +928,7 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
             if (!lp->nrate) lp->rate0 = nr;
             lp->nrate++;
             g->lrates[nr++] = e[i].slot;
-        } else if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
+        } else if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET || e[i].kind == QK_GAIN_OWN) {
             continue;
         } else if (e[i].kind == QK_GAIN_TOL) {
             Loop *lp = &g->loops[e[i].loop];
@@ -901,7 +966,18 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
         ok = net[i].loop == level[i].loop && net[i].row == level[i].row && level[i].row < lp->n;
         if (!lp->nsize) lp->size0 = i;
         lp->nsize++;
-        g->sizes[i] = (Size) { level[i].row, level[i].slot, net[i].slot };
+        g->sizes[i] = (Size) { level[i].row, level[i].slot, net[i].slot, 0, 0 };
+    }
+    /* The transfers of the kernel on a stock of a size rule: also in the order of the loops and the stocks */
+    const QkRateGain *mine = e;
+    while (mine < e + n && mine->kind != QK_GAIN_OWN) mine++;
+    for (uint32_t i = 0, at = 0; ok && i < nmine; i++) {
+        while (at < nlevel && (level[at].loop < mine[i].loop || (level[at].loop == mine[i].loop && level[at].row < mine[i].row))) at++;
+        ok = at < nlevel && level[at].loop == mine[i].loop && level[at].row == mine[i].row;   /* a transfer on a stock with a rule */
+        if (!ok) break;
+        if (!g->sizes[at].nmine) g->sizes[at].mine0 = i;
+        g->sizes[at].nmine++;
+        g->mines[i] = (Mine) { mine[i].transfer, mine[i].minus };
     }
     for (uint32_t t = 0; ok && t < ntransfers; t++) {
         ok = !(empty[t] && g->own0[t + 1]);

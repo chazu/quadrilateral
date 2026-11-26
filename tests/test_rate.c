@@ -1462,3 +1462,63 @@ void test_rate_size_rule_with_shifts(void)
     CHECK(steps[1] == steps[0]);
     CHECK(steps[2] == steps[0]);
 }
+
+/* quad-4tl: a net flow with no bound, as a sum that does not fit its cell, does not turn the size rule off. The
+ * kernel then takes the flows of its own transfers on the stock (QK_GAIN_OWN). The drain is as in
+ * test_rate_size_rule. Case 0: the net flow has no bound and the kernel names its transfer: the same steps as
+ * with a net flow. Case 1: a net flow. Case 2: no bound and no transfer named: no rule, long steps. An entry
+ * QK_GAIN_OWN needs a value of its stock. */
+#define OWN(l, r, t, m) { QK_GAIN_OWN, l, r, QK_NONE, QK_NONE, t, m }
+void test_rate_size_rule_without_a_net_bound(void)
+{
+    const QkSlot slots[] = {
+        { "outflow", QK_IN, "m^3/s", -15, ANY }, { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },  { "gain", QK_IN, "s^-1", -12, ANY },
+        { "net", QK_IN, "m^3/s", -15, ANY },
+    };
+    const QkRateTransfer moves[] = { { "leak", 0, 1, 2, QK_NONE, QK_NONE } };
+    const bool guarded[] = { true };
+    const QkRateGain lonely[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), OWN(0, 0, 0, true) };
+    const QkRateGain far_transfer[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, 4), OWN(0, 0, 1, true) };
+    CHECK(qk_rate_new_gains(slots, 5, moves, 1, lonely, 4, guarded) == NULL);
+    CHECK(qk_rate_new_gains(slots, 5, moves, 1, far_transfer, 6, guarded) == NULL);
+    uint64_t steps[3] = { 0, 0, 0 };
+    for (int c = 0; c < 3; c++) {
+        const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, 4), OWN(0, 0, 0, true) };
+        QWorld *w = qw_new(1, -6);
+        QwKind volume, flow, ratio, per;
+        QwPhen p;
+        OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+        OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+        OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+        OK(qw_kind(w, "per", "s^-1", -12, false, &per));
+        OK(qw_phenomenon(w, "tank", &p));
+        OK(qw_cell(w, "tank.volume", volume, qi_point(1000000000), NULL));
+        OK(qw_cell(w, "tank.outflow", flow, qi_point(10000000000000), NULL));     /* 0.01 m^3/s */
+        OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+        OK(qw_cell(w, "tank.gain", per, qi_point(1), NULL));
+        OK(qw_cell(w, "tank.net", flow, c == 1 ? qi_point(-10000000000000) : qi_top(), NULL));
+        QkKernel *k = qk_rate_new_gains(slots, 5, moves, 1, gains, c == 2 ? 5 : 6, guarded);
+        CHECK(k != NULL);
+        if (!k) {
+            qw_free(w);
+            continue;
+        }
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        int64_t least = INT64_MAX;
+        for (int t = 10; t <= 100; t += 10) {
+            OK(qw_run(w, TICKS(t) - 1));
+            int64_t v = qw_get(w, "tank.volume").lo;
+            if (v < least) least = v;
+        }
+        if (c < 2) CHECK(least > 0);
+        OK(qw_run(w, TICKS(200)));
+        CHECK_I64(qw_get(w, "tank.volume").lo, -1000000000);
+        steps[c] = qw_boundaries(w);
+        qw_free(w);
+    }
+    CHECK(steps[1] > 60 && steps[1] < 200);
+    CHECK(steps[0] == steps[1]);
+    CHECK(steps[2] < 40);
+}

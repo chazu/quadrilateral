@@ -100,7 +100,7 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * gains of the loop and the rates of its flows. Each kernel gets the gains of
  * its own flows, to know when it must watch a flow.
  *
- * An entry is one of four kinds:
+ * An entry is one of seven kinds:
  *
  * - QK_GAIN_LOOP: a gain of a loop of the owner. `loop` numbers the loop in
  *   this kernel, from 0. `row` and `column` number the stocks of the loop,
@@ -127,6 +127,11 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * - QK_GAIN_TOL: a tolerance of a flow on a stock of the loop `loop`, also of
  *   a flow of another kernel. `slot` is an IN slot with no dimension, of any
  *   scale. `row`, `column` and `transfer` are QK_NONE, and `minus` is false.
+ * - QK_GAIN_OWN: the transfer `transfer` of this kernel moves the stock `row`
+ *   of the loop `loop`, a stock with a QK_GAIN_LEVEL entry. `minus` is true
+ *   if it takes from the stock. `slot` and `column` are QK_NONE. While the
+ *   net flow has no bound, as a sum that does not fit its cell, the size rule
+ *   takes the flows of these transfers in place of the net flow.
  *
  * The limit of a loop. While each rate of the loop is zero, the loop gives no
  * limit, so a world at rest takes long steps. A gain with no bound counts as
@@ -168,7 +173,7 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * counts as one unit. A gain that is above 4 per tick after the balance
  * gives the loop a step of one tick. A sum stops at 4 per tick, and the step
  * is one tick then. No path makes a gain smaller than it is. */
-enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET, QK_GAIN_TOL };
+enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET, QK_GAIN_TOL, QK_GAIN_OWN };
 
 typedef struct {
     uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW or QK_GAIN_TOL */

@@ -3418,6 +3418,12 @@ static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t mode
     return z;
 }
 
+/* A net flow and what its scale comes from (see net_start_scales): the
+ * cells of its terms (a rate, and a ratio or QI_NONE), and the cells of its
+ * sums, products and zeros, which get one scale. */
+typedef struct { U32Vec terms, made; } GNet;
+typedef VEC(GNet) GNets;
+
 /* The net flow of the stock with the number s, for the kernel ku: the sum of
  * the flows of all kernels native.rate on the stock. A flow is its rate, or
  * the ratio times the rate for a flow of a reaction. The kernel uses only the
@@ -3427,8 +3433,10 @@ static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t mode
  * while that model is not active (see model_copy): the size rule then holds
  * in each state of the models (quad-kux). QI_NONE if the quantities do not
  * fit. Each propagator is one way. */
-static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, const uint32_t *sid, uint32_t n, U32Vec *copies)
+static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, const uint32_t *sid, uint32_t n, U32Vec *copies,
+                         GNets *nets)
 {
+    GNet rec = { { 0 }, { 0 } };
     Gain gx = { e, *law, ku->phen, ku->model, NULL, 0, 0, QI_NONE, n, NULL, NULL, NULL, NULL };
     GVal sum = G_NOTHING;
     uint32_t count = 0, only = QI_NONE;
@@ -3454,13 +3462,97 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
                 uint32_t ratio = tr->ratio == QI_NONE ? QI_NONE
                                  : reads == 2         ? model_copy(&gx.l, tr->ratio, other->phen, other->model)
                                                       : gain_copy(&gx.l, tr->ratio, copies);
-                if (rate == QI_NONE || (tr->ratio != QI_NONE && ratio == QI_NONE)) return QI_NONE;
+                if (rate == QI_NONE || (tr->ratio != QI_NONE && ratio == QI_NONE)) {
+                    VEC_FREE(rec.terms);
+                    VEC_FREE(rec.made);
+                    return QI_NONE;
+                }
+                VEC_PUSH(rec.terms, rate);
+                VEC_PUSH(rec.terms, ratio);
+                /* the cells that the arithmetic makes: a product, a zero, a sum or a difference */
+                const uint32_t first = (uint32_t) e->cells.n;
                 GVal flow = gain_cell_value(ratio == QI_NONE ? rate : gain_arith(&gx, QI_PRODUCT, ratio, rate));
+                if (ratio == QI_NONE) {
+                    /* the term in a cell of the scale of the sum: a sum computes with the finest scale of its
+                     * operands, and a rate of 10 m^3/s does not fit the scale -18 of another term */
+                    QType qt = e->ctypes.v[rate];
+                    qt.kind = 0;
+                    uint32_t term = inner(&gx.l, &qt, qi_top());
+                    if (term != QI_NONE) emit_one_way(&gx.l, QI_EQUAL, term, rate, QI_NONE);
+                    flow = gain_cell_value(term);
+                }
                 sum = to ? gain_add(&gx, sum, flow) : gain_sub(&gx, sum, flow);
-                if (sum.k == G_FAIL) return QI_NONE;
+                for (uint32_t c = first; c < e->cells.n; c++) VEC_PUSH(rec.made, c);
+                if (sum.k == G_FAIL) {
+                    VEC_FREE(rec.terms);
+                    VEC_FREE(rec.made);
+                    return QI_NONE;
+                }
             }
         }
+    if (sum.k == G_CELL && rec.made.n) VEC_PUSH(*nets, rec);
+    else {
+        VEC_FREE(rec.terms);
+        VEC_FREE(rec.made);
+    }
     return sum.k == G_CELL ? sum.cell : QI_NONE;
+}
+
+/* The scale of each net flow (quad-4tl). A sum of cells takes the finest
+ * scale of its terms. A tap of the scale -18 and a drain of 10 m^3/s then
+ * made a sum that does not fit: 10^19 quanta. The sum had no bound, and the
+ * size rule gave no limit. So the pass runs the laws with the values of the
+ * world at the start, as for a gain (see gain_start_scales). The scale of a
+ * net flow gives the largest flow of its terms at the start GAIN_DIGITS
+ * digits. It is not finer than the finest term and not coarser than the
+ * coarsest term: a term that fits its own cell fits the sum, by the count
+ * of the terms at most. With no term that has a value at the start, the
+ * scale is that of the coarsest term. */
+static void net_start_scales(Elab *e, const GNets *list)
+{
+    if (!list->n) return;
+    const size_t n = e->cells.n;
+    QnCell *id = qf_xcalloc(n + 1, sizeof *id);
+    uint32_t *which = qf_xcalloc(e->props.n + 1, sizeof *which);
+    QInterval *bases = qf_xcalloc(n + 1, sizeof *bases);
+    for (size_t i = 0; i < n; i++) bases[i] = e->cells.v[i].base;
+    QNet *net = law_net(e, bases, id, which);
+    const bool ran = net && qn_propagate(net) == QN_OK;
+    for (size_t x = 0; x < list->n; x++) {
+        const GNet *nf = &list->v[x];
+        int fine = INT32_MAX, coarse = INT32_MIN, big = INT32_MIN;
+        for (size_t t = 0; t + 1 < nf->terms.n; t += 2) {
+            const uint32_t rate = nf->terms.v[t], ratio = nf->terms.v[t + 1];
+            int sc = e->ctypes.v[rate].scale + (ratio == QI_NONE ? 0 : e->ctypes.v[ratio].scale), lg = 0;
+            if (sc < fine) fine = sc;
+            if (sc > coarse) coarse = sc;
+            /* the place of the first digit of the term at the start: the sum of those of the rate and the ratio */
+            bool have = ran;
+            for (int c = 0; c < 2 && have; c++) {
+                const uint32_t cell = c ? ratio : rate;
+                if (cell == QI_NONE) continue;
+                QInterval v = qn_get(net, id[cell]);
+                if (v.lo == Q_NINF || v.hi == Q_INF) have = false;
+                uint64_t lo = v.lo < 0 ? 0 - (uint64_t) v.lo : (uint64_t) v.lo, hi = v.hi < 0 ? 0 - (uint64_t) v.hi : (uint64_t) v.hi;
+                uint64_t a = lo > hi ? lo : hi;
+                if (!a) have = false;
+                for (lg += e->ctypes.v[cell].scale; a >= 10; a /= 10) lg++;
+            }
+            if (have && lg > big) big = lg;
+        }
+        int scale = big == INT32_MIN ? coarse : big - (GAIN_DIGITS - 1);
+        if (scale < fine) scale = fine;
+        if (scale > coarse) scale = coarse;
+        for (size_t m = 0; m < nf->made.n; m++) {
+            QType *qt = &e->ctypes.v[nf->made.v[m]];
+            qt->scale = (int8_t) (scale < -100 ? -100 : scale > 100 ? 100 : scale);
+            e->cells.v[nf->made.v[m]].kind = use_qtype(e, qt);
+        }
+    }
+    qn_free(net);
+    free(id);
+    free(which);
+    free(bases);
 }
 
 /* Makes the gains of the stocks that the kernels native.rate move (ADR 0024,
@@ -3718,6 +3810,7 @@ static void gains(Elab *e)
 
     gain_start_scales(e, &scales);
     VEC_FREE(scales);
+    GNets nets = { 0 };
 
     /* --- the stocks whose gains follow them: the size rule (quad-lp5) --- */
     /* A gain can follow a stock of its loop, and then it can grow by much inside one step. The owner of the loop
@@ -3923,12 +4016,20 @@ static void gains(Elab *e)
                     qf_buf_free(&name);
                     qf_buf_free(&text);
                     if (level == QI_NONE && stocks.v[s].cells.n == 1) level = gain_copy(&law, cell, &copies);
-                    const uint32_t net = level == QI_NONE ? QI_NONE : net_flow(e, ku, &law, s, sid, n, &copies);
+                    const uint32_t net = level == QI_NONE ? QI_NONE : net_flow(e, ku, &law, s, sid, n, &copies, &nets);
                     if (net == QI_NONE) continue;
                     QiGain lv = { QI_GAIN_LEVEL, number, cell, QI_NONE, level, QI_NONE, false };
                     QiGain nf = { QI_GAIN_NET, number, cell, QI_NONE, net, QI_NONE, false };
                     VEC_PUSH(rows, lv);
                     VEC_PUSH(rows, nf);
+                    /* the transfers of the kernel on the stock: the rule while the net flow has no bound */
+                    for (uint32_t t = 0; t < ku->ntransfers; t++)
+                        for (int end = 0; end < 2; end++) {
+                            const uint32_t c = end ? ku->transfers[t].to : ku->transfers[t].from;
+                            if (c == QI_NONE || c >= n || sid[c] != s) continue;
+                            QiGain own = { QI_GAIN_OWN, number, cell, QI_NONE, QI_NONE, t, !end };
+                            VEC_PUSH(rows, own);
+                        }
                 }
             }
             if (rows.n > before) number++;
@@ -3983,6 +4084,12 @@ static void gains(Elab *e)
     free(owner);
     free(stamp);
     free(bends);
+    net_start_scales(e, &nets);
+    for (size_t x = 0; x < nets.n; x++) {
+        VEC_FREE(nets.v[x].terms);
+        VEC_FREE(nets.v[x].made);
+    }
+    VEC_FREE(nets);
     VEC_FREE(rates);
     VEC_FREE(rloop);
 

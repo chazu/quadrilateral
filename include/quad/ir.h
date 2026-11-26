@@ -190,6 +190,7 @@ typedef enum {
     QI_GAIN_LEVEL,           /* the value of a stock of a loop that the kernel owns, for the size rule */
     QI_GAIN_NET,             /* the net flow of all kernels native.rate on that stock, or its negative */
     QI_GAIN_TOL,             /* a tolerance of a flow on a stock of a loop that the kernel owns */
+    QI_GAIN_OWN,             /* a transfer of the kernel on a stock with a QI_GAIN_LEVEL: `row`, `transfer`, `minus` */
 } QiGainKind;
 
 typedef struct {

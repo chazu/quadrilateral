@@ -2569,6 +2569,7 @@ void test_gain_from_laws(void)
                       "    loop 0: the tolerance bunker.move.tolerance\n"
                       "    loop 0: the value of bunker.coal, bunker.coal\n"
                       "    loop 0: the net flow on bunker.coal, bunker.fed\n"
+                      "    loop 0: the transfer move on bunker.coal, minus\n"
                       "    transfer move: its gain bunker.move.gain.source\n");
             /* the owner has the tolerance of each flow on the loop, through a copy for another phenomenon (quad-x50) */
             HAS(text, "a.pass.gain.source.8 = b.leak.tolerance\n"
@@ -2713,10 +2714,12 @@ void test_gain_that_bends(void)
                   "    loop 0: the value of sq.volume, sq.volume\n"
                   "    loop 0: the net flow on sq.volume, sq.outflow\n");
         HAS(text, "    loop 0: the value of sat.volume, drain.leak.size.source.1\n"
-                  "    loop 0: the net flow on sat.volume, drain.leak.size.source.4\n");
+                  "    loop 0: the net flow on sat.volume, drain.leak.size.source.6\n");
         HAS(text, "  propagator P8, in an epoch, one way: drain.leak.size.source.1 = sat.volume\n"
                   "    law drain.leak.size.source: the size rule of the stock sat.volume\n");
-        HAS(text, "one way: drain.leak.size.source.3 = drain.leak.size.source.2 - drain.outflow\n");
+        /* each term of a sum is first a cell of the scale of the sum (quad-4tl) */
+        HAS(text, "one way: drain.leak.size.source.2 = drain.outflow\n");
+        HAS(text, "one way: drain.leak.size.source.4 = drain.leak.size.source.3 - drain.leak.size.source.2\n");
         HAS(text, "    in leak.size.source.1 = drain.leak.size.source.1\n");
         CHECK(!strstr(text, "the value of lin.volume") && !strstr(text, "the value of valve."));
         free(text);
