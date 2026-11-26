@@ -572,16 +572,20 @@ static int64_t least_tolerance(QkInstance *inst, QkCall *call, const Loop *lp)
  * longer than its exact value. */
 /* The trace of the signed gains of a loop of two stocks in units of 10^-36
  * per tick: the sum of the gains on the diagonal, each rounded toward zero.
- * False if a term does not fit the arithmetic: then the caller keeps the
- * trace in the unit of the sums. */
-static bool trace_fine(QkInstance *inst, QkCall *call, const Loop *lp, km_i128 *out)
+ * *sign is the sign of the exact sum: a trace below one unit of 10^-36 per
+ * tick is 0 in *out, and its sign still says if the swing is damped. False
+ * if a term does not fit the arithmetic: then the caller keeps the trace in
+ * the unit of the sums. */
+static bool trace_fine(QkInstance *inst, QkCall *call, const Loop *lp, km_i128 *out, int *sign)
 {
     const LoopGain *gains = &inst->g->lgains[lp->gain0];
     const Raw *raw = &inst->raw[lp->gain0];
     const int tick = inst->host->tick_scale(call);
     km_i128 sum = 0;
+    int low = INT32_MAX;
     for (uint32_t i = 0; i < lp->ngain; i++) {
-        if (gains[i].row != gains[i].column || raw[i].lg == LG_NONE) continue;
+        if (gains[i].row != gains[i].column || raw[i].lg == LG_NONE || raw[i].mid == 0) continue;
+        if (raw[i].scale < low) low = raw[i].scale;
         const int e = raw[i].scale + tick + 36;
         km_i128 v = raw[i].mid;
         if (e >= 0) {
@@ -594,6 +598,19 @@ static bool trace_fine(QkInstance *inst, QkCall *call, const Loop *lp, km_i128 *
         if (km_abs(sum) > KM_I128_MAX / 4) return false;
     }
     *out = sum;
+    *sign = sum < 0 ? -1 : sum > 0;
+    if (sum || low == INT32_MAX) return true;
+    /* the exact sum at the finest scale of the terms, for its sign */
+    km_i128 exact = 0;
+    for (uint32_t i = 0; i < lp->ngain; i++) {
+        if (gains[i].row != gains[i].column || raw[i].lg == LG_NONE || raw[i].mid == 0) continue;
+        const int d = raw[i].scale - low;
+        if (d > 18 || km_abs((km_i128) raw[i].mid) > KM_I128_MAX / 4 / km_pow10(d)) return true;   /* the sign stays 0 */
+        const km_i128 v = (km_i128) raw[i].mid * km_pow10(d);
+        exact += gains[i].minus ? -v : v;
+        if (km_abs(exact) > KM_I128_MAX / 4) return true;
+    }
+    *sign = exact < 0 ? -1 : exact > 0;
     return true;
 }
 
@@ -615,16 +632,18 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
      * made the limit much too long, or turned its sign (quad-14k). A gain on the diagonal has no exponent of
      * the balance. With the fine trace, T^2 < 4 D is T36^2 / 10^36 < 4 D */
     km_i128 fine;
-    const bool have = trace_fine(inst, call, lp, &fine) && km_abs(fine) < ((km_i128) 1 << 62);
+    int sign = 0;
+    const bool have = trace_fine(inst, call, lp, &fine, &sign) && km_abs(fine) < ((km_i128) 1 << 62);
     if (d <= 0) return QK_NO_TIME;
     if (have ? (km_u128) (fine * fine) / ((km_u128) GAIN_ONE * GAIN_ONE) >= 4 * (km_u128) d : (km_u128) (t * t) >= 4 * (km_u128) d)
         return QK_NO_TIME;
-    const bool damped = have ? fine < 0 : t < 0;
+    /* A damped swing with a trace below one unit of 10^-36 per tick has the limit 0, so its step is one tick */
+    const bool damped = have ? sign < 0 : t < 0;
     /* T < 0: |T| / (2 D) in ticks. The units of T are 10^-18 per tick (10^-36 for the fine trace), and of D
      * 10^-36 per tick^2. T >= 0: tolerance / root(D) in ticks. The tolerance is in units of 10^-9, and root(D)
      * of 10^-18 per tick */
     const km_i128 step = !damped ? (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d)
-                         : have  ? -fine / (2 * d)
+                         : have  ? (fine < 0 ? -fine / (2 * d) : 0)
                                  : -t * GAIN_ONE / (2 * d);
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
