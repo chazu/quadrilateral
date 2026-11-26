@@ -485,7 +485,8 @@ void test_gain_of_a_stock_behind_a_port_of_a_model(void)
         const QiTransfer *leak = transfer(ir, "leak");
         CHECK(leak && !leak->watched && leak->gain[0] != QI_NONE);
         char *text = qi_text(ir);
-        snprintf(want, sizeof want, "    stock t.%s.volume: the gain d.leak.gain.source\n", starts[s][0]);
+        /* the stock is one stock for each start model: the loop names it by its first cell */
+        snprintf(want, sizeof want, "    loop 0: row t.a.volume, column t.a.volume, the gain d.leak.gain.source, minus\n");
         HAS(text, want);
         free(text);
         qi_free(ir);

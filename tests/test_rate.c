@@ -472,7 +472,11 @@ void test_rate_reaction_exact(void)
     qk_rate_free(k);
 }
 
-/* --- gains (docs/adr/0024) ----------------------------------------------------------------------------- */
+/* --- gains (docs/adr/0024, docs/adr/0025) --------------------------------------------------------------- */
+
+#define LOOP(l, r, c, s, m) { QK_GAIN_LOOP, l, r, c, s, QK_NONE, m }
+#define RATE(l, s)          { QK_GAIN_RATE, l, QK_NONE, QK_NONE, s, QK_NONE, false }
+#define FLOW(t, s)          { QK_GAIN_FLOW, QK_NONE, QK_NONE, QK_NONE, s, t, false }
 
 /* A tank with a tap and a leak, as in test_rate_balance, and a gain of the
  * leak that the caller gives: 0.01 per second, for a time constant of 100 s.
@@ -506,20 +510,11 @@ void test_rate_gains(void)
         { "other", QK_IN, "s^-1", -12, ANY },
     };
     const QkRateTransfer moves[] = { { "tap", 0, 2, QK_NONE, 3, QK_NONE }, { "leak", 1, 2, 3, QK_NONE, QK_NONE } };
-    const QkRateGain gains[] = { { 3, 4, QK_NONE, false, false }, { 3, 5, QK_NONE, false, false } };
+    /* one loop of one stock with two gains, the rates of the two flows, and the gains of each flow */
+    const QkRateGain gains[] = { LOOP(0, 0, 0, 4, true), LOOP(0, 0, 0, 5, true), RATE(0, 0), RATE(0, 1),
+                                 FLOW(0, QK_NONE), FLOW(1, 4), FLOW(1, 5) };
     const bool guarded[] = { true, true };
-
-    /* a gain is a slot that the kernel reads, and its stock is a stock that a transfer moves */
-    const QkRateGain stock_gain[] = { { 3, 3, QK_NONE, false, false } }, far_gain[] = { { 3, 9, QK_NONE, false, false } };
-    const QkRateGain no_stock[] = { { 0, 4, QK_NONE, false, false } }, pair_of_none[] = { { 3, QK_NONE, 7, false, false } };
-    CHECK(qk_rate_new_gains(slots, 6, moves, 2, stock_gain, 1, guarded) == NULL);
-    CHECK(qk_rate_new_gains(slots, 6, moves, 2, far_gain, 1, guarded) == NULL);
-    CHECK(qk_rate_new_gains(slots, 6, moves, 2, no_stock, 1, guarded) == NULL);
-    CHECK(qk_rate_new_gains(slots, 6, moves, 2, pair_of_none, 1, guarded) == NULL);
-    /* a flow has one guard at least: a guarded transfer on a stock with no entry is an error (ADR 0025) */
-    CHECK(qk_rate_new_gains(slots, 6, moves, 2, NULL, 0, guarded) == NULL);
-
-    QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, gains, 2, guarded);
+    QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, gains, 7, guarded);
     CHECK(k != NULL);
     if (k) {
         OK(qw_attach(w, p, k));
@@ -557,8 +552,9 @@ void test_rate_gains(void)
         OK(qw_run(w, TICKS(211000)));
         steps = qw_boundaries(w) - before;
         CHECK(steps >= 195 && steps <= 220);
-        /* The sizes of all gains add, and a gain below zero counts with its size: 0.01 and -0.03 per second
-         * are a limit of 12.5 s, so 80 steps for each 1000 s. The largest alone gives 60, and the first 20. */
+        /* The sizes of all gains of the loop add, and a gain below zero counts with its size: 0.01 and -0.03
+         * per second are a limit of 12.5 s, so 80 steps for each 1000 s. The largest alone gives 60, and the
+         * first 20. */
         OK(qw_input(w, "tank.gain", qi_point(10000000000)));
         OK(qw_input(w, "tank.other", qi_point(-30000000000)));
         before = qw_boundaries(w);
@@ -573,63 +569,296 @@ void test_rate_gains(void)
     qw_free(w);
 }
 
-/* ADR 0025: the answer rate of a stock in a pair is the root of the product
- * of the gains in the two directions, and a gain with no bound makes the
- * kernel watch. Two tanks, and a flow from a to b at the rate a / 100 s. */
-void test_rate_pair_gains(void)
+/* The entries with no meaning (quad-bie): qk_rate_new_gains gives NULL. */
+void test_rate_gain_entries(void)
 {
     const QkSlot slots[] = {
-        { "flow", QK_IN, "m^3/s", -15, ANY },      { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
-        { "a", QK_STOCK, "m^3", -9, ANY },         { "b", QK_STOCK, "m^3", -9, ANY },
-        { "own", QK_IN, "s^-1", -12, ANY },        { "there", QK_IN, "s^-1", -12, ANY },
-        { "back", QK_IN, "s^-1", -12, ANY },
+        { "inflow", QK_IN, "m^3/s", -15, ANY },    { "outflow", QK_IN, "m^3/s", -15, ANY },
+        { "tolerance", QK_IN, "", -9, { 1, 1000000000 } }, { "volume", QK_STOCK, "m^3", -9, ANY },
+        { "gain", QK_IN, "s^-1", -12, ANY },       { "other", QK_IN, "s^-1", -12, ANY },
     };
-    const QkRateTransfer moves[] = { { "pass", 0, 1, 2, 3, QK_NONE } };
+    const QkRateTransfer moves[] = { { "tap", 0, 2, QK_NONE, 3, QK_NONE }, { "leak", 1, 2, 3, QK_NONE, QK_NONE } };
+    const bool guarded[] = { true, true }, leak_watched[] = { true, false };
+    static const struct { QkRateGain e[4]; uint32_t n; } bad[] = {
+        { { LOOP(0, 0, 0, 3, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a gain that is a stock */
+        { { LOOP(0, 0, 0, 0, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a gain in m^3/s */
+        { { LOOP(0, 0, 0, 9, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a slot that does not exist */
+        { { LOOP(0, 0, 0, QK_NONE, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },    /* a gain of a loop with no slot */
+        { { LOOP(1, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* the loop 1 with no loop 0 */
+        { { LOOP(0, 0, 2, 4, true), LOOP(0, 2, 0, 5, false), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },   /* no stock 1 */
+        { { LOOP(0, 0, 0, 4, true), RATE(1, 0), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },  /* a rate of a loop with no gain */
+        { { LOOP(0, 0, 0, 4, true), RATE(0, 9), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },  /* a rate slot that does not exist */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(5, 4) }, 3 },          /* a transfer that does not exist */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4), FLOW(1, QK_NONE) }, 4 },   /* a gain and no gain */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE) }, 2 },                       /* the guarded leak has no entry */
+        { { LOOP(0, 0, 0, 4, true), LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },   /* two equal entries */
+        { { { 7, QK_NONE, QK_NONE, QK_NONE, 4, QK_NONE, false }, FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },   /* no such kind */
+        { { { QK_GAIN_RATE, 0, QK_NONE, QK_NONE, 0, QK_NONE, true }, LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },
+        { { { QK_GAIN_LOOP, 0, 0, 0, 4, 1, true }, FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },   /* a gain of a loop with a transfer */
+        { { { QK_GAIN_FLOW, 0, QK_NONE, QK_NONE, 4, 1, false }, FLOW(0, QK_NONE) }, 2 },  /* a gain of a flow with a loop */
+        { { { QK_GAIN_RATE, 0, 0, QK_NONE, 0, QK_NONE, false }, LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, bad[i].e, bad[i].n, guarded);
+        CHECK(k == NULL);
+        qk_rate_free(k);
+    }
+    /* NULL entries with a count, and a guarded transfer with no entries at all */
+    CHECK(qk_rate_new_gains(slots, 6, moves, 2, NULL, 2, guarded) == NULL);
+    CHECK(qk_rate_new_gains(slots, 6, moves, 2, NULL, 0, guarded) == NULL);
+    /* a watched transfer needs no entry, and no guarded transfer needs no entries */
+    const QkRateGain tap_only[] = { FLOW(0, QK_NONE) };
+    QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, tap_only, 1, leak_watched);
+    CHECK(k != NULL);
+    qk_rate_free(k);
+    k = qk_rate_new_gains(slots, 6, moves, 2, NULL, 0, NULL);
+    CHECK(k != NULL);
+    qk_rate_free(k);
+    /* a rate can be a stock of the phenomenon, and a stock of two loops has two numbers */
+    const QkRateGain two[] = { LOOP(0, 0, 0, 4, true), RATE(0, 3), LOOP(1, 0, 0, 5, false), RATE(1, 0), FLOW(0, QK_NONE), FLOW(1, 4) };
+    k = qk_rate_new_gains(slots, 6, moves, 2, two, 6, guarded);
+    CHECK(k != NULL);
+    qk_rate_free(k);
+}
+
+/* A world with one stock that a tap fills at `rate` (in quanta of 10^-15
+ * m^3/s), and a gain cell for each of `values` (in quanta of 10^-12 per
+ * second). The slots: 0 the rate, 1 the tolerance, 2 the stock, and 3 + i
+ * the gain i. The loop of the entries need not be the stock that the tap
+ * fills: the kernel does not look at the stocks of a loop. Returns the count
+ * of steps for `seconds`, and the volume in *volume. */
+static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterval *values, uint32_t ngain, int64_t rate,
+                           int64_t seconds, int64_t *volume)
+{
+    QWorld *w = qw_new(1, -6);
+    QwKind kv, kf, kr, kp;
+    QwPhen p;
+    OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
+    OK(qw_kind(w, "flow", "m^3/s", -15, false, &kf));
+    OK(qw_kind(w, "ratio", "", -9, false, &kr));
+    OK(qw_kind(w, "per", "s^-1", -12, false, &kp));
+    OK(qw_phenomenon(w, "loop", &p));
+    OK(qw_cell(w, "loop.a", kv, qi_point(0), NULL));
+    OK(qw_cell(w, "loop.rate", kf, qi_point(rate), NULL));
+    OK(qw_cell(w, "loop.tolerance", kr, qi_point(10000000), NULL));
+    QkSlot slots[12] = {
+        { "rate", QK_IN, "m^3/s", -15, ANY },
+        { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "a", QK_STOCK, "m^3", -9, ANY },
+    };
+    static const char *const names[] = { "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8" };
+    for (uint32_t i = 0; i < ngain; i++) {
+        char path[32];
+        snprintf(path, sizeof path, "loop.%s", names[i]);
+        OK(qw_cell(w, path, kp, values[i], NULL));
+        slots[3 + i] = (QkSlot) { names[i], QK_IN, "s^-1", -12, ANY };
+    }
+    const QkRateTransfer tap = { "tap", 0, 1, QK_NONE, 2, QK_NONE };
     const bool guarded[] = { true };
-    /* a: its own gain, and a pair with b. b: no gain */
-    const QkRateGain gains[] = { { 2, 4, QK_NONE, false, false }, { 2, 5, 7, false, false }, { 2, 6, 7, true, false },
-                                 { 3, QK_NONE, QK_NONE, false, false } };
-    /* the gain `there` is 0.04 per second and `back` is 0.01: the root of the product is 0.02. With the own
-     * gain of 0.01 the answer rate is 0.03 per second, and the step is 1 / 0.06 = 16.7 s at most */
-    for (int loose = 0; loose < 2; loose++) {
-        QWorld *w = qw_new(1, -6);
-        QwKind volume, flow, time, ratio, per;
-        QwPhen p;
-        QnCell a, f, e;
-        OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
-        OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
-        OK(qw_kind(w, "time", "s", -6, false, &time));
-        OK(qw_kind(w, "ratio", "", -9, false, &ratio));
-        OK(qw_kind(w, "per", "s^-1", -12, false, &per));
-        OK(qw_phenomenon(w, "tank", &p));
-        OK(qw_cell(w, "tank.a", volume, qi_point(1000000000), &a));
-        OK(qw_cell(w, "tank.b", volume, qi_point(0), NULL));
-        OK(qw_cell(w, "tank.empties", time, qi_point(TICKS(100)), &e));
-        OK(qw_derived_cell(w, "tank.flow", flow, qi_top(), &f));
-        OK(qw_cell(w, "tank.tolerance", ratio, qi_point(900000000), NULL));       /* 90 %: the gains limit the step */
-        OK(qw_cell(w, "tank.own", per, qi_point(10000000000), NULL));
-        OK(qw_cell(w, "tank.there", per, loose ? qi_top() : qi_point(40000000000), NULL));
-        OK(qw_cell(w, "tank.back", per, qi_point(10000000000), NULL));
-        CHECK(qn_quotient(qw_net(w), f, a, e, NULL) == QN_OK);
-        QkKernel *k = qk_rate_new_gains(slots, 7, moves, 1, gains, 4, guarded);
-        CHECK(k != NULL);
-        if (k) {
-            OK(qw_attach(w, p, k));
-            OK(qw_adopt_kernel(w, k, qk_rate_free));
-            OK(qw_run(w, TICKS(1000)));
-            /* 1000 s in steps of 16.7 s at most: 60 steps at least. A step of 50 s (the own gain alone) gives 20 */
-            if (!loose) CHECK(qw_boundaries(w) >= 60 && qw_boundaries(w) < 200);
-            /* a gain with no bound gives no limit, and the run is still right: the kernel watches the flow */
-            int64_t left = qw_get(w, "tank.a").lo;
-            CHECK(left > 0 && left < 1000000);                 /* e^-10 of 1 m^3 is 45 mm^3 */
-            CHECK(left + qw_get(w, "tank.b").lo == 1000000000);
-        }
+    QkKernel *k = qk_rate_new_gains(slots, 3 + ngain, &tap, 1, entries, n, guarded);
+    CHECK(k != NULL);
+    uint64_t steps = 0;
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        OK(qw_run(w, TICKS(seconds)));
+        steps = qw_boundaries(w);
+        *volume = qw_get(w, "loop.a").lo;
+    }
+    qw_free(w);
+    return steps;
+}
+
+#define PER(x) qi_point((int64_t) ((x) * 1e12))
+
+/* The limit of a loop of 1, 2 and 3 stocks (ADR 0025). A tap with a constant
+ * rate needs no step of its own, so the steps are the limit of the loop: a
+ * doubling from one tick up to the limit, about 26 steps for 50 s, and then
+ * steps of the limit. */
+void test_rate_loops(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;                                    /* 0.001 m^3/s */
+    /* one stock with the gain 0.01 per second: a limit of 50 s, 20 steps for 1000 s */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { PER(0.01) };
+        uint64_t steps = loop_steps(e, 3, g, 1, litre, 1000, &v);
+        CHECK(steps >= 40 && steps <= 50);
+        CHECK_I64(v, 1000000000);
+        /* a range: its size is the larger end, 0.05 per second, so the limit is 10 s */
+        const QInterval r[] = { { 10000000000, 50000000000 } };
+        steps = loop_steps(e, 3, r, 1, litre, 1000, &v);
+        CHECK(steps >= 115 && steps <= 130);
+        const QInterval below[] = { { -50000000000, -10000000000 } };
+        steps = loop_steps(e, 3, below, 1, litre, 1000, &v);
+        CHECK(steps >= 115 && steps <= 130);
+        CHECK_I64(v, 1000000000);
+    }
+    /* Two stocks that follow each other, with no gain of a stock for itself: 0.04 and 0.01 per second. The
+     * eigenvalues are ±0.02 per second, and the limit is 25 s: 40 steps for 1000 s. The largest row sum gives
+     * 0.04 per second, a limit of 12.5 s and 80 steps. The matrix has period 2, and the power iteration
+     * still finds the eigenvalue. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { PER(0.04), PER(0.01) };
+        uint64_t steps = loop_steps(e, 4, g, 2, litre, 1000, &v);
+        CHECK(steps >= 60 && steps <= 70);
+        CHECK_I64(v, 1000000000);
+    }
+    /* A damped swing of two stocks: x' = -0.05 x - 0.3 y, y' = 0.3 x - 0.05 y. The sizes give 0.35 per second
+     * and a limit of 1.43 s. An explicit step grows the swing above |T| / D = 0.1 / 0.0925 = 1.08 s, so the
+     * limit is half of that, 0.54 s: 1850 steps for 1000 s. The signs come from `minus`: a flow that takes
+     * from its stock. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                                 RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { PER(0.05), PER(0.3), PER(0.3), PER(0.05) };
+        uint64_t steps = loop_steps(e, 6, g, 4, litre, 1000, &v);
+        CHECK(steps >= 1850 && steps <= 1880);
+        CHECK_I64(v, 1000000000);
+        /* with gains that do not swing (the same sizes, and each gain takes from its row): no rule of the swing */
+        const QkRateGain plain[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, false), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                                     RATE(0, 0), FLOW(0, QK_NONE) };
+        steps = loop_steps(plain, 6, g, 4, litre, 1000, &v);
+        CHECK(steps >= 700 && steps <= 730);                                  /* 1.43 s */
+    }
+    /* Three stocks in a ring, as three pipes of 0.1 per second between three tanks. The gains have the sizes
+     * 1, 10 and 100 of the stocks in them: a gain on i for j is 0.1 × S_j / S_i. The eigenvalue of the sizes
+     * does not depend on the sizes: 0.4 per second, a limit of 1.25 s and 800 steps. The largest row sum is
+     * 11.2 per second, 0.045 s and 22000 steps. */
+    {
+        const double s[3] = { 1, 10, 100 };
+        QkRateGain e[11];
+        QInterval g[9];
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < 3; i++)
+            for (uint32_t j = 0; j < 3; j++) {
+                g[n] = PER((i == j ? 0.2 : 0.1) * s[j] / s[i]);
+                e[n] = (QkRateGain) LOOP(0, i, j, 3 + n, i == j);
+                n++;
+            }
+        e[9] = (QkRateGain) RATE(0, 0);
+        e[10] = (QkRateGain) FLOW(0, QK_NONE);
+        uint64_t steps = loop_steps(e, 11, g, 9, litre, 1000, &v);
+        CHECK(steps >= 800 && steps <= 830);
+        CHECK_I64(v, 1000000000);
+        /* at rest: the rate is zero, and the loop gives no limit */
+        steps = loop_steps(e, 11, g, 9, 0, 1000, &v);
+        CHECK(steps < 40);
+        CHECK_I64(v, 0);
+        /* a gain with no bound: the loop gives no limit, and the run is right */
+        g[4] = qi_top();
+        steps = loop_steps(e, 11, g, 9, litre, 1000, &v);
+        CHECK(steps < 40);
+        CHECK_I64(v, 1000000000);
+    }
+}
+
+/* A tank at a balance: a tap of 0.002 m^3/s and a leak of volume / 100 s,
+ * with the entries and the guards of the caller, and a gain cell "gain" in
+ * slot 4 with the value `gain`. Near a balance the rule of the tolerance
+ * alone gives steps that are too long, and the stock swings (see
+ * test_rate_balance). So the kernel needs the gains or the watch. */
+static QWorld *balance(const QkRateGain *entries, uint32_t n, const bool *guarded, QInterval gain)
+{
+    QWorld *w = qw_new(1, -6);
+    QwKind volume, flow, time, ratio, per;
+    QwPhen p;
+    QnCell v, f, e;
+    OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+    OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+    OK(qw_kind(w, "time", "s", -6, false, &time));
+    OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+    OK(qw_kind(w, "per", "s^-1", -12, false, &per));
+    OK(qw_phenomenon(w, "tank", &p));
+    OK(qw_cell(w, "tank.volume", volume, qi_point(0), &v));
+    OK(qw_cell(w, "tank.empties", time, qi_point(TICKS(100)), &e));
+    OK(qw_cell(w, "tank.inflow", flow, qi_point(2000000000000), NULL));       /* 0.002 m^3/s */
+    OK(qw_derived_cell(w, "tank.outflow", flow, qi_top(), &f));
+    OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+    OK(qw_cell(w, "tank.gain", per, gain, NULL));
+    CHECK(qn_quotient(qw_net(w), f, v, e, NULL) == QN_OK);
+    const QkSlot slots[] = {
+        { "inflow", QK_IN, "m^3/s", -15, ANY },
+        { "outflow", QK_IN, "m^3/s", -15, ANY },
+        { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },
+        { "gain", QK_IN, "s^-1", -12, ANY },
+    };
+    const QkRateTransfer moves[] = { { "tap", 0, 2, QK_NONE, 3, QK_NONE }, { "leak", 1, 2, 3, QK_NONE, QK_NONE } };
+    QkKernel *k = qk_rate_new_gains(slots, 5, moves, 2, entries, n, guarded);
+    CHECK(k != NULL);
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+    }
+    return w;
+}
+
+/* The volume of the balance world stays at the balance of 0.2 m^3 */
+static void stays_at_balance(QWorld *w)
+{
+    OK(qw_run(w, TICKS(2000)));                                        /* 20 time constants */
+    CHECK(llabs(qw_get(w, "tank.volume").lo - 200000000) <= 200000);   /* within 0.1 % */
+    OK(qw_run(w, TICKS(100000)));
+    CHECK(llabs(qw_get(w, "tank.volume").lo - 200000000) <= 20);
+}
+
+/* A flow has one guard at least (ADR 0025 section 4): the gains, or the
+ * watch for turns. */
+void test_rate_watch(void)
+{
+    const bool guarded[] = { true, true }, leak_watched[] = { true, false };
+    /* The leak is watched, and the kernel owns a loop with a small gain that is not of the leak. The gains of
+     * that loop do not guard the leak, so the kernel watches it. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+        QWorld *w = balance(e, 3, leak_watched, qi_point(1));
+        stays_at_balance(w);
         qw_free(w);
+    }
+    /* The leak is guarded by its own gain, and the gain has no bound: the loop gives no limit, so the kernel
+     * watches the leak. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 4, true), RATE(0, 0), RATE(0, 1), FLOW(0, QK_NONE), FLOW(1, 4) };
+        QWorld *w = balance(e, 5, guarded, qi_top());
+        stays_at_balance(w);
+        qw_free(w);
+    }
+    /* The kernel owns no loop, and it has only the gain of its leak: another kernel owns the loop. The gain
+     * has no bound, so the kernel watches the leak. */
+    {
+        const QkRateGain e[] = { FLOW(0, QK_NONE), FLOW(1, 4) };
+        QWorld *w = balance(e, 2, guarded, qi_top());
+        stays_at_balance(w);
+        qw_free(w);
+    }
+    /* A watched flow gets a cap. When its gains guard it again, the cap goes, and a later watch starts with
+     * no cap: at the balance the steps then grow, and 100000 s need few steps. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 4, true), RATE(0, 0), RATE(0, 1), FLOW(0, QK_NONE), FLOW(1, 4) };
+        uint64_t counts[2];
+        for (int clean = 0; clean < 2; clean++) {
+            QWorld *w = balance(e, 5, guarded, clean ? qi_point(10000000000) : qi_top());
+            OK(qw_run(w, TICKS(2000)));
+            OK(qw_input(w, "tank.gain", qi_point(10000000000)));               /* 0.01 per second: guarded */
+            OK(qw_input(w, "tank.inflow", qi_point(1000000000000)));            /* a new balance of 0.1 m^3 */
+            OK(qw_run(w, TICKS(4000)));
+            OK(qw_input(w, "tank.gain", qi_top()));                              /* watched again */
+            uint64_t before = qw_boundaries(w);
+            OK(qw_run(w, TICKS(104000)));
+            counts[clean] = qw_boundaries(w) - before;
+            CHECK(llabs(qw_get(w, "tank.volume").lo - 100000000) <= 20);
+            qw_free(w);
+        }
+        /* the world that was watched first needs no more steps than the world that was guarded first */
+        CHECK(counts[0] <= counts[1] + counts[1] / 10);
     }
 }
 
 /* A gain of any scale and size is no problem for the arithmetic (quad-zfr):
- * a sum stops at 4 per tick, and the step is one tick then. */
+ * a gain and a bound stop at 4 per tick, and the step is one tick then. */
 void test_rate_gain_scales(void)
 {
     static const struct { int8_t scale; int64_t value; } cases[] = {
@@ -643,7 +872,9 @@ void test_rate_gain_scales(void)
             { "gain", QK_IN, "s^-1", cases[c].scale, ANY },
         };
         const QkRateTransfer moves[] = { { "tap", 0, 1, QK_NONE, 2, QK_NONE } };
-        const QkRateGain gains[] = { { 2, 3, QK_NONE, false, true }, { 2, 3, 5, false, true }, { 2, 3, 5, true, true } };
+        /* a loop of two stocks: each gain is the same large slot, also for the rule of the swing */
+        const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 3, true), LOOP(0, 1, 0, 3, false), LOOP(0, 1, 1, 3, true),
+                                     LOOP(1, 0, 0, 3, false), RATE(0, 0), RATE(1, 0), FLOW(0, QK_NONE) };
         const bool guarded[] = { true };
         QWorld *w = qw_new(1, -6);
         QwKind volume, flow, ratio, per;
@@ -657,7 +888,7 @@ void test_rate_gain_scales(void)
         OK(qw_cell(w, "tank.inflow", flow, qi_point(1000000000000), NULL));     /* 0.001 m^3/s */
         OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
         OK(qw_cell(w, "tank.gain", per, qi_point(cases[c].value), NULL));
-        QkKernel *k = qk_rate_new_gains(slots, 4, moves, 1, gains, 3, guarded);
+        QkKernel *k = qk_rate_new_gains(slots, 4, moves, 1, gains, 8, guarded);
         CHECK(k != NULL);
         if (k) {
             OK(qw_attach(w, p, k));

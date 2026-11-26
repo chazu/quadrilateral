@@ -7,20 +7,27 @@
 
 /* native.rate (see quad/kernels.h, docs/adr/0020). Integer arithmetic only. */
 
-/* The gains of one stock: `n` entries of `gains` from `first`. shared: a
- * flow of another kernel moves the stock, or a stock in a loop with it. */
-typedef struct { uint32_t stock, first, n; bool shared; } Row;
+/* A gain of a loop: the slot of the gain, on the stock `row` for the stock
+ * `column`. minus: the flow takes from the stock `row`. */
+typedef struct { uint32_t slot, row, column; bool minus; } LoopGain;
+
+/* A loop of stocks that this kernel owns: `ngain` gains from `gain0` in
+ * Gen.lgains, `nrate` rates from `rate0` in Gen.lrates, and `n` stocks. */
+typedef struct { uint32_t gain0, ngain, rate0, nrate, n; } Loop;
 
 typedef struct {
     QkKernel        k;          /* first, so that a QkKernel pointer is a Gen pointer */
     QkSlot         *slots;
     QkTransfer     *transfers;
     QkRateTransfer *uses;
-    QkRateGain     *gains;      /* the gains of the stocks of the kernel (ADR 0025), in the order of their rows */
-    uint32_t        ngains;
-    Row            *rows;       /* one row for each stock with gains */
-    uint32_t        nrows;
-    uint32_t       *trow;       /* for each transfer: the row of its source and the row of its sink, or QK_NONE */
+    Loop           *loops;      /* the loops that the kernel owns (ADR 0025) */
+    uint32_t        nloops;
+    LoopGain       *lgains;     /* the gains of the loops, in the order of the loops */
+    uint32_t        nlgains;
+    uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
+    uint32_t        most;       /* the largest count of stocks of a loop */
+    uint32_t       *own0;       /* for each transfer: its first gain in `own`. One more entry for the end */
+    uint32_t       *own;        /* the gain slots of the flows of the kernel, in the order of the transfers */
     bool           *guarded;    /* for each transfer: the gains are its guard. NULL: no transfer */
     char           *names;
 } Gen;
@@ -40,10 +47,13 @@ typedef struct {
     uint64_t carry_lo;
 } Flow;
 
+/* x, y and size are scratch for the limit of a loop. They are not state:
+ * predict writes them before it reads them. */
 struct QkInstance {
     const QkHost *host;
     const Gen    *g;
-    uint8_t      *loose;        /* for each row: a gain of it has no bound now. Not state: answer() writes it */
+    km_u128      *x, *y;        /* one part for each stock of the largest loop */
+    km_i128      *size, *mid;   /* for each gain of a loop: its size and its signed value now */
     Flow          flow[];
 };
 
@@ -55,27 +65,33 @@ static void carry_set(Flow *f, km_i128 v)
     f->carry_lo = (uint64_t) v;
 }
 
+static void destroy(QkInstance *inst)
+{
+    free(inst->x);
+    free(inst->y);
+    free(inst->size);
+    free(inst->mid);
+    free(inst);
+}
+
 static QkResult create(const QkKernel *self, const QkHost *host, QkCall *call, QkInstance **out)
 {
     (void) call;
     const Gen *g = (const Gen *) self;
     QkInstance *inst = calloc(1, sizeof *inst + (g->k.ntransfers ? g->k.ntransfers : 1) * sizeof(Flow));
     if (!inst) return QK_ERROR;
-    inst->loose = calloc(g->nrows ? g->nrows : 1, 1);
-    if (!inst->loose) {
-        free(inst);
+    inst->x = calloc(g->most ? g->most : 1, sizeof *inst->x);
+    inst->y = calloc(g->most ? g->most : 1, sizeof *inst->y);
+    inst->size = calloc(g->nlgains ? g->nlgains : 1, sizeof *inst->size);
+    inst->mid = calloc(g->nlgains ? g->nlgains : 1, sizeof *inst->mid);
+    if (!inst->x || !inst->y || !inst->size || !inst->mid) {
+        destroy(inst);
         return QK_ERROR;
     }
     inst->host = host;
     inst->g = g;
     *out = inst;
     return QK_OK;
-}
-
-static void destroy(QkInstance *inst)
-{
-    free(inst->loose);
-    free(inst);
 }
 
 /* The value of a slot of a transfer now: the middle of its range. False with
@@ -167,125 +183,199 @@ static bool moves_stock(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff
     return true;
 }
 
-/* --- the gains of a stock (ADR 0024, ADR 0025) --- */
+/* --- the limit of the loops of stocks (ADR 0024, ADR 0025) --- */
 
-/* One per tick, in the unit of the sums below: 10^-18 per tick. A sum stops
- * at GAIN_MOST. The step is one tick then, and no sum is too large for the
- * arithmetic. */
+/* One per tick, in the unit of the gains below: 10^-18 per tick. A gain and
+ * a bound stop at GAIN_MOST. The step is one tick then, and no product is
+ * too large for the arithmetic. */
 #define GAIN_ONE  ((km_i128) 1000000000 * 1000000000)
 #define GAIN_MOST (4 * GAIN_ONE)
 
-/* The size of the gain in a slot, in units of 10^-18 per tick. False if the
- * gain has no bound. */
-static bool gain_size(QkInstance *inst, QkCall *call, uint32_t slot, km_i128 *out)
+/* The value v of the gain slot in units of 10^-18 per tick, with its sign.
+ * up: round the size up, for a size that must not be too small. */
+static km_i128 gain_units(const QkInstance *inst, QkCall *call, uint32_t slot, km_i128 v, bool up)
 {
-    const QkHost *h = inst->host;
-    QInterval v = h->read(call, slot);
+    int e = inst->g->slots[slot].scale + inst->host->tick_scale(call) + 18;
+    km_i128 a = km_abs(v), r;
+    if (a == 0) return 0;
+    if (e >= 0) r = e > 20 || a > GAIN_MOST / km_pow10(e) ? GAIN_MOST : a * km_pow10(e);
+    else if (-e > 36) r = up ? 1 : 0;
+    else r = up ? (a + km_pow10(-e) - 1) / km_pow10(-e) : a / km_pow10(-e);
+    if (r > GAIN_MOST) r = GAIN_MOST;
+    return v < 0 ? -r : r;
+}
+
+/* The gain in a slot now: its size (the larger end of its range) and its
+ * signed value (the middle of its range), in units of 10^-18 per tick. False
+ * if the gain has no bound. */
+static bool gain_now(QkInstance *inst, QkCall *call, uint32_t slot, km_i128 *size, km_i128 *mid)
+{
+    QInterval v = inst->host->read(call, slot);
     if (v.lo == Q_NINF || v.hi == Q_INF) return false;
-    km_i128 size = km_abs((km_i128) v.lo) > km_abs((km_i128) v.hi) ? km_abs((km_i128) v.lo) : km_abs((km_i128) v.hi);
-    /* to 1/tick with 18 decimals: the scale of the slot and of the tick */
-    int e = inst->g->slots[slot].scale + h->tick_scale(call) + 18;
-    if (size == 0) *out = 0;
-    else if (e >= 0) *out = e > 20 || size > GAIN_MOST / km_pow10(e) ? GAIN_MOST : size * km_pow10(e);
-    else *out = -e > 36 ? 0 : size / km_pow10(-e);
-    if (*out > GAIN_MOST) *out = GAIN_MOST;
+    km_i128 lo = km_abs((km_i128) v.lo), hi = km_abs((km_i128) v.hi);
+    *size = gain_units(inst, call, slot, lo > hi ? lo : hi, true);
+    if (mid) *mid = gain_units(inst, call, slot, km_mid(v), false);
     return true;
 }
 
-/* The smallest r with r × r >= v. */
-static km_u128 root_up(km_u128 v)
+/* Half of the time constant for a bound in units of 10^-18 per tick: a count
+ * of ticks, or QK_NO_TIME for the bound zero. */
+static int64_t gain_step(km_i128 bound)
 {
-    km_u128 r = 0, rest = v, bit = (km_u128) 1 << 126;
-    while (bit > rest) bit >>= 2;
-    while (bit) {
-        if (rest >= r + bit) {
-            rest -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
-    }
-    return rest ? r + 1 : r;
-}
-
-/* Half of the time constant for an answer rate in units of 10^-18 per tick:
- * a count of ticks, or QK_NO_TIME for the rate zero. */
-static int64_t gain_step(km_i128 rate)
-{
-    if (rate <= 0) return QK_NO_TIME;
-    km_i128 limit = GAIN_ONE / (2 * rate);
+    if (bound <= 0) return QK_NO_TIME;
+    km_i128 limit = GAIN_ONE / (2 * bound);
     return limit < 1 ? 1 : limit >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) limit;
 }
 
-/* The longest step that the gains allow, in ticks, or QK_NO_TIME.
+/* The power iteration stops after ROUNDS rounds. Each round makes the error
+ * of the vector smaller by the factor (|second eigenvalue| + s) / (largest
+ * eigenvalue + s). For a ring of three equal pipes that factor is 5/8, and a
+ * start that is wrong by the ratio 10^7 of the sizes of two stocks needs
+ * about 45 rounds to come within 1 %. A loop with fewer rounds still has a
+ * valid bound: the best upper limit so far. */
+enum { ROUNDS = 64, X_BITS = 40 };
+
+static int bits(km_u128 v)
+{
+    int n = 0;
+    while (v) {
+        v >>= 1;
+        n++;
+    }
+    return n;
+}
+
+/* An upper limit for the largest size of an eigenvalue of the matrix M of the
+ * loop, in units of 10^-18 per tick. M has the sum of the sizes of the gains
+ * of each row and column (inst->size, written by predict). The bound of
+ * Collatz and Wielandt: for each vector x with positive parts, the largest
+ * of (M x)_i / x_i is an upper limit for the largest eigenvalue of M, and
+ * the smallest is a lower limit. The size of an eigenvalue of the signed
+ * matrix is not above the largest eigenvalue of M.
  *
- * A stock and the flows that follow it are a loop. The answer rate of the
- * stock says how fast the loop answers, in 1/s, and 1 / rate is its time
- * constant. A step of more than two time constants makes the stock swing
- * with a growing size, so the step is at most half of the shortest time
- * constant of the stocks that the kernel moves.
+ * The kernel starts with x = 1, which gives the largest row sum, and makes x
+ * better with a power iteration: x = M x + s × x, with s the lower limit of
+ * the round. The term s × x stops a swing of x between two vectors, which
+ * occurs for a matrix with zeros on the diagonal (a pair). Each quotient is
+ * rounded up, so each upper limit is valid also for a vector that is not
+ * the best one. The sizes of the stocks are in the gains already: they
+ * scale the matrix, and they do not change its eigenvalues. */
+static km_i128 loop_bound(QkInstance *inst, const Loop *lp)
+{
+    const LoopGain *gains = &inst->g->lgains[lp->gain0];
+    const km_i128 *size = &inst->size[lp->gain0];
+    if (lp->n == 1) {
+        km_i128 sum = 0;
+        for (uint32_t i = 0; i < lp->ngain; i++) sum = sum + size[i] > GAIN_MOST ? GAIN_MOST : sum + size[i];
+        return sum;
+    }
+    km_u128 *x = inst->x, *y = inst->y, best = ~(km_u128) 0;
+    for (uint32_t i = 0; i < lp->n; i++) x[i] = 1;
+    for (int round = 0; round < ROUNDS; round++) {
+        /* M x, exact: a size is below 2^62 and a part of x is below 2^41 */
+        memset(y, 0, lp->n * sizeof *y);
+        for (uint32_t i = 0; i < lp->ngain; i++) y[gains[i].row] += (km_u128) size[i] * x[gains[i].column];
+        km_u128 upper = 0, lower = ~(km_u128) 0;
+        for (uint32_t i = 0; i < lp->n; i++) {
+            km_u128 up = (y[i] + x[i] - 1) / x[i], down = y[i] / x[i];
+            if (up > upper) upper = up;
+            if (down < lower) lower = down;
+        }
+        if (upper < best) best = upper;
+        if (best - lower <= lower / 100) break;                 /* the two limits agree within 1 % */
+        /* s × x_i is at most y_i, because s is the smallest quotient */
+        km_u128 most = 0;
+        for (uint32_t i = 0; i < lp->n; i++) {
+            x[i] = y[i] + lower * x[i];
+            if (x[i] > most) most = x[i];
+        }
+        int shift = bits(most) > X_BITS ? bits(most) - X_BITS : 0;
+        for (uint32_t i = 0; i < lp->n; i++) {
+            x[i] >>= shift;
+            if (x[i] < 1) x[i] = 1;
+        }
+    }
+    return best > (km_u128) GAIN_MOST ? GAIN_MOST : (km_i128) best;
+}
+
+/* A loop of two stocks that swings. J has the signed sums of the gains: a
+ * gain counts below zero if its flow takes from the stock of its row. With
+ * the trace T and the determinant D of J, the eigenvalues are complex if
+ * T^2 < 4 D. For T < 0 the swing is damped, and an explicit step is stable
+ * only below |T| / D. The result is half of that step, in ticks, or
+ * QK_NO_TIME if the loop does not swing. */
+static int64_t swing_step(const QkInstance *inst, const Loop *lp)
+{
+    const LoopGain *gains = &inst->g->lgains[lp->gain0];
+    const km_i128 *mid = &inst->mid[lp->gain0];
+    km_i128 j[2][2] = { { 0, 0 }, { 0, 0 } };
+    for (uint32_t i = 0; i < lp->ngain; i++) {
+        km_i128 *c = &j[gains[i].row][gains[i].column];
+        *c += gains[i].minus ? -mid[i] : mid[i];
+        if (*c > GAIN_MOST) *c = GAIN_MOST;
+        if (*c < -GAIN_MOST) *c = -GAIN_MOST;
+    }
+    /* |J_ij| <= 2^62: T fits 2^63, each product 2^124, D 2^125, T^2 2^126 and 4 D 2^127 */
+    km_i128 t = j[0][0] + j[1][1], d = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+    if (t >= 0 || d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
+    /* |T| / (2 D) in ticks: the units of T are 10^-18 per tick, and of D 10^-36 per tick^2 */
+    km_i128 step = -t * GAIN_ONE / (2 * d);
+    return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
+}
+
+/* The longest step that the loops of the kernel allow, in ticks, or
+ * QK_NO_TIME.
  *
- * The answer rate of a stock is the sum of three parts. The compiler gives
- * the gains of each part, for the flows of all kernels on the stock:
+ * A loop of stocks and the flows that follow them answer at a rate: the
+ * largest size of an eigenvalue of the matrix of the gains, in 1/s, and 1 /
+ * rate is the time constant of the loop. A step of more than two time
+ * constants makes the stocks swing with a growing size, so the step is at
+ * most half of the shortest time constant of the loops that the kernel
+ * owns. The world stops each kernel at the earliest horizon, so that limit
+ * holds for each kernel on the loop.
  *
- * - the sizes of the gains of the flows on the stock for the stock;
- * - for a pair with another stock: the root of (the gains of the flows on
- *   this stock for the other) × (the gains of the flows on the other stock
- *   for this one). The sizes of the two stocks are not in this number;
- * - the sizes of the gains for a stock of a larger loop, which the compiler
- *   gives with the sizes of the stocks at the start.
- *
- * A gain with no bound gives no limit. The row of its stock is loose then,
- * and the kernel watches the flows on that stock (see watched).
- *
- * shared: the same limit for the stocks that the kernel shares with another
- * kernel only. */
-static int64_t answer(QkInstance *inst, QkCall *call, int64_t *shared)
+ * A loop limits the step only while one of its rates is not zero, or has no
+ * bound: a loop at rest moves nothing, so a long step is exact. A loop with
+ * a gain that has no bound gives no limit. Each kernel then watches its
+ * flows with that gain (see watched). */
+static int64_t loops_step(QkInstance *inst, QkCall *call)
 {
     const Gen *g = inst->g;
-    km_i128 most = 0, most_shared = 0;
-    for (uint32_t r = 0; r < g->nrows; r++) {
-        const Row *row = &g->rows[r];
-        const uint32_t end = row->first + row->n;
-        km_i128 sum = 0;
-        bool bounded = true;
-        for (uint32_t i = row->first; i < end;) {
-            const QkRateGain *a = &g->gains[i];
-            km_i128 size = 0;
-            if (a->pair == QK_NONE) {
-                if (a->gain != QK_NONE && !gain_size(inst, call, a->gain, &size)) bounded = false;
-                sum += size;
-                i++;
-                continue;
-            }
-            km_i128 side[2] = { 0, 0 };
-            for (const uint32_t pair = a->pair; i < end && g->gains[i].pair == pair; i++) {
-                size = 0;
-                if (!gain_size(inst, call, g->gains[i].gain, &size)) bounded = false;
-                km_i128 *s = &side[g->gains[i].back ? 1 : 0];
-                *s = *s + size > GAIN_MOST ? GAIN_MOST : *s + size;
-            }
-            sum += (km_i128) root_up((km_u128) side[0] * (km_u128) side[1]);
+    int64_t limit = QK_NO_TIME;
+    for (uint32_t l = 0; l < g->nloops; l++) {
+        const Loop *lp = &g->loops[l];
+        bool moving = false;
+        for (uint32_t r = 0; r < lp->nrate && !moving; r++) {
+            QInterval v = inst->host->read(call, g->lrates[lp->rate0 + r]);
+            moving = v.lo == Q_NINF || v.hi == Q_INF || km_mid(v) != 0;
         }
-        inst->loose[r] = !bounded;
-        if (sum > most) most = sum;
-        if (row->shared && sum > most_shared) most_shared = sum;
+        if (!moving) continue;
+        bool bounded = true;
+        for (uint32_t i = 0; i < lp->ngain && bounded; i++)
+            bounded = gain_now(inst, call, g->lgains[lp->gain0 + i].slot, &inst->size[lp->gain0 + i], &inst->mid[lp->gain0 + i]);
+        if (!bounded) continue;
+        int64_t step = gain_step(loop_bound(inst, lp));
+        if (lp->n == 2) {
+            int64_t swing = swing_step(inst, lp);
+            if (swing < step) step = swing;
+        }
+        if (step < limit) limit = step;
     }
-    if (shared) *shared = gain_step(most_shared);
-    return gain_step(most);
+    return limit;
 }
 
 /* True if the kernel watches the rate of the transfer t for turns (ADR 0020
  * section 5). A flow has one guard at least: the gains, or the watch. So the
- * kernel watches a flow that is not guarded, and a flow on a stock whose
- * row is loose now. Call answer() first. */
-static bool watched(const QkInstance *inst, uint32_t t)
+ * kernel watches a flow that is not guarded, and a flow while one of its own
+ * gains has no bound. */
+static bool watched(QkInstance *inst, QkCall *call, uint32_t t)
 {
     const Gen *g = inst->g;
     if (!g->guarded || !g->guarded[t]) return true;
-    for (int end = 0; end < 2; end++)
-        if (g->trow[2 * t + end] != QK_NONE && inst->loose[g->trow[2 * t + end]]) return true;
+    for (uint32_t i = g->own0[t]; i < g->own0[t + 1]; i++) {
+        QInterval v = inst->host->read(call, g->own[i]);
+        if (v.lo == Q_NINF || v.hi == Q_INF) return true;
+    }
     return false;
 }
 
@@ -297,41 +387,20 @@ static bool watched(const QkInstance *inst, uint32_t t)
  *
  * That rule alone fails near a balance of two flows: each rate changes
  * little, the steps become longer than the time constant, and the stock goes
- * above and below the balance in turn. A rate that goes up and down in turn
- * shows this. The step then does not grow, and after two turns one after the
- * other the kernel sets a cap of half the last step. The cap grows slowly
- * while the rate goes in one direction. A change that is noise (see
- * moves_stock) is not a turn. */
+ * above and below the balance in turn. The gains of the loops limit the step
+ * of a guarded flow (see loops_step). For a watched flow, a rate that goes up
+ * and down in turn shows the swing. The step then does not grow, and after
+ * two turns one after the other the kernel sets a cap of half the last step.
+ * The cap grows slowly while the rate goes in one direction. A change that
+ * is noise (see moves_stock) is not a turn. */
 static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
 {
     const QkHost *h = inst->host;
     const Gen *g = inst->g;
     int64_t now = h->now(call);
     out->horizon = out->event_lo = out->event_hi = QK_NO_TIME;
-    /* The time constant limits a step in which the kernel moves something. A
-     * kernel whose rates are all zero moves nothing, so a long step is exact:
-     * a tank at rest needs no steps. A change of a rate ends the prediction,
-     * and the limit holds for the step after it. */
-    int64_t shared, limit = answer(inst, call, &shared), grid = QK_NO_TIME;
-    bool moving = false;
-    for (uint32_t t = 0; t < g->k.ntransfers && !moving; t++) {
-        int64_t r;
-        if (!rate_now(inst, call, t, &r)) return QK_ERROR;
-        moving = r != 0;
-    }
-    if (!moving) limit = shared = QK_NO_TIME;
-    /* Each kernel on a stock has the same limit for that stock, but each
-     * predicts at its own times. Steps from those times would lie between
-     * each other, and the world would stop at each of them. So the limit of
-     * a stock that the kernel shares is a grid of the time: the next
-     * multiple of the largest power of two that is not above the limit. Two
-     * kernels then stop at the same times, also if their limits are not the
-     * same. */
-    if (shared != QK_NO_TIME && now >= 0) {
-        int64_t width = 1;
-        while (width <= shared / 2) width *= 2;
-        grid = now - now % width + width;
-    }
+    /* A change of a rate ends the prediction, and the limit holds for the step after it */
+    int64_t limit = loops_step(inst, call);
     for (uint32_t t = 0; t < g->k.ntransfers; t++) {
         const Flow *f = &inst->flow[t];
         int64_t r, step = 1;
@@ -350,7 +419,7 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
                 step = part >= (km_i128) 2000000000 ? twice : (int64_t) ((km_i128) span * part / 1000000000);
             }
             if (step > twice) step = twice;
-            if (watched(inst, t)) {
+            if (watched(inst, call, t)) {
                 km_i128 diff = (km_i128) r - f->rate;
                 bool turn = f->sign && moves_stock(inst, call, t, diff, span) && (diff > 0 ? 1 : -1) != f->sign;
                 if ((turn || f->turns) && step > span) step = span;
@@ -360,7 +429,6 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
         /* half of the time constant at most, for each step, also the first one and the one after a jump of a rate */
         if (limit != QK_NO_TIME && step > limit) step = limit;
         int64_t until = km_horizon(now, step);
-        if (until > grid) until = grid;
         if (until < out->horizon) out->horizon = until;
     }
     return QK_OK;
@@ -371,7 +439,6 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
     const QkHost *h = inst->host;
     const Gen *g = inst->g;
     int64_t now = h->now(call), dt = to - now;
-    answer(inst, call, NULL);                              /* the rows that are loose now */
     for (uint32_t t = 0; t < g->k.ntransfers; t++) {
         Flow *f = &inst->flow[t];
         int64_t r;
@@ -382,7 +449,8 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
             f->since = now;
         } else if (r != f->rate) {
             km_i128 diff = (km_i128) r - f->rate;
-            if (watched(inst, t) && moves_stock(inst, call, t, diff, now - f->since)) {
+            const bool watch = watched(inst, call, t);
+            if (watch && moves_stock(inst, call, t, diff, now - f->since)) {
                 int8_t sign = diff > 0 ? 1 : -1;
                 f->turns = f->sign && sign != f->sign ? (uint8_t) (f->turns + 1) : 0;
                 f->sign = sign;
@@ -397,7 +465,7 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
                  * do not count. Without this, one turn stays in the count
                  * while each later change is noise, and the step cannot grow. */
                 f->turns = 0;
-                if (!watched(inst, t)) {                           /* the gains guard the flow again */
+                if (!watch) {                                      /* the gains guard the flow again */
                     f->sign = 0;
                     f->cap = 0;
                 }
@@ -454,9 +522,11 @@ void qk_rate_free(QkKernel *k)
     free(g->slots);
     free(g->transfers);
     free(g->uses);
-    free(g->gains);
-    free(g->rows);
-    free(g->trow);
+    free(g->loops);
+    free(g->lgains);
+    free(g->lrates);
+    free(g->own0);
+    free(g->own);
     free(g->guarded);
     free(g->names);
     free(g);
@@ -467,41 +537,121 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
     return qk_rate_new_gains(slots, nslots, transfers, ntransfers, NULL, 0, NULL);
 }
 
-/* The order of the gains: by stock, then the gains with no pair, then by pair. */
+/* The order of the entries: by kind, then by loop, row, column, slot and transfer. */
 static int cmp_gain(const void *x, const void *y)
 {
     const QkRateGain *a = x, *b = y;
-    if (a->stock != b->stock) return a->stock < b->stock ? -1 : 1;
-    if ((a->pair == QK_NONE) != (b->pair == QK_NONE)) return a->pair == QK_NONE ? -1 : 1;
-    if (a->pair != b->pair) return a->pair < b->pair ? -1 : 1;
-    return (int) a->back - (int) b->back;
+    const uint32_t ka[] = { a->kind, a->loop, a->row, a->column, a->transfer, a->slot, a->minus };
+    const uint32_t kb[] = { b->kind, b->loop, b->row, b->column, b->transfer, b->slot, b->minus };
+    for (size_t i = 0; i < sizeof ka / sizeof *ka; i++)
+        if (ka[i] != kb[i]) return ka[i] < kb[i] ? -1 : 1;
+    return 0;
+}
+
+/* A loop has at most this many gains: then M x fits the arithmetic (see loop_bound). */
+#define LOOP_GAINS_MOST ((uint32_t) 1 << 20)
+
+/* True if the entry has a meaning (see quad/kernels.h). */
+static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, uint32_t ntransfers)
+{
+    const bool slot = a->slot != QK_NONE && a->slot < nslots;
+    const bool in = slot && slots[a->slot].role == QK_IN;
+    const bool gain = in && !strcmp(slots[a->slot].dimension, "s^-1");
+    switch (a->kind) {
+    case QK_GAIN_LOOP:
+        return gain && a->loop != QK_NONE && a->row != QK_NONE && a->column != QK_NONE && a->transfer == QK_NONE;
+    case QK_GAIN_RATE:
+        return slot && (in || slots[a->slot].role == QK_STOCK) && a->loop != QK_NONE && a->row == QK_NONE &&
+               a->column == QK_NONE && a->transfer == QK_NONE && !a->minus;
+    case QK_GAIN_FLOW:
+        return (a->slot == QK_NONE || gain) && a->transfer < ntransfers && a->loop == QK_NONE && a->row == QK_NONE &&
+               a->column == QK_NONE && !a->minus;
+    default:
+        return false;
+    }
+}
+
+/* The loops, their gains and rates, and the gains of each flow, from the
+ * entries in the order of cmp_gain. False for entries with no meaning
+ * together: gaps in the numbers, a loop with no gain or with too many, and a
+ * transfer with an entry with no slot and one with a slot. */
+static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntransfers)
+{
+    uint32_t nloops = 0, nl = 0, nr = 0, no = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (i && !cmp_gain(&e[i - 1], &e[i])) return false;      /* two equal entries */
+        if (e[i].kind == QK_GAIN_LOOP) {
+            if (e[i].loop > nloops) return false;                  /* a loop number with a gap */
+            if (e[i].loop == nloops) nloops++;
+            nl++;
+        } else if (e[i].kind == QK_GAIN_RATE) {
+            if (e[i].loop >= nloops) return false;                 /* a rate of a loop with no gain */
+            nr++;
+        } else if (e[i].slot != QK_NONE) {
+            no++;
+        }
+    }
+    g->loops = calloc(nloops ? nloops : 1, sizeof *g->loops);
+    g->lgains = calloc(nl ? nl : 1, sizeof *g->lgains);
+    g->lrates = calloc(nr ? nr : 1, sizeof *g->lrates);
+    g->own0 = calloc(ntransfers + 1, sizeof *g->own0);
+    g->own = calloc(no ? no : 1, sizeof *g->own);
+    uint8_t *seen = calloc(2 * (size_t) (nl ? nl : 1), 1), *empty = calloc(ntransfers, 1);
+    bool ok = g->loops && g->lgains && g->lrates && g->own0 && g->own && seen && empty;
+    g->nloops = nloops;
+    g->nlgains = nl;
+    nl = nr = 0;
+    for (uint32_t i = 0; ok && i < n; i++) {
+        if (e[i].kind == QK_GAIN_LOOP) {
+            Loop *lp = &g->loops[e[i].loop];
+            if (!lp->ngain) lp->gain0 = nl;
+            lp->ngain++;
+            g->lgains[nl++] = (LoopGain) { e[i].slot, e[i].row, e[i].column, e[i].minus };
+        } else if (e[i].kind == QK_GAIN_RATE) {
+            Loop *lp = &g->loops[e[i].loop];
+            if (!lp->nrate) lp->rate0 = nr;
+            lp->nrate++;
+            g->lrates[nr++] = e[i].slot;
+        } else if (e[i].slot == QK_NONE) {
+            empty[e[i].transfer] = 1;
+        } else {
+            g->own0[e[i].transfer + 1]++;
+        }
+    }
+    /* The stocks of a loop are 0 .. n-1, and each one is a row or a column of a gain */
+    for (uint32_t l = 0; ok && l < nloops; l++) {
+        Loop *lp = &g->loops[l];
+        const LoopGain *lg = &g->lgains[lp->gain0];
+        ok = lp->ngain <= LOOP_GAINS_MOST;
+        for (uint32_t i = 0; ok && i < lp->ngain; i++) {
+            ok = lg[i].row < 2 * lp->ngain && lg[i].column < 2 * lp->ngain;
+            if (ok && lg[i].row >= lp->n) lp->n = lg[i].row + 1;
+            if (ok && lg[i].column >= lp->n) lp->n = lg[i].column + 1;
+        }
+        memset(seen, 0, 2 * (size_t) g->nlgains);
+        for (uint32_t i = 0; ok && i < lp->ngain; i++) seen[lg[i].row] = seen[lg[i].column] = 1;
+        for (uint32_t s = 0; ok && s < lp->n; s++) ok = seen[s];
+        if (lp->n > g->most) g->most = lp->n;
+    }
+    for (uint32_t t = 0; ok && t < ntransfers; t++) {
+        ok = !(empty[t] && g->own0[t + 1]);
+        g->own0[t + 1] += g->own0[t];
+    }
+    for (uint32_t i = 0, at = 0; ok && i < n; i++)
+        if (e[i].kind == QK_GAIN_FLOW && e[i].slot != QK_NONE) g->own[at++] = e[i].slot;   /* by transfer, from the order */
+    /* A flow has one guard at least: a guarded transfer has an entry of its own */
+    for (uint32_t t = 0; ok && g->guarded && t < ntransfers; t++) ok = !g->guarded[t] || empty[t] || g->own0[t + 1] > g->own0[t];
+    free(seen);
+    free(empty);
+    return ok;
 }
 
 QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
                             const QkRateGain *gains, uint32_t ngains, const bool *guarded)
 {
-    /* A gain is of a stock that a transfer of the kernel moves, and it is a
-     * slot that the kernel reads. An entry with no gain says that the stock
-     * has none, and it has no pair. */
-    for (uint32_t i = 0; i < ngains; i++) {
-        if (!gains || gains[i].stock >= nslots) return NULL;
-        QkRole role = slots[gains[i].stock].role;
-        bool moved = false;
-        for (uint32_t t = 0; t < ntransfers; t++) moved |= transfers[t].from == gains[i].stock || transfers[t].to == gains[i].stock;
-        if (!moved || (role != QK_STOCK && role != QK_LINK)) return NULL;
-        if (gains[i].gain == QK_NONE ? gains[i].pair != QK_NONE : gains[i].gain >= nslots || slots[gains[i].gain].role != QK_IN)
-            return NULL;
-    }
-    /* A flow has one guard at least. A transfer that is guarded names the
-     * gains as its guard, so each stock that it moves has a row. */
-    for (uint32_t t = 0; t < ntransfers; t++)
-        for (int end = 0; end < 2 && guarded && guarded[t]; end++) {
-            uint32_t stock = end ? transfers[t].to : transfers[t].from;
-            bool row = stock == QK_NONE;
-            for (uint32_t i = 0; i < ngains; i++) row |= gains[i].stock == stock;
-            if (!row) return NULL;
-        }
-    if (!nslots || !ntransfers) return NULL;
+    if (!nslots || !ntransfers || (ngains && !gains)) return NULL;
+    for (uint32_t i = 0; i < ngains; i++)
+        if (!entry_ok(&gains[i], slots, nslots, ntransfers)) return NULL;
     size_t text = 0;
     for (uint32_t i = 0; i < nslots; i++) text += strlen(slots[i].name) + strlen(slots[i].dimension) + 2;
     for (uint32_t i = 0; i < ntransfers; i++) text += strlen(transfers[i].name) + 1;
@@ -511,30 +661,22 @@ QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTr
     g->transfers = calloc(ntransfers, sizeof *g->transfers);
     g->uses = calloc(ntransfers, sizeof *g->uses);
     g->names = malloc(text);
-    g->gains = malloc((ngains ? ngains : 1) * sizeof *g->gains);
-    g->rows = calloc(ngains ? ngains : 1, sizeof *g->rows);
-    g->trow = malloc(2 * (size_t) ntransfers * sizeof *g->trow);
+    QkRateGain *sorted = malloc((ngains ? ngains : 1) * sizeof *sorted);
     if (guarded) g->guarded = malloc(ntransfers * sizeof *g->guarded);
-    if (!g->slots || !g->transfers || !g->uses || !g->names || !g->gains || !g->rows || !g->trow || (guarded && !g->guarded)) {
+    if (!g->slots || !g->transfers || !g->uses || !g->names || !sorted || (guarded && !g->guarded)) {
+        free(sorted);
         qk_rate_free(&g->k);
         return NULL;
     }
     if (guarded) memcpy(g->guarded, guarded, ntransfers * sizeof *g->guarded);
-    if (ngains) memcpy(g->gains, gains, ngains * sizeof *g->gains);
-    g->ngains = ngains;
-    qsort(g->gains, ngains, sizeof *g->gains, cmp_gain);
-    for (uint32_t i = 0; i < ngains; i++) {
-        if (!g->nrows || g->rows[g->nrows - 1].stock != g->gains[i].stock) g->rows[g->nrows++] = (Row) { g->gains[i].stock, i, 0, false };
-        g->rows[g->nrows - 1].n++;
-        g->rows[g->nrows - 1].shared |= g->gains[i].shared;
+    if (ngains) memcpy(sorted, gains, ngains * sizeof *sorted);
+    qsort(sorted, ngains, sizeof *sorted, cmp_gain);
+    bool built = build_gains(g, sorted, ngains, ntransfers);
+    free(sorted);
+    if (!built) {
+        qk_rate_free(&g->k);
+        return NULL;
     }
-    for (uint32_t t = 0; t < ntransfers; t++)
-        for (int end = 0; end < 2; end++) {
-            uint32_t stock = end ? transfers[t].to : transfers[t].from;
-            g->trow[2 * t + end] = QK_NONE;
-            for (uint32_t r = 0; r < g->nrows; r++)
-                if (g->rows[r].stock == stock) g->trow[2 * t + end] = r;
-        }
     char *p = g->names;
     for (uint32_t i = 0; i < nslots; i++) {
         g->slots[i] = slots[i];

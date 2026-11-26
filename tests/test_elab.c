@@ -2500,10 +2500,11 @@ void test_gain_from_laws(void)
     }
 
     /* A loop through three kernels (ADR 0025 section 2). The pump follows the level of the tank b, and its flow
-     * goes into the tank a, which runs into b. The stocks a and b are a pair: each kernel on a gets the gain of
-     * the pump for b, and back the gain of the flow of a at b. No flow is watched. A tap with a rate that the
-     * application gives follows no stock, and it gets the gains of the tank that it fills. The feeder follows
-     * its bunker, and the reserve is a value of the content, and not a stock that something moves. */
+     * goes into the tank a, which runs into b. The stocks a and b are a loop. The kernel of a has the lowest
+     * index of the kernels on the loop, so it owns the loop: it gets each gain of the loop and the rate of each
+     * flow on it. Each other kernel gets only the gains of its own flows. No flow is watched. A tap with a rate
+     * that the application gives follows no stock. The feeder follows its bunker, and the reserve is a value of
+     * the content, and not a stock that something moves. */
     {
         QIr *ir = compile_alone(
             GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
@@ -2531,25 +2532,33 @@ void test_gain_from_laws(void)
             char *text = qi_text(ir);
             HAS(text, "    transfer feed: nothing -> a.volume, at the rate pump.pumping, with the tolerance pump.feed.tolerance, "
                       "with the gain pump.feed.gain.sink_2\n"
-                      "    stock a.volume: the gain pump.feed.gain.sink.1, shared\n"
-                      "    stock a.volume: the gain pump.feed.gain.sink_2, with b.volume, shared\n"
-                      "    stock a.volume: the gain pump.feed.gain.sink.2, back from b.volume, shared\n");
-            /* the kernel of a moves a and b, and it has the gains of both, also those of the pump and of the leak of b */
-            HAS(text, "    stock a.volume: the gain a.pass.gain.source, shared\n"
-                      "    stock a.volume: the gain a.pass.gain.source.3, with b.volume, shared\n"
-                      "    stock a.volume: the gain a.pass.gain.sink_1, back from b.volume, shared\n"
-                      "    stock b.volume: the gain a.pass.gain.sink_1, with a.volume, shared\n"
-                      "    stock b.volume: the gain a.pass.gain.sink.1, shared\n"
-                      "    stock b.volume: the gain a.pass.gain.source.3, back from a.volume, shared\n");
+                      "    transfer feed: its gain pump.feed.gain.sink_2\n");
+            /* the kernel of a owns the loop of a and b: the gains of the flows of all kernels on it, and their rates */
+            HAS(text, "    loop 0: row a.volume, column a.volume, the gain a.pass.gain.source, minus\n"
+                      "    loop 0: row b.volume, column a.volume, the gain a.pass.gain.sink_1\n"
+                      "    loop 0: row b.volume, column b.volume, the gain a.pass.gain.source.3, minus\n"
+                      "    loop 0: row a.volume, column b.volume, the gain a.pass.gain.source.4\n"
+                      "    loop 0: the rate a.outflow\n"
+                      "    loop 0: the rate a.pass.gain.source.5\n"
+                      "    loop 0: the rate a.pass.gain.source.6\n"
+                      "    loop 0: the rate a.pass.gain.source.7\n"
+                      "    transfer pass: its gain a.pass.gain.source\n"
+                      "    transfer pass: its gain a.pass.gain.sink_1\n");
             /* The world gives a kernel only the cells of its phenomenon, so a gain of another phenomenon has a copy */
-            HAS(text, "a.pass.gain.source.3 = pump.feed.gain.sink_2\n"
-                      "    law a.pass.gain.source: the gain pump.feed.gain.sink_2, for the stock a.volume\n");
+            HAS(text, "a.pass.gain.source.4 = pump.feed.gain.sink_2\n"
+                      "    law a.pass.gain.source: the gain pump.feed.gain.sink_2, for the loop of a.volume\n");
+            HAS(text, "a.pass.gain.source.6 = pump.pumping\n"
+                      "    law a.pass.gain.source: the rate pump.pumping, for the loop of a.volume\n");
             HAS(text, "    transfer give: nothing -> a.volume, at the rate tap.rate, with the tolerance tap.give.tolerance\n"
-                      "    stock a.volume: the gain tap.give.gain.sink.1, shared\n");
-            /* the bunker has one kernel, so its stock is not shared */
-            HAS(text, "    stock bunker.coal: the gain bunker.move.gain.source\n");
+                      "    transfer give: no gain\n");
+            /* the bunker is a loop of one stock, and its kernel owns it */
             HAS(text, "    transfer move: bunker.coal -> nothing, at the rate bunker.fed, with the tolerance bunker.move.tolerance, "
-                      "with the gain bunker.move.gain.source\n");
+                      "with the gain bunker.move.gain.source\n"
+                      "    loop 0: row bunker.coal, column bunker.coal, the gain bunker.move.gain.source, minus\n"
+                      "    loop 0: the rate bunker.fed\n"
+                      "    transfer move: its gain bunker.move.gain.source\n");
+            /* no kernel has a copy for each kernel on a stock: only the owner of the loop has the gains of the loop */
+            CHECK(!strstr(text, "pump.feed.gain.sink.1") && !strstr(text, "tap.give.gain"));
             HAS(text, "with the tolerance a.pass.tolerance, with the gain a.pass.gain.source, with the gain a.pass.gain.sink_1\n");
             free(text);
             for (uint32_t k = 0; k < ir->nkernels; k++)
@@ -2573,7 +2582,9 @@ void test_gain_from_laws(void)
                           "wall: #ConductiveWall & { hot: hall.west, cold: next.west, conductance: 250W/K }\n", NULL);
         if (ir) {
             char *text = qi_text(ir);
-            HAS(text, "with the tolerance heater.heat.tolerance, watched for turns\n    stock hall.energy: no gain\n");
+            /* a watched flow with no gain has no entry */
+            HAS(text, "with the tolerance heater.heat.tolerance, watched for turns\n");
+            CHECK(!strstr(text, "transfer heat: no gain"));
             free(text);
         }
         qi_free(ir);
@@ -2626,7 +2637,9 @@ void test_gain_from_laws(void)
         char *text = qi_text(ir);
         /* the size of the stock for the pass: the power of ten above the 2 m^3 of the start (ADR 0025 section 3) */
         HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-12 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 10\n");
-        HAS(text, "    stock tank.volume: the gain tank.leak.gain.source\n");
+        HAS(text, "    loop 0: row tank.volume, column tank.volume, the gain tank.leak.gain.source, minus\n"
+                  "    loop 0: the rate tank.outflow\n"
+                  "    transfer leak: its gain tank.leak.gain.source\n");
         HAS(text, "    law tank.leak.gain.source: the gain of tank.leak and tank.volume\n");
         HAS(text, "    in leak.gain.source = tank.leak.gain.source\n");
         HAS(text, "  tank.leak.gain.source: narrowed by ");

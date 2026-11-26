@@ -88,38 +88,57 @@ typedef struct {
 
 QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers);
 
-/* One gain of a stock (ADR 0025). A gain is an IN slot with the dimension
- * "s^-1". The compiler makes the gains from the laws of the content, for the
- * flows of all kernels on the stock.
+/* The gains of the loops of stocks (ADR 0024, ADR 0025). A gain is the
+ * change of a flow for one unit of a stock, in 1/s: an IN slot with the
+ * dimension "s^-1". The compiler makes the gains from the laws of the
+ * content.
  *
- * The kernel computes the answer rate of each stock that it moves, and it
- * keeps its step at half of the shortest time constant: 1 divided by two
- * times the largest answer rate. The answer rate of a stock is the sum of:
+ * A loop is a set of stocks in which each stock follows each other stock,
+ * through the flows of all kernels native.rate. The world stops each kernel
+ * at the earliest horizon of all kernels, so one kernel can limit the steps
+ * of a loop for all kernels on it: the owner of the loop. The owner gets the
+ * gains of the loop and the rates of its flows. Each kernel gets the gains of
+ * its own flows, to know when it must watch a flow.
  *
- * - the size of each gain with no pair: the change of a flow on the stock
- *   for one unit of the stock, or a gain for another stock that the compiler
- *   gives with the sizes of the two stocks;
- * - for each pair number: the root of (the sum of the sizes of the gains
- *   that are not `back`) × (the sum of the sizes of the gains that are
- *   `back`). A gain that is not `back` is of a flow on the stock for the
- *   other stock of the pair. A gain that is `back` is of a flow on the other
- *   stock for this stock.
+ * An entry is one of three kinds:
  *
- * An entry with `gain` QK_NONE says that the stock has no gain: no flow on
- * it follows a stock.
+ * - QK_GAIN_LOOP: a gain of a loop of the owner. `loop` numbers the loop in
+ *   this kernel, from 0. `row` and `column` number the stocks of the loop,
+ *   from 0: the gain is of a flow on the stock `row`, for the stock
+ *   `column`. `slot` is the gain. `minus` is true if the flow takes from the
+ *   stock `row`. `transfer` is QK_NONE.
+ * - QK_GAIN_RATE: a rate of a flow on a stock of the loop `loop`. The owner
+ *   reads it only to see if the loop moves. `slot` is an IN slot, or a STOCK
+ *   (a speed is the rate of a position). `row`, `column` and `transfer` are
+ *   QK_NONE, and `minus` is false.
+ * - QK_GAIN_FLOW: a gain of the flow of the transfer `transfer`, or QK_NONE
+ *   in `slot` if the flow follows no stock of a loop. `loop`, `row` and
+ *   `column` are QK_NONE, and `minus` is false.
  *
- * Each kernel on a stock gets the same gains for that stock, so each has the
- * same limit. But each predicts at its own times, and steps from those times
- * would lie between each other. So for a stock with an entry that is
- * `shared`, the limit is a grid of the time: the kernel stops at the next
- * multiple of the largest power of two ticks that is not above the limit.
- * The kernels on the stock then stop at the same times. */
+ * The limit of a loop. While each rate of the loop is zero, the loop gives no
+ * limit, so a world at rest takes long steps. While a gain of the loop has no
+ * bound, the loop gives no limit also. Else the step is at most half of the
+ * time constant: 1 / (2 × bound), where bound is an upper limit for the
+ * largest size of an eigenvalue of the matrix of the loop. That matrix has
+ * the sum of the sizes of the gains of each row and column. The size of a
+ * gain is the larger end of its range. For a loop of two stocks that swings,
+ * the step is also at most |T| / (2 D), with T and D the trace and the
+ * determinant of the signed gains: explicit steps of a damped swing grow
+ * above that step. The limit holds for each step, also the first step after
+ * a jump of a rate.
+ *
+ * In the arithmetic of the kernel a gain is in units of 10^-18 per tick, and
+ * a sum stops at 4 per tick. The step is one tick then. */
+enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW };
+
 typedef struct {
-    uint32_t stock;    /* slot index of a stock that a transfer of the kernel moves */
-    uint32_t gain;     /* slot index, or QK_NONE */
-    uint32_t pair;     /* QK_NONE, or a number for the other stock of a pair */
-    bool     back;
-    bool     shared;   /* a flow of another kernel moves the stock, or a stock in a loop with it. See below */
+    uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE or QK_GAIN_FLOW */
+    uint32_t loop;       /* the number of the loop in this kernel, or QK_NONE */
+    uint32_t row;        /* the stocks of a loop, from 0, or QK_NONE */
+    uint32_t column;
+    uint32_t slot;       /* the gain or the rate: a slot index, or QK_NONE */
+    uint32_t transfer;   /* QK_GAIN_FLOW: the index of the transfer. Else QK_NONE */
+    bool     minus;
 } QkRateGain;
 
 /* qk_rate_new_gains is qk_rate_new with the gains.
@@ -127,11 +146,19 @@ typedef struct {
  * A flow has one guard at least: the gains, or the watch for turns (ADR 0020
  * section 5). `guarded` has one entry for each transfer, or it is NULL for
  * no transfer. True says that the gains show each stock that the rate of the
- * transfer can follow. Such a transfer has no turn count, no cap and no
- * noise rule. Each stock that it moves must have an entry in `gains`, or the
- * result is NULL. While a gain of such a stock has no bound, the kernel
- * watches the transfer. The kernel watches each other transfer always, as
- * with qk_rate_new. */
+ * transfer can follow, and that the owners of the loops limit the step. Such
+ * a transfer has no turn count, no cap and no noise rule while each of its
+ * own gains has a bound. The kernel watches each other transfer, as with
+ * qk_rate_new.
+ *
+ * The result is NULL for an entry with no meaning: a kind that does not
+ * exist, a slot that is not an IN slot (or a STOCK for a rate), a gain slot
+ * with another dimension than "s^-1", a transfer that does not exist, a field
+ * that is not QK_NONE where the kind has no use for it, a mark `minus` on
+ * another kind than QK_GAIN_LOOP, two equal entries, numbers of loops or of
+ * stocks that leave gaps, a loop with no gain, a rate of a loop with no gain,
+ * a transfer with an entry with no slot and an entry with a slot, and a
+ * guarded transfer with no entry of its own. */
 QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
                             const QkRateGain *gains, uint32_t ngains, const bool *guarded);
 void      qk_rate_free(QkKernel *k);

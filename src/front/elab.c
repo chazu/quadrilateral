@@ -2608,9 +2608,9 @@ static void phen_maps(Elab *e, uint32_t phen)
 
 /* The rate of a flow can follow a stock. The gain is the change of the flow
  * for one unit of the stock. The compiler makes it from the laws, as cells
- * and propagators of the content. The kernel native.rate adds the gains of
- * each stock that it moves, from the flows of all kernels, and keeps its
- * step at half of the time constant of that stock (ADR 0025).
+ * and propagators of the content. One kernel native.rate owns each loop of
+ * stocks. It reads the gains of the loop from the flows of all kernels, and
+ * it keeps the step at half of the time constant of the loop (ADR 0025).
  *
  * The pass works in a relative form. Each stock s has a size S: a constant,
  * the size of the stock at the start and one unit more, as a power of ten.
@@ -3091,12 +3091,6 @@ static void gain_rank(GPass *g)
     free(uses);
 }
 
-static int cmp_u64(const void *x, const void *y)
-{
-    uint64_t a = *(const uint64_t *) x, b = *(const uint64_t *) y;
-    return a < b ? -1 : a > b;
-}
-
 typedef struct { uint32_t rank, cell; } GStep;
 typedef VEC(GStep) GSteps;
 
@@ -3156,8 +3150,8 @@ typedef struct { uint32_t sid, cell; GVal *memo; uint8_t *state; uint32_t size; 
 typedef VEC(GSeen) GSeens;
 
 /* A gain: the cell `cell`, of the transfer t of the kernel k, on the stock i
- * for the stock j. */
-typedef struct { uint32_t k, t, i, j, cell; } GTerm;
+ * for the stock j. minus: the flow takes from the stock i. */
+typedef struct { uint32_t k, t, i, j, cell; bool minus; } GTerm;
 typedef struct { uint32_t i, j; } GEdge;
 
 static uint32_t gain_find(uint32_t *up, uint32_t c)
@@ -3180,10 +3174,8 @@ static size_t gain_seen(GSeens *seen, uint32_t sid, uint32_t cell, uint32_t n)
 /* The loops of the stocks. An edge (i, j) says that a flow on the stock i
  * follows the stock j. Two stocks are in one loop if each follows the other,
  * directly or through more stocks: a strong component of the graph. loop[i]
- * is the number of the loop of the stock i. tree[l] is true if the loop l is
- * one stock, or stocks that follow each other only in pairs with no ring:
- * the pairs make a tree. Returns the count of the loops. */
-static uint32_t gain_loops(uint32_t ns, const GEdge *edges, size_t nedges, uint32_t *loop, uint8_t **tree_out)
+ * is the number of the loop of the stock i. Returns the count of the loops. */
+static uint32_t gain_loops(uint32_t ns, const GEdge *edges, size_t nedges, uint32_t *loop)
 {
     /* the stocks that follow j, and the stocks that i follows, as lists */
     uint32_t *out0 = qf_xcalloc(ns + 2, sizeof *out0), *in0 = qf_xcalloc(ns + 2, sizeof *in0);
@@ -3243,21 +3235,6 @@ static uint32_t gain_loops(uint32_t ns, const GEdge *edges, size_t nedges, uint3
         }
         nloops++;
     }
-    /* a loop is a tree if it has one pair less than it has stocks */
-    uint32_t *stocks = qf_xcalloc(nloops + 1, sizeof *stocks), *pairs = qf_xcalloc(nloops + 1, sizeof *pairs);
-    uint64_t *keys = qf_xcalloc(nedges + 1, sizeof *keys);
-    size_t nkeys = 0;
-    for (uint32_t i = 0; i < ns; i++) stocks[loop[i]]++;
-    for (size_t i = 0; i < nedges; i++) {
-        uint32_t a = edges[i].i < edges[i].j ? edges[i].i : edges[i].j, b = edges[i].i < edges[i].j ? edges[i].j : edges[i].i;
-        if (a != b && loop[a] == loop[b]) keys[nkeys++] = ((uint64_t) a << 32) | b;
-    }
-    qsort(keys, nkeys, sizeof *keys, cmp_u64);
-    for (size_t i = 0; i < nkeys; i++)
-        if (!i || keys[i] != keys[i - 1]) pairs[loop[keys[i] >> 32]]++;
-    uint8_t *tree = qf_xcalloc(nloops + 1, 1);
-    for (uint32_t l = 0; l < nloops; l++) tree[l] = pairs[l] + 1 == stocks[l];
-    *tree_out = tree;
     free(out0);
     free(in0);
     free(out);
@@ -3266,9 +3243,6 @@ static uint32_t gain_loops(uint32_t ns, const GEdge *edges, size_t nedges, uint3
     free(order);
     free(stack);
     free(done);
-    free(stocks);
-    free(pairs);
-    free(keys);
     return nloops;
 }
 
@@ -3283,16 +3257,20 @@ static int gain_reads(const QiKernelUse *reader, const QiKernelUse *owner)
     return owner->model == reader->model ? 0 : reader->model != QI_NONE ? 1 : 2;
 }
 
-static int cmp_term_i(const void *x, const void *y)
+/* The cell that names a stock in the gains of the kernel ku: the cell of the
+ * model of the kernel if the stock is behind a port of a model, else the
+ * first cell of the stock. */
+static uint32_t gain_stock_cell(const Elab *e, const U32Vec *cells, const QiKernelUse *ku)
 {
-    const GTerm *a = *(const GTerm *const *) x, *b = *(const GTerm *const *) y;
-    return a->i != b->i ? (a->i < b->i ? -1 : 1) : a < b ? -1 : a > b;
+    for (size_t i = 0; i < cells->n; i++)
+        if (e->cells.v[cells->v[i]].phen == ku->phen && e->cells.v[cells->v[i]].model == ku->model) return cells->v[i];
+    return cells->v[0];
 }
 
-static int cmp_term_j(const void *x, const void *y)
+static int cmp_u32(const void *x, const void *y)
 {
-    const GTerm *a = *(const GTerm *const *) x, *b = *(const GTerm *const *) y;
-    return a->j != b->j ? (a->j < b->j ? -1 : 1) : a < b ? -1 : a > b;
+    uint32_t a = *(const uint32_t *) x, b = *(const uint32_t *) y;
+    return a < b ? -1 : a > b;
 }
 
 /* Makes the gains of the stocks that the kernels native.rate move (ADR 0024,
@@ -3310,17 +3288,12 @@ static int cmp_term_j(const void *x, const void *y)
  * `gain.source` or `gain.sink` for i = j, and the same with `_N` for another
  * stock j.
  *
- * A stock belongs to all its flows, so the pass then gives each kernel the
- * gains of each stock that it moves, from the flows of all kernels:
- *
- * - each gain of a flow on the stock for the stock;
- * - for a stock j in a loop with the stock (each follows the other), the
- *   gains of the flows on the stock for j. If the loop is a tree of pairs,
- *   the kernel also gets the gains of the flows on j for the stock, and it
- *   takes the root of the product: the sizes are not in that number. In a
- *   larger loop the gains keep the sizes;
- * - no gain for a stock j that does not follow the stock back. Such a stock
- *   is an input for the stock, and it makes no loop.
+ * The pass makes a gain only if i and j are in one loop: each follows the
+ * other, through the flows of all kernels. A stock j outside the loop of i
+ * is an input for i, and it needs no gain. One kernel owns each loop with a
+ * gain, and it gets the gains of the loop with the sizes in them: the sizes
+ * scale the matrix of the loop, and they do not change its eigenvalues. Each
+ * kernel gets the gains of its own flows (see the owner of each loop below).
  *
  * A flow is watched (ADR 0020 section 5) if the compiler cannot tell what
  * its rate follows, or if it follows a stock that only a kernel in C moves. */
@@ -3428,8 +3401,7 @@ static void gains(Elab *e)
     }
     const uint32_t ns = (uint32_t) stocks.n;
     uint32_t *loop = qf_xcalloc(ns + 1, sizeof *loop);
-    uint8_t *tree = NULL;
-    gain_loops(ns, edges.v, edges.n, loop, &tree);
+    const uint32_t nloops = gain_loops(ns, edges.v, edges.n, loop);
 
     /* --- the gains of each flow --- */
     for (size_t k = 0; k < e->kernels.n; k++) {
@@ -3536,7 +3508,7 @@ static void gains(Elab *e)
                     emit_one_way(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
                     if (at == j) own[i] = gain;
                     else more[nmore++] = gain;
-                    GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain };
+                    GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain, i == 0 };
                     VEC_PUSH(terms, term);
                 }
             }
@@ -3549,123 +3521,180 @@ static void gains(Elab *e)
         }
     }
 
-    /* --- the gains of each stock, for each kernel that moves it --- */
-    /* For each stock: how many kernels native.rate move it. A kernel in C
-     * has its own steps, and no grid makes them the same. */
-    uint32_t *movers = qf_xcalloc(ns + 1, sizeof *movers), *last = qf_xcalloc(ns + 1, sizeof *last);
-    for (size_t k = 0; k < e->kernels.n; k++)
-        for (uint32_t t = 0; t < e->kernels.v[k].ntransfers && !strcmp(e->kernels.v[k].kernel, "native.rate"); t++)
-            for (int end = 0; end < 2; end++) {
-                uint32_t c = end ? e->kernels.v[k].transfers[t].to : e->kernels.v[k].transfers[t].from;
-                if (c == QI_NONE || c >= n || sid[c] == QI_NONE || last[sid[c]] == k + 1) continue;
-                last[sid[c]] = (uint32_t) k + 1;
-                movers[sid[c]]++;
+    /* --- the owner of each loop (ADR 0025) --- */
+    /* The world stops each kernel at the earliest horizon of all kernels, so
+     * one kernel can limit the steps of a loop for all kernels on it. The
+     * owner of a loop is the kernel native.rate with the lowest index that
+     * moves a stock of the loop and that is not a kernel of a model. A kernel
+     * of a model that moves a stock of the loop is an owner also: it runs
+     * only while its model is active, and its gains have values only then.
+     * An owner gets each gain of the loop that it can read, and the rate of
+     * each flow on a stock of the loop. Each kernel gets the gains of its own
+     * flows, so that it knows when it must watch a flow. */
+    /* the gains of each loop, in the order of the kernels and their flows */
+    uint32_t *l0 = qf_xcalloc(nloops + 2, sizeof *l0), *fill = qf_xcalloc(nloops + 1, sizeof *fill);
+    const GTerm **by_loop = qf_xcalloc(terms.n + 1, sizeof *by_loop);
+    for (size_t x = 0; x < terms.n; x++) l0[loop[terms.v[x].i] + 1]++;
+    for (uint32_t l = 0; l < nloops; l++) l0[l + 1] += l0[l];
+    for (size_t x = 0; x < terms.n; x++) by_loop[l0[loop[terms.v[x].i]] + fill[loop[terms.v[x].i]]++] = &terms.v[x];
+    /* the rates of the flows on the stocks of each loop: the kernel and the cell */
+    typedef struct { uint32_t k, cell; } GRate;
+    VEC(GRate) rates = { 0 };
+    U32Vec rloop = { 0 };
+    for (size_t k = 0; k < e->kernels.n; k++) {
+        const QiKernelUse *ku = &e->kernels.v[k];
+        if (strcmp(ku->kernel, "native.rate")) continue;
+        for (uint32_t t = 0; t < ku->ntransfers; t++) {
+            const QiTransfer *tr = &ku->transfers[t];
+            const uint32_t a = tr->from == QI_NONE ? QI_NONE : loop[sid[tr->from]], b = tr->to == QI_NONE ? QI_NONE : loop[sid[tr->to]];
+            for (int end = 0; end < 2 && tr->rate != QI_NONE; end++) {
+                const uint32_t l = end ? b : a;
+                if (l == QI_NONE || (end && l == a)) continue;
+                GRate r = { (uint32_t) k, tr->rate };
+                VEC_PUSH(rates, r);
+                VEC_PUSH(rloop, l);
             }
-    free(last);
-    const GTerm **by_i = qf_xcalloc(terms.n + 1, sizeof *by_i), **by_j = qf_xcalloc(terms.n + 1, sizeof *by_j);
-    uint32_t *i0 = qf_xcalloc(ns + 2, sizeof *i0), *j0 = qf_xcalloc(ns + 2, sizeof *j0);
-    for (size_t x = 0; x < terms.n; x++) {
-        by_i[x] = by_j[x] = &terms.v[x];
-        i0[terms.v[x].i + 1]++;
-        j0[terms.v[x].j + 1]++;
+        }
     }
-    for (uint32_t s = 0; s < ns; s++) {
-        i0[s + 1] += i0[s];
-        j0[s + 1] += j0[s];
+    uint32_t *r0 = qf_xcalloc(nloops + 2, sizeof *r0);
+    const GRate **by_rloop = qf_xcalloc(rates.n + 1, sizeof *by_rloop);
+    memset(fill, 0, (nloops + 1) * sizeof *fill);
+    for (size_t x = 0; x < rates.n; x++) r0[rloop.v[x] + 1]++;
+    for (uint32_t l = 0; l < nloops; l++) r0[l + 1] += r0[l];
+    for (size_t x = 0; x < rates.n; x++) by_rloop[r0[rloop.v[x]] + fill[rloop.v[x]]++] = &rates.v[x];
+    /* the owner of each loop that is not a kernel of a model */
+    uint32_t *owner = qf_xcalloc(nloops + 1, sizeof *owner);
+    for (uint32_t l = 0; l < nloops; l++) owner[l] = QI_NONE;
+    for (size_t k = e->kernels.n; k-- > 0;) {
+        const QiKernelUse *ku = &e->kernels.v[k];
+        if (strcmp(ku->kernel, "native.rate") || ku->model != QI_NONE) continue;
+        for (uint32_t t = 0; t < ku->ntransfers; t++)
+            for (int end = 0; end < 2; end++) {
+                const uint32_t c = end ? ku->transfers[t].to : ku->transfers[t].from;
+                if (c != QI_NONE) owner[loop[sid[c]]] = (uint32_t) k;
+            }
     }
-    qsort(by_i, terms.n, sizeof *by_i, cmp_term_i);
-    qsort(by_j, terms.n, sizeof *by_j, cmp_term_j);
+    uint32_t *stamp = qf_xcalloc(nloops + 1, sizeof *stamp);
     for (size_t k = 0; k < e->kernels.n; k++) {
         QiKernelUse *ku = &e->kernels.v[k];
         if (strcmp(ku->kernel, "native.rate")) continue;
         const InstInfo *ii = &e->f->insts.v[e->insts.v[ku->phen]];
         VEC(QiGain) rows = { 0 };
         VEC(QiBind) binds = { 0 };
-        U32Vec copies = { 0 };                                   /* a gain of another phenomenon, and its copy here */
-        for (size_t s = 0; s < seens[k].n; s++) {
-            const GSeen *sn = &seens[k].v[s];
-            if (sn->cell == QI_NONE) continue;                   /* the kernel does not move this stock */
-            const uint32_t i = sn->sid;
-            size_t before = rows.n;
-            /* shared: a flow of another kernel native.rate moves the stock, or the stock has a gain of such a flow */
-            bool watch = false, shared = movers[i] > 1;
-            for (int back = 0; back < 2; back++) {
-                /* the gains of the flows on the stock, then the gains of the flows on the other stock of a pair */
-                const GTerm **list = back ? by_j : by_i;
-                const uint32_t *at0 = back ? j0 : i0;
-                for (uint32_t x = at0[i]; x < at0[i + 1]; x++) {
-                    const GTerm *term = list[x];
-                    const uint32_t other = back ? term->i : term->j;
-                    if (back && (other == i || loop[other] != loop[i] || !tree[loop[i]])) continue;
-                    if (!back && other != i && loop[other] != loop[i]) continue;
-                    int reads = gain_reads(ku, &e->kernels.v[term->k]);
-                    watch |= reads == 2;
-                    if (reads) continue;
-                    QiGain row = { sn->cell, term->cell, other != i && tree[loop[i]] ? stocks.v[other].cells.v[0] : QI_NONE, back != 0,
-                                   false };
-                    VEC_PUSH(rows, row);
-                    shared |= term->k != k;
-                }
+        U32Vec mine = { 0 }, done = { 0 }, copies = { 0 };       /* copies: a cell of another phenomenon, and its copy here */
+        /* the loops with gains that the kernel moves, in the order of their numbers */
+        for (uint32_t t = 0; t < ku->ntransfers; t++)
+            for (int end = 0; end < 2; end++) {
+                const uint32_t c = end ? ku->transfers[t].to : ku->transfers[t].from;
+                if (c == QI_NONE || l0[loop[sid[c]] + 1] == l0[loop[sid[c]]] || stamp[loop[sid[c]]] == k + 1) continue;
+                stamp[loop[sid[c]]] = (uint32_t) k + 1;
+                VEC_PUSH(mine, loop[sid[c]]);
             }
-            /* The world gives a kernel only the cells of its phenomenon. So
-             * a gain of a flow of another phenomenon gets a copy here: an
-             * inner value of this phenomenon, and an equation, as a law that
-             * reads through a port has them. */
+        qsort(mine.v, mine.n, sizeof *mine.v, cmp_u32);
+        uint32_t number = 0;
+        for (size_t m = 0; m < mine.n; m++) {
+            const uint32_t l = mine.v[m];
+            if (ku->model == QI_NONE && owner[l] != k) continue;
+            /* The world gives a kernel only the cells of its phenomenon. So a
+             * gain or a rate of another phenomenon gets a copy here: an inner
+             * value of this phenomenon, and an equation, as a law that reads
+             * through a port has them. The copy has the name of the first
+             * flow of the kernel on the loop. */
             const char *stated = NULL;
+            uint32_t at = QI_NONE;
             bool sink = false;
             for (uint32_t t = 0; t < ku->ntransfers && !stated; t++)
-                if (ku->transfers[t].stated && (ku->transfers[t].from == sn->cell || ku->transfers[t].to == sn->cell)) {
+                for (int end = 0; end < 2 && !stated; end++) {
+                    const uint32_t c = end ? ku->transfers[t].to : ku->transfers[t].from;
+                    if (c == QI_NONE || loop[sid[c]] != l || !ku->transfers[t].stated) continue;
                     stated = ku->transfers[t].stated;
-                    sink = ku->transfers[t].to == sn->cell;
+                    sink = end;
+                    at = c;
                 }
-            for (size_t r = before; r < rows.n; r++) {
-                const uint32_t far = rows.v[r].gain;
-                if (far == QI_NONE || e->cells.v[far].phen == ku->phen) continue;
-                uint32_t copy = QI_NONE;
-                for (size_t c = 0; c < copies.n && copy == QI_NONE; c += 2)
-                    if (copies.v[c] == far) copy = copies.v[c + 1];
-                if (copy == QI_NONE && stated) {
-                    Buf name = { 0 }, text = { 0 };
-                    qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
-                    qf_buf_printf(&text, "the gain %s, for the stock %s", e->cells.v[far].path, e->cells.v[sn->cell].path);
-                    Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
-                    qf_buf_free(&name);
-                    qf_buf_free(&text);
-                    QType qt = e->ctypes.v[far];
-                    copy = inner(&law, &qt, qi_top());
-                    if (copy != QI_NONE) {
-                        emit_one_way(&law, QI_EQUAL, copy, far, QI_NONE);
-                        VEC_PUSH(copies, far);
-                        VEC_PUSH(copies, copy);
+            bool watch = false;
+            const size_t before = rows.n;
+            done.n = 0;
+            for (int pass = 0; pass < 2 && (!pass || rows.n > before); pass++) {
+                const uint32_t n0 = pass ? r0[l] : l0[l], n1 = pass ? r0[l + 1] : l0[l + 1];
+                for (uint32_t x = n0; x < n1; x++) {
+                    const uint32_t from = pass ? by_rloop[x]->k : by_loop[x]->k, far = pass ? by_rloop[x]->cell : by_loop[x]->cell;
+                    /* A gain or a rate of a flow of a model has a value only while that model is active. A gain that
+                     * the owner cannot read makes it watch its flows on the loop (see gain_reads). */
+                    int reads = gain_reads(ku, &e->kernels.v[from]);
+                    if (reads == 2 && !pass) watch = true;
+                    if (reads) continue;
+                    if (pass) {
+                        bool again = false;
+                        for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == far;
+                        if (again) continue;                     /* the flows of a reaction have one rate */
+                        VEC_PUSH(done, far);
+                    }
+                    uint32_t cell = far;
+                    if (e->cells.v[far].phen != ku->phen) {
+                        cell = QI_NONE;
+                        for (size_t c = 0; c < copies.n && cell == QI_NONE; c += 2)
+                            if (copies.v[c] == far) cell = copies.v[c + 1];
+                        if (cell == QI_NONE && stated) {
+                            Buf name = { 0 }, text = { 0 };
+                            qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
+                            qf_buf_printf(&text, "the %s %s, for the loop of %s", pass ? "rate" : "gain", e->cells.v[far].path,
+                                          e->cells.v[at].path);
+                            Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                            qf_buf_free(&name);
+                            qf_buf_free(&text);
+                            QType qt = e->ctypes.v[far];
+                            cell = inner(&law, &qt, qi_top());
+                            if (cell != QI_NONE) {
+                                emit_one_way(&law, QI_EQUAL, cell, far, QI_NONE);
+                                VEC_PUSH(copies, far);
+                                VEC_PUSH(copies, cell);
+                            }
+                        }
+                    }
+                    if (cell == QI_NONE) {
+                        watch = true;                            /* no copy: the kernel does not get this cell, and it watches */
+                        continue;
+                    }
+                    if (!pass) {
+                        const GTerm *term = by_loop[x];
+                        QiGain row = { QI_GAIN_LOOP, number, gain_stock_cell(e, &stocks.v[term->i].cells, ku),
+                                       gain_stock_cell(e, &stocks.v[term->j].cells, ku), cell, QI_NONE, term->minus };
+                        VEC_PUSH(rows, row);
+                    } else {
+                        QiGain row = { QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
+                        VEC_PUSH(rows, row);
                     }
                 }
-                if (copy == QI_NONE) {
-                    /* no copy: the kernel does not get this gain, and it watches its flows on the stock */
-                    watch = true;
-                    rows.v[r] = rows.v[--rows.n];
-                    r--;
-                    continue;
-                }
-                rows.v[r].gain = copy;
             }
-            if (rows.n == before) {
-                QiGain row = { sn->cell, QI_NONE, QI_NONE, false, false };
-                VEC_PUSH(rows, row);
+            if (rows.n > before) number++;
+            for (uint32_t t = 0; t < ku->ntransfers && watch; t++) {
+                const QiTransfer *tr = &ku->transfers[t];
+                if ((tr->from != QI_NONE && loop[sid[tr->from]] == l) || (tr->to != QI_NONE && loop[sid[tr->to]] == l))
+                    ku->transfers[t].watched = true;
             }
-            for (size_t r = before; r < rows.n; r++) rows.v[r].shared = shared;
-            /* a slot for each gain that the kernel does not read yet */
-            for (size_t r = before; r < rows.n; r++) {
-                const uint32_t cell = rows.v[r].gain;
-                bool have = cell == QI_NONE;
-                for (uint32_t b = 0; b < ku->nbinds && !have; b++) have = ku->binds[b].cell == cell;
-                for (size_t b = 0; b < binds.n && !have; b++) have = binds.v[b].cell == cell;
-                if (have) continue;
-                const char *path = e->cells.v[cell].path;
-                QiBind bind = { keep(e, path + strlen(ii->name) + 1), QK_IN, cell, QI_NONE, NULL };
-                VEC_PUSH(binds, bind);
+        }
+        /* the gains of each flow of the kernel. A flow that is not watched and has no gain follows no stock of a loop */
+        for (uint32_t t = 0; t < ku->ntransfers; t++) {
+            const QiTransfer *tr = &ku->transfers[t];
+            const size_t before = rows.n;
+            for (uint32_t m = 0; m < 2 + tr->nmore; m++) {
+                const uint32_t cell = m < 2 ? tr->gain[m] : tr->more[m - 2];
+                QiGain row = { QI_GAIN_FLOW, QI_NONE, QI_NONE, QI_NONE, cell, t, false };
+                if (cell != QI_NONE) VEC_PUSH(rows, row);
             }
-            for (uint32_t t = 0; t < ku->ntransfers && watch; t++)
-                if (ku->transfers[t].from == sn->cell || ku->transfers[t].to == sn->cell) ku->transfers[t].watched = true;
+            QiGain none = { QI_GAIN_FLOW, QI_NONE, QI_NONE, QI_NONE, QI_NONE, t, false };
+            if (rows.n == before && !tr->watched) VEC_PUSH(rows, none);
+        }
+        /* a slot for each cell that the kernel does not read yet */
+        for (size_t r = 0; r < rows.n; r++) {
+            const uint32_t cell = rows.v[r].cell;
+            bool have = cell == QI_NONE;
+            for (uint32_t b = 0; b < ku->nbinds && !have; b++) have = ku->binds[b].cell == cell;
+            for (size_t b = 0; b < binds.n && !have; b++) have = binds.v[b].cell == cell;
+            if (have) continue;
+            const char *path = e->cells.v[cell].path;
+            QiBind bind = { keep(e, path + strlen(ii->name) + 1), QK_IN, cell, QI_NONE, NULL };
+            VEC_PUSH(binds, bind);
         }
         QiBind *all = qf_alloc(e->mem, (ku->nbinds + binds.n + 1) * sizeof(QiBind));
         memcpy(all, ku->binds, ku->nbinds * sizeof(QiBind));
@@ -3677,8 +3706,19 @@ static void gains(Elab *e)
         ku->ngains = (uint32_t) rows.n;
         VEC_FREE(rows);
         VEC_FREE(binds);
+        VEC_FREE(mine);
+        VEC_FREE(done);
         VEC_FREE(copies);
     }
+    free(l0);
+    free(fill);
+    free(by_loop);
+    free(r0);
+    free(by_rloop);
+    free(owner);
+    free(stamp);
+    VEC_FREE(rates);
+    VEC_FREE(rloop);
 
     for (size_t k = 0; k < e->kernels.n; k++) {
         for (size_t s = 0; s < seens[k].n; s++) {
@@ -3696,12 +3736,6 @@ static void gains(Elab *e)
     VEC_FREE(steps);
     free(seens);
     free(loop);
-    free(tree);
-    free(movers);
-    free(by_i);
-    free(by_j);
-    free(i0);
-    free(j0);
     free(up);
     free(sid);
     free(g.comp);
@@ -4004,9 +4038,9 @@ static QIr *finish(Elab *e)
             for (uint32_t m = 0; m < e->kernels.v[i].transfers[t].nmore; m++) REMAP(e->kernels.v[i].transfers[t].more[m]);
         }
         for (uint32_t r = 0; r < e->kernels.v[i].ngains; r++) {
-            REMAP(e->kernels.v[i].gains[r].stock);
-            REMAP(e->kernels.v[i].gains[r].gain);
-            REMAP(e->kernels.v[i].gains[r].pair);
+            REMAP(e->kernels.v[i].gains[r].row);
+            REMAP(e->kernels.v[i].gains[r].column);
+            REMAP(e->kernels.v[i].gains[r].cell);
         }
     }
 #undef REMAP

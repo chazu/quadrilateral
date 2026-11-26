@@ -147,16 +147,18 @@ char *qi_text(const QIr *ir)
                 if (k->transfers[t].watched) qf_buf_puts(&b, ", watched for turns");
                 qf_buf_putc(&b, '\n');
             }
-            /* the gains of each stock (ADR 0025) */
+            /* the gains of the loops that the kernel owns, and of its flows (ADR 0025) */
             for (uint32_t r = 0; r < k->ngains; r++) {
                 const QiGain *gn = &k->gains[r];
-                if (gn->gain == QI_NONE) {
-                    qf_buf_printf(&b, "    stock %s: no gain%s\n", cell_path(ir, gn->stock), gn->shared ? ", shared" : "");
-                    continue;
-                }
-                qf_buf_printf(&b, "    stock %s: the gain %s", cell_path(ir, gn->stock), cell_path(ir, gn->gain));
-                if (gn->pair != QI_NONE) qf_buf_printf(&b, ", %s %s", gn->back ? "back from" : "with", cell_path(ir, gn->pair));
-                qf_buf_printf(&b, "%s\n", gn->shared ? ", shared" : "");
+                if (gn->kind == QI_GAIN_LOOP)
+                    qf_buf_printf(&b, "    loop %u: row %s, column %s, the gain %s%s\n", gn->loop, cell_path(ir, gn->row),
+                                  cell_path(ir, gn->column), cell_path(ir, gn->cell), gn->minus ? ", minus" : "");
+                else if (gn->kind == QI_GAIN_RATE)
+                    qf_buf_printf(&b, "    loop %u: the rate %s\n", gn->loop, cell_path(ir, gn->cell));
+                else if (gn->cell != QI_NONE)
+                    qf_buf_printf(&b, "    transfer %s: its gain %s\n", k->transfers[gn->transfer].name, cell_path(ir, gn->cell));
+                else
+                    qf_buf_printf(&b, "    transfer %s: no gain\n", k->transfers[gn->transfer].name);
             }
         }
         for (uint32_t i = 0; i < ir->nmaps; i++) {
