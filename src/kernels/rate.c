@@ -301,13 +301,47 @@ static km_i128 loop_bound(QkInstance *inst, const Loop *lp)
     return best > (km_u128) GAIN_MOST ? GAIN_MOST : (km_i128) best;
 }
 
+/* The root of v, rounded up. */
+static km_u128 root_up(km_u128 v)
+{
+    if (v == 0) return 0;
+    km_u128 x = (km_u128) 1 << ((bits(v) + 1) / 2), y;      /* x is not below the root */
+    while ((y = (x + v / x) / 2) < x) x = y;                 /* Newton: x falls to the root, rounded down */
+    return x * x < v ? x + 1 : x;
+}
+
+/* The smallest tolerance of the transfers of the kernel, in units of 10^-9.
+ * The owner of a loop cannot see the tolerances of the flows of other
+ * kernels on the loop, so only its own transfers count. */
+static int64_t least_tolerance(QkInstance *inst, QkCall *call)
+{
+    const Gen *g = inst->g;
+    int64_t least = 1000000000;
+    for (uint32_t t = 0; t < g->k.ntransfers; t++) {
+        int64_t tol = inst->host->read(call, g->uses[t].tolerance).lo;
+        if (tol < least) least = tol;
+    }
+    return least < 1 ? 1 : least;
+}
+
 /* A loop of two stocks that swings. J has the signed sums of the gains: a
  * gain counts below zero if its flow takes from the stock of its row. With
  * the trace T and the determinant D of J, the eigenvalues are complex if
  * T^2 < 4 D. For T < 0 the swing is damped, and an explicit step is stable
- * only below |T| / D. The result is half of that step, in ticks, or
- * QK_NO_TIME if the loop does not swing. */
-static int64_t swing_step(const QkInstance *inst, const Loop *lp)
+ * only below |T| / D. The second limit is half of that step, in ticks, or
+ * QK_NO_TIME if the loop does not swing.
+ *
+ * |T| / (2 D) goes to zero with the damping, and a swing with little damping
+ * then needs a very large count of steps (quad-k77). So the second limit is
+ * never shorter than tolerance / root(D). The reason: explicit steps add
+ * about step × root(D) / 2 to the size of a swing for each radian, so with
+ * this floor a swing gains at most half of the tolerance in size for each
+ * radian. The kernel treats a swing with no damping in the same way, through
+ * the rule of the tolerance. The floor acts only while the damping ratio
+ * |T| / (2 root(D)) is below the tolerance. The tolerance is that of
+ * least_tolerance. The root rounds up, so the floor is not longer than its
+ * exact value. */
+static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
 {
     const LoopGain *gains = &inst->g->lgains[lp->gain0];
     const km_i128 *mid = &inst->mid[lp->gain0];
@@ -323,6 +357,9 @@ static int64_t swing_step(const QkInstance *inst, const Loop *lp)
     if (t >= 0 || d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
     /* |T| / (2 D) in ticks: the units of T are 10^-18 per tick, and of D 10^-36 per tick^2 */
     km_i128 step = -t * GAIN_ONE / (2 * d);
+    /* tolerance / root(D) in ticks: the tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
+    const km_i128 floor_ = (km_i128) least_tolerance(inst, call) * 1000000000 / (km_i128) root_up((km_u128) d);
+    if (floor_ > step) step = floor_;
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
 
@@ -362,7 +399,7 @@ static int64_t loops_step(QkInstance *inst, QkCall *call)
         }
         int64_t step = gain_step(loop_bound(inst, lp));
         if (lp->n == 2) {
-            int64_t swing = swing_step(inst, lp);
+            int64_t swing = swing_step(inst, call, lp);
             if (swing < step) step = swing;
         }
         if (step < limit) limit = step;

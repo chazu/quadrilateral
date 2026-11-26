@@ -900,6 +900,28 @@ void test_rate_loop_rounding(void)
     }
 }
 
+/* The floor of the second limit (quad-k77). A swing with little damping:
+ * x' = -e x - y, y' = x - e y, with e = 10^-5 per second. |T| / (2 D) is
+ * 10^-5 s, so the second limit alone needs 10^5 steps for 1 s. The floor
+ * tolerance / root(D) is 0.01 s for the tolerance of 1 % of the tap: about
+ * 100 steps, and 14 that double the step from one tick. The first limit,
+ * 1 / (2 × 1.00001) s, is longer. */
+void test_rate_swing_floor(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;
+    const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                             RATE(0, 0), FLOW(0, QK_NONE) };
+    const QInterval g[] = { PER(0.00001), PER(1), PER(1), PER(0.00001) };
+    uint64_t steps = loop_steps(e, 6, g, 4, litre, 1, &v);
+    CHECK(steps >= 100 && steps <= 120);
+    CHECK_I64(v, 1000000);
+    /* with the damping ratio 0.1, above the tolerance, the floor does not act: |T| / (2 D) = 0.099 s */
+    const QInterval damped[] = { PER(0.1), PER(1), PER(1), PER(0.1) };
+    steps = loop_steps(e, 6, damped, 4, litre, 10, &v);
+    CHECK(steps >= 101 && steps <= 125);                                   /* 101 steps of 0.099 s, and the doubling */
+}
+
 /* R26 of a third hunt. A watched rate that turned once holds its step at
  * the time since its last change, also while its next changes are not
  * turns (ADR 0020 section 5). The tap goes up at 10 s, down at 20 s (a

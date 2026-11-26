@@ -125,8 +125,11 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * gain is the larger end of its range. For a loop of two stocks that swings,
  * the step is also at most |T| / (2 D), with T and D the trace and the
  * determinant of the signed gains: explicit steps of a damped swing grow
- * above that step. The limit holds for each step, also the first step after
- * a jump of a rate.
+ * above that step. That second limit is never shorter than tolerance /
+ * root(D), for the smallest tolerance of the transfers of the owner: a swing
+ * with little damping then gains at most half of the tolerance in size for
+ * each radian. The owner cannot see the tolerances of other kernels. The
+ * limit holds for each step, also the first step after a jump of a rate.
  *
  * The scales of the gains of a loop can contain the sizes of its stocks: a
  * gain on the stock i for the stock j can have the scale c + e_j - e_i, for
