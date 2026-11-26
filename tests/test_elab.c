@@ -2643,8 +2643,9 @@ void test_gain_from_laws(void)
                             "tank: #Tank & { volume: 2m^3, empties: 100s }\n");
     if (ir) {
         char *text = qi_text(ir);
-        /* the size of the stock for the pass: the power of ten above the 2 m^3 of the start (ADR 0025 section 3) */
-        HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-12 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 10\n");
+        /* the size of the stock for the pass: the power of ten above the 2 m^3 of the start (ADR 0025 section 3). The
+         * gain is 0.01 per second at the start, so its cell has 9 digits with the scale -10 (quad-qfe) */
+        HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-10 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 10\n");
         HAS(text, "    loop 0: row tank.volume, column tank.volume, the gain tank.leak.gain.source, minus\n"
                   "    loop 0: the rate tank.outflow\n"
                   "    transfer leak: its gain tank.leak.gain.source\n");

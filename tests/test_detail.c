@@ -2526,9 +2526,10 @@ void test_gain_after_a_long_rest(void)
         OK(qw_run(w, 100500 * SEC));
         int64_t v = stock(w, "tank.volume");
         CHECK(v > 196600000 && v < 200700000);                      /* 0.19865 m^3, within 1 % */
-        /* the gain is 1 / 100 s, also for the empty tank, and the step is at most half of 100 s */
+        /* the gain is 1 / 100 s, also for the empty tank, and the step is at most half of 100 s. The cell has the
+         * scale -10: 9 digits for the value at the start (quad-qfe) */
         QInterval gain = qw_get(w, "tank.leak.gain.source");
-        CHECK(gain.lo > 9990000000 && gain.hi < 10010000000);
+        CHECK(gain.lo > 99900000 && gain.hi < 100100000);
     }
     qw_free(w);
     qi_free(ir);

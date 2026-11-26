@@ -2738,19 +2738,72 @@ static int64_t gain_units(const Elab *e, const uint32_t *cells, uint32_t ncells)
     return p;
 }
 
-/* The scale of the gain of a flow on the stock i for the stock j, with the
- * sizes Sj and Si in whole units. The gain is the change of the rate for one
- * unit of j, times Sj / Si. So it has the size of that change times the ratio
- * of the sizes. Its scale is -12 times that ratio: then each gain holds the
- * same digits as a gain with i = j, and a ratio of 10^12 of the sizes does
- * not make one gain too large for its cell and its partner too small
- * (quad-b26). The kernel removes the ratio again (see quad/kernels.h). */
+/* The scale of the gain of a flow on the stock i for the stock j from the
+ * sizes Sj and Si in whole units, for a gain that has no value at the start
+ * (see gain_start_scales). The gain is the change of the rate for one unit
+ * of j, times Sj / Si. For a rate that is linear in the stocks the change is
+ * a constant, so the gain has about the size of that constant times the
+ * ratio of the sizes, and the scale is -12 times that ratio (quad-b26). */
 static int8_t gain_scale(int64_t sj, int64_t si)
 {
     int s = -12;
     for (; sj > 1; sj /= 10) s++;
     for (; si > 1; si /= 10) s--;
     return (int8_t) s;
+}
+
+/* A gain cell and what its scale comes from: the cell `rel` that the gain
+ * divides by the size Si, and the sizes Si and Sj. */
+typedef struct { uint32_t gain, rel; int64_t si, sj; } GScale;
+typedef VEC(GScale) GScales;
+
+static QNet *law_net(Elab *e, const QInterval *values, QnCell *id, uint32_t *which);
+
+/* The scale of each gain cell from its value at the start (quad-qfe). A rule
+ * from the sizes alone fits only one kind of law: the scale -12 + e_j - e_i
+ * fits a gain that does not follow the sizes, as a pipe between an ocean and
+ * a pond, and the scale -12 fits a gain whose law has the size of a stock in
+ * it. So the pass runs the laws with the values of the world at the start,
+ * and it reads the cell that each gain divides by Si. The scale of the gain
+ * gives that value about GAIN_DIGITS digits, so the gain can grow and fall
+ * by many powers of ten in its cell. A gain that is zero or has no bound at
+ * the start keeps the scale from the sizes: its value gives no size, and the
+ * sizes give the right size for a rate that is linear in the stocks. Each
+ * gain cell gets its kind here. */
+enum { GAIN_DIGITS = 9 };
+
+static void gain_start_scales(Elab *e, const GScales *list)
+{
+    const size_t n = e->cells.n;
+    QnCell *id = qf_xcalloc(n + 1, sizeof *id);
+    uint32_t *which = qf_xcalloc(e->props.n + 1, sizeof *which);
+    QInterval *bases = qf_xcalloc(n + 1, sizeof *bases);
+    for (size_t i = 0; i < n; i++) bases[i] = e->cells.v[i].base;
+    QNet *net = list->n ? law_net(e, bases, id, which) : NULL;
+    const bool ran = net && qn_propagate(net) == QN_OK;    /* one-way propagators cannot contradict the start */
+    for (size_t x = 0; x < list->n; x++) {
+        const GScale *gs = &list->v[x];
+        QType *qt = &e->ctypes.v[gs->gain];
+        qt->scale = gain_scale(gs->sj, gs->si);
+        QInterval v = ran ? qn_get(net, id[gs->rel]) : qi_top();
+        if (v.lo != Q_NINF && v.hi != Q_INF) {
+            uint64_t lo = v.lo < 0 ? 0 - (uint64_t) v.lo : (uint64_t) v.lo, hi = v.hi < 0 ? 0 - (uint64_t) v.hi : (uint64_t) v.hi;
+            uint64_t a = lo > hi ? lo : hi;
+            if (a) {
+                /* the place of the first digit of the gain: that of rel, minus the exponent of Si */
+                int lg = e->ctypes.v[gs->rel].scale;
+                for (; a >= 10; a /= 10) lg++;
+                for (int64_t si = gs->si; si > 1; si /= 10) lg--;
+                int scale = lg - (GAIN_DIGITS - 1);
+                qt->scale = (int8_t) (scale < -100 ? -100 : scale > 100 ? 100 : scale);
+            }
+        }
+        e->cells.v[gs->gain].kind = use_qtype(e, qt);
+    }
+    qn_free(net);
+    free(id);
+    free(which);
+    free(bases);
 }
 
 /* The cell with the size of the stock: a number of whole units. */
@@ -3475,6 +3528,7 @@ static void gains(Elab *e)
     GSeens *seens = qf_xcalloc(e->kernels.n + 1, sizeof *seens);
     U32Vec stack = { 0 }, reach = { 0 };
     GSteps steps = { 0 };
+    GScales scales = { 0 };
 
     /* --- which stock follows which, and the loops of the stocks --- */
     for (size_t k = 0; k < e->kernels.n; k++) {
@@ -3611,13 +3665,16 @@ static void gains(Elab *e)
                         watched = true;                          /* no gain here: a field has the path, or the units do not fit */
                         continue;
                     }
-                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true };
+                    /* the kind and the scale come later, from the value at the start (see gain_start_scales) */
+                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, QI_NONE, qi_top(), 0, false, true, true };
                     VEC_PUSH(e->cells, c);
                     VEC_PUSH(e->ctypes, qt);
                     VEC_PUSH(e->start, qi_top());
                     u64map_put(&e->paths, (uint64_t) (uintptr_t) path, e->cells.n);
                     uint32_t gain = (uint32_t) e->cells.n - 1;
                     emit_one_way(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
+                    GScale gs = { gain, rel.cell, si->units, sj->units };
+                    VEC_PUSH(scales, gs);
                     if (at == j) own[i] = gain;
                     else more[nmore++] = gain;
                     GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain, i == 0 };
@@ -3632,6 +3689,9 @@ static void gains(Elab *e)
             tr->watched = watched;
         }
     }
+
+    gain_start_scales(e, &scales);
+    VEC_FREE(scales);
 
     /* --- the stocks whose gains follow them: the size rule (quad-lp5) --- */
     /* A gain can follow a stock of its loop, and then it can grow by much inside one step. The owner of the loop
