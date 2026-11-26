@@ -62,10 +62,20 @@ The project owner allowed the copy on 2026-11-26. Without the copy, a marked sto
 
 So the rule of ADR 0009 section 2 becomes: a kernel cannot read a linked stock through its slot. The compiler can give a kernel a copy of the value of a linked stock, as an `IN` slot, where a rule of the kernel needs it. When the project owner accepts this ADR, ADR 0009 section 2 gets a note that points here.
 
-### 5. The contract
+### 5. What a hunt on the rule changed
 
-- `QkRateGain` gets two kinds of entry: the value of a stock of a loop, and the net flow on it. Both name the loop and the row of the stock. No field is new.
-- `qk_rate_new_gains` gives NULL for a value with no net flow, for a net flow with no value, for two of one kind for one stock, and for a stock that is not in its loop.
+An independent hunt on the first form of this rule found five defects. The repairs are part of this ADR.
+
+- **A flow of a model of another phenomenon** (`quad-kux`). The net flow has such a flow through a copy that follows the active model: it is the flow while that model is active, and zero for each other model. Before, the owner lost the rule when such a kernel moved the stock.
+- **A net flow whose range has zero in it gives no limit** (`quad-nlg`). Near zero the rate of a drain is a range from the rounding of an inner value. The stock is then at its balance within that rounding. Without this, a stock with 16 or more decimals took one step for each tick with no end.
+- **A change of a rate inside its own range around zero is no change** for the tolerance rule (`quad-nlg`). The middle of such a range turns its sign at each step, and that looked like a change of 100 %.
+- **The scale of the net flow** comes from the values of its terms at the start, with 9 digits, as for a gain (`quad-4tl`). Each term gets a copy with that scale before the sum. While the net flow still has no bound, the owner uses its own flows on the stock: no bound never means no rule.
+- **A flow of a reaction is its rate times its ratio** (`quad-hqx`). The tolerance rule, the turns and the rest of a loop now use that product. Before, they used the rate of the reaction alone, and a reaction whose ratio follows a stock was wrong by 21 % to 24 % and never came to rest. This defect is older than the size rule.
+
+### 6. The contract
+
+- `QkRateGain` gets three kinds of entry: the value of a stock of a loop, the net flow on it, and a transfer of the owner on the stock (for a net flow with no bound). No field is new.
+- `qk_rate_new_gains` gives NULL for a value with no net flow, for a net flow with no value, for two of one kind for one stock, and for a stock that is not in its loop. It gives NULL also if the two are one slot, if one of them is a tolerance, or if the net flow does not have the dimension of the value for each second.
 - The IR has the two kinds, with the lines `loop 0: the value of tank.volume, X` and `loop 0: the net flow on tank.volume, Y`.
 - `include/quad/kernel.h`, `src/world.c` and the saved state of the kernel do not change.
 
@@ -79,7 +89,8 @@ The short form is "work the ticket". Each point is an added detail:
 - The owner keeps the rule for all kernels (section 3).
 - The net flow of all kernels as cells (section 3).
 - The copy of the value of a linked stock (section 4). This changes what ADR 0009 section 2 allows. The project owner allowed it. The other points are not decided.
-- Two kinds of entry in the contract of the rate kernel (section 5).
+- Each repair of section 5. The rule for a flow of a reaction changes the tolerance rule of ADR 0020 section 5 for each reaction.
+- Three kinds of entry in the contract of the rate kernel (section 6).
 
 ## Acceptance tests
 
@@ -114,7 +125,9 @@ Branch `size-rule-3` (5e2e375) against `stock-limit` (92b9d7f), same inputs.
 - **The cost of the second input.** About 2000 of its 2710 steps are in the first second. That is the tolerance rule on a rate that grows from zero (`quad-a43`).
 - **Not covered:** a stock behind a port of a model that the owner does not bind as a stock, the flows of a kernel in C in the net flow, and content in C with `qk_rate_new`.
 - **A range of the stock** (`>= 0`, ADR 0023, proposed) would stop the first input at zero also. It does not help a stock with no range, and it does not help the second input.
-- **No independent hunt** on this rule yet.
+- **A stock that a drain takes to exactly zero** (`quad-svw`). A law of the content that divides by that stock then cannot hold, and the run stops. A linear drain does the same without this rule. It needs a decision.
+- **The middle of a range with zero in it still moves.** `advance` moves the middle of the range of each rate. In the inputs of the hunt that walk has a limit. For a range that comes from an input it has none. That is older than this rule.
+- **One hunt** found five defects in the first form. No hunt was on the repairs yet.
 
 ## Considered options
 
