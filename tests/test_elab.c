@@ -703,6 +703,35 @@ void test_elab_expressions(void)
     if (ir) CHECK(ir->nprops == 2 && ir->ncells == 5);
     qi_free(ir);
 
+    /* An inner sum or difference of a conserved kind is a derived cell, and
+     * not a stock (quad-ma2). It has an anonymous kind with the dimension and
+     * the scale of the kind. Before, the compile passed and the world refused
+     * the cell: "a stock is state, so it cannot be derived". */
+    ir = compile("#Pair: #Phenomenon & { a: %energy, b: %energy, part: %ratio, spare: %ratio,\n"
+                 "  share: .part == .a / (.a + .b), rest: .spare == (.b - .a) / .b }\n"
+                 "pair: #Pair & { a: 30J, b: 70J }\n",
+                 NULL);
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "kind %energy: m^2 kg s^-2, scale -3, conserved\n");
+        HAS(text, "kind dim[m^2 kg s^-2]@-3: m^2 kg s^-2, scale -3, anonymous\n");
+        HAS(text, "  stock pair.a: %energy = 30\n  stock pair.b: %energy = 70\n");
+        HAS(text, "  inner pair.rest.1: dim[m^2 kg s^-2]@-3 = any\n  inner pair.share.1: dim[m^2 kg s^-2]@-3 = any\n");
+        free(text);
+        w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 0));
+            CHECK_I64(qw_get(w, "pair.part").lo, 300000000);                  /* 30 / 100 */
+            CHECK_I64(qw_get(w, "pair.part").hi, 300000000);
+            CHECK(qw_get(w, "pair.spare").lo <= 571428571 && qw_get(w, "pair.spare").hi >= 571428572);   /* 40 / 70 */
+            CHECK(qw_get(w, "pair.spare").hi - qw_get(w, "pair.spare").lo <= 2);
+            CHECK_I64(qw_get(w, "pair.share.1").lo, 100000);                  /* 100 J, in mJ */
+            CHECK_I64(qw_get(w, "pair.rest.1").lo, 40000);
+        }
+        qw_free(w);
+    }
+    qi_free(ir);
+
     /* a field with a dimension and no kind is a cell, with the default scale of the dimension (ADR 0001) */
     ir = compile("#R: #Phenomenon & { rate: %energy / %time, gain: %temperature / %time, flux: %energy / %time }\n"
                  "r: #R & { rate: 5W, gain: >=0.5K/s, flux: 1.5kW }\n",

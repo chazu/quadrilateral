@@ -1176,7 +1176,13 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
     Elab *e = l->e;
     Sym path = inner_path(l);
     if (!path) return QI_NONE;
-    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, use_qtype(e, qt), base, 0, false, true, true };
+    /* An inner value is not state, so it is never a stock. A sum or a
+     * difference keeps the kind of its operands (ADR 0018 section 3). If that
+     * kind is conserved, the cell gets an anonymous kind with the same
+     * dimension and scale, and the world takes it as a derived cell. */
+    bool stock = qt->kind && e->f->kinds.v[qt->kind - 1].conserved;
+    uint32_t kind = stock ? use_anonymous(e, &qt->dim, qt->scale) : use_qtype(e, qt);
+    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, kind, base, 0, false, true, true };
     VEC_PUSH(e->cells, c);
     VEC_PUSH(e->ctypes, *qt);
     VEC_PUSH(e->start, base);

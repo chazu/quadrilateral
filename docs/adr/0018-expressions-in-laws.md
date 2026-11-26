@@ -65,3 +65,8 @@ Two comparisons with the same text are the same value. So one law that a type an
 - A message of the world names an anonymous kind as "anonymous K, scale -6".
 - ADR 0015 section 3 and ADR 0016 sections 2 and 4 change with this ADR.
 - An unknown kind in a dimension expression, such as `%energi / %time`, now has the message "unknown kind". Before, the message was about a name in an expression.
+
+## Notes from the implementation (`quad-ma2`)
+
+- Section 3 says that a sum or a difference keeps the kind of its operands. For a conserved kind, the inner value of a sum or a difference has an anonymous kind with the dimension and the scale of that kind. An inner value is not state, and the world refuses a derived cell of a conserved kind ("a stock is state, so it cannot be derived"). Before this change, a law such as `.part == .a / (.a + .b)` with two energies passed the compile and stopped the build of the world. `examples/plant.quad` showed it.
+- The type of the inner value in the front end does not change, so the checks of dimensions and kinds in a law are as before.
