@@ -2533,3 +2533,305 @@ void test_gain_after_a_long_rest(void)
     qw_free(w);
     qi_free(ir);
 }
+
+/* --- one kernel owns each loop of stocks (ADR 0025) ------------------------------------------------------ */
+
+/* Three tanks in a ring of pipes, each pipe its own phenomenon and kernel:
+ * flow = 0.1 Hz × (hi - lo). The tank a has `volume`, and b and c are empty
+ * at the start. The sizes of the stocks are 1 and the power of ten above
+ * `volume`. */
+static char *ring(const char *volume)
+{
+    char *text = NULL;
+    const char *fmt = "%%volume: { dimension: \"m^3\", scale: -6, conserved: true }\n"
+                      "%%per: { dimension: \"s^-1\", scale: -6 }\n"
+                      "#Wet: { volume: %%volume }\n#WetPort: #Port & #Wet\n"
+                      "#Tank: #Phenomenon & #Wet & { side: #WetPort & { volume: .volume } }\n"
+                      "#Pipe: #Phenomenon & { hi: #WetPort, lo: #WetPort, k: %%per, flow: %%volume / %%time,\n"
+                      "  law: .flow == .k * (.hi.volume - .lo.volume),\n"
+                      "  move: #Interaction & { source: .hi.volume, sink: .lo.volume, rate: .flow } }\n"
+                      "a: #Tank & { volume: %s }\nb: #Tank & { volume: 0m^3 }\nc: #Tank & { volume: 0m^3 }\n"
+                      "ab: #Pipe & { hi: a.side, lo: b.side, k: 0.1Hz }\n"
+                      "bc: #Pipe & { hi: b.side, lo: c.side, k: 0.1Hz }\n"
+                      "ca: #Pipe & { hi: c.side, lo: a.side, k: 0.1Hz }\n";
+    size_t n = strlen(fmt) + strlen(volume) + 1;
+    text = malloc(n);
+    if (text) snprintf(text, n, fmt, volume);
+    return text;
+}
+
+static QIr *compile_alone(const char *text)
+{
+    const char *name = "alone.quad";
+    char *diag = NULL;
+    QIr *ir = qi_compile(&name, &text, 1, NULL, &diag);
+    CHECK(ir != NULL);
+    if (!ir) fprintf(stderr, "%s", diag);
+    free(diag);
+    return ir;
+}
+
+/* A ring of three tanks with different volumes at the start (quad-mmd). The
+ * kernel of the pipe ab owns the loop. The eigenvalues are 0 and -0.3 per
+ * second, and the bound of the sizes is 0.4 per second: a step of 1.25 s.
+ * The sizes of the stocks scale the gains of the ring, from 1 to 10^7, and
+ * they do not change the bound. Before, the gains with the sizes gave 100
+ * per second, and the ring of 3000000 m^3 needed a step for each tick. */
+void test_gain_of_a_ring(void)
+{
+    static const struct { const char *volume; int64_t third; } cases[] = {
+        { "300m^3", 100000000 }, { "30000m^3", 10000000000 }, { "3000000m^3", 1000000000000 },
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof *cases; c++) {
+        char *text = ring(cases[c].volume);
+        QIr *ir = text ? compile_alone(text) : NULL;
+        free(text);
+        if (!ir) continue;
+        char *ir_text = qi_text(ir);
+        /* only the kernel of ab has the gains of the loop, and no kernel watches */
+        HAS(ir_text, "  kernel K0, at a boundary: native.rate\n");
+        HAS(ir_text, "    loop 0: row a.volume, column a.volume, the gain ab.move.gain.source, minus\n");
+        CHECK(!strstr(ir_text, "watched for turns"));
+        size_t lines = 0;
+        for (const char *at = ir_text; (at = strstr(at, "    loop 0: ")); at++) lines++;
+        CHECK(lines == 15);                                         /* 12 gains and 3 rates, in one kernel */
+        free(ir_text);
+        QWorld *w = build(ir, 1), *again = build(ir, 1), *later = build(ir, 1);
+        if (w && again && later) {
+            for (int t = 25; t <= 100; t += 25) {
+                OK(qw_run(w, t * SEC));
+                OK(qw_run(again, t * SEC));
+                CHECK(qw_hash(w) == qw_hash(again));             /* two worlds with the same calls are the same */
+                if (t == 50) {
+                    /* a snapshot and a restore give the same run */
+                    void *bytes = NULL;
+                    size_t len = 0;
+                    OK(qw_snapshot(w, &bytes, &len));
+                    OK(qw_restore(later, bytes, len));
+                    free(bytes);
+                }
+            }
+            /* a stop is a boundary, so the restored world stops at the same times */
+            OK(qw_run(later, 75 * SEC));
+            OK(qw_run(later, 100 * SEC));
+            CHECK(qw_hash(w) == qw_hash(later));
+            /* after 100 s, 30 time constants, each tank has a third of the water */
+            CHECK_I64(stock(w, "a.volume"), cases[c].third);
+            CHECK_I64(stock(w, "b.volume"), cases[c].third);
+            CHECK_I64(stock(w, "c.volume"), cases[c].third);
+            CHECK(qw_boundaries(w) <= 3000);                       /* about 1700 to 2100 */
+        }
+        qw_free(w);
+        qw_free(again);
+        qw_free(later);
+        qi_free(ir);
+    }
+}
+
+/* One lake and K tanks, with a pipe between each tank and the lake (quad-d2t):
+ * flow = 0.01 Hz × (tank - lake). Each pipe is a phenomenon with a kernel. */
+static char *lake(int k)
+{
+    const char *head = "%volume: { dimension: \"m^3\", scale: -6, conserved: true }\n"
+                       "%per: { dimension: \"s^-1\", scale: -6 }\n"
+                       "#Wet: { volume: %volume }\n#WetPort: #Port & #Wet\n"
+                       "#Tank: #Phenomenon & #Wet & { side: #WetPort & { volume: .volume } }\n"
+                       "#Pipe: #Phenomenon & { hi: #WetPort, lo: #WetPort, k: %per, flow: %volume / %time,\n"
+                       "  law: .flow == .k * (.hi.volume - .lo.volume),\n"
+                       "  move: #Interaction & { source: .hi.volume, sink: .lo.volume, rate: .flow } }\n"
+                       "lake: #Tank & { volume: 5m^3 }\n";
+    size_t cap = strlen(head) + 100 * (size_t) k + 1, len = strlen(head);
+    char *text = malloc(cap);
+    if (!text) return NULL;
+    memcpy(text, head, len + 1);
+    for (int i = 0; i < k; i++)
+        len += (size_t) snprintf(text + len, cap - len, "t%d: #Tank & { volume: %dm^3 }\np%d: #Pipe & { hi: t%d.side, lo: lake.side, k: 0.01Hz }\n",
+                                 i, 1 + i % 9, i, i);
+    return text;
+}
+
+/* Many kernels on one stock: one kernel owns the loop, and only it has a
+ * copy of each gain and rate of the loop. Before, each kernel on the lake
+ * had a copy of each gain of the lake: 31201 cells for 100 tanks, and a
+ * run of 20 s needed 30 s. */
+void test_gain_of_many_kernels_on_one_stock(void)
+{
+    char *text = lake(100);
+    QIr *ir = text ? compile_alone(text) : NULL;
+    free(text);
+    if (ir) CHECK(ir->ncells <= 4000);                              /* 1996 */
+    qi_free(ir);
+    /* 50 tanks for 20 s: the lake comes to 4.8039 m^3 */
+    text = lake(50);
+    ir = text ? compile_alone(text) : NULL;
+    free(text);
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        OK(qw_run(w, 20 * SEC));
+        CHECK(llabs(stock(w, "lake.volume") - 4803900) <= 100);
+        CHECK(qw_boundaries(w) < 2000);                             /* about 1000 */
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* A damped swing of two stocks (quad-jy0): x' = -a x - b y, y' = b x - a y,
+ * with a = 5 Hz and b = 30 Hz. The eigenvalues are -5 ± 30i per second. An
+ * explicit step is stable only below 2a / (a^2 + b^2) = 0.0108 s, and the
+ * bound of the sizes, 35 per second, gives a step of 0.0143 s. The rule of
+ * the swing keeps the step at half of that limit, so the swing dies. */
+void test_gain_of_a_damped_swing(void)
+{
+    QIr *ir = compile_alone("%coef: { dimension: \"s^-1\", scale: -3 }\n"
+                            "%q0: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                            "%q1: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                            "#Sys: #Phenomenon & { x0: %q0, x1: %q1, a0_0: %coef, a0_1: %coef, a1_0: %coef, a1_1: %coef,\n"
+                            "  r0: %q0 / %time, b0: %q0 / %time, r1: %q1 / %time, b1: %q1 / %time,\n"
+                            "  g0: #Interaction & { source: .x0, rate: .b0, conserved: false },\n"
+                            "  law0: .r0 == .b0 + .a0_0 * .x0 + .a0_1 * .x1,\n"
+                            "  f0: #Interaction & { sink: .x0, rate: .r0, conserved: false },\n"
+                            "  g1: #Interaction & { source: .x1, rate: .b1, conserved: false },\n"
+                            "  law1: .r1 == .b1 + .a1_0 * .x0 + .a1_1 * .x1,\n"
+                            "  f1: #Interaction & { sink: .x1, rate: .r1, conserved: false } }\n"
+                            "s: #Sys & { x0: 1m^3, x1: 0m^3, b0: 100m^3/s, b1: 100m^3/s, a0_0: -5Hz, a0_1: -30Hz, a1_0: 30Hz, "
+                            "a1_1: -5Hz }\n");
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        for (int t = 2; t <= 100; t += 2) {
+            OK(qw_run(w, t * SEC));
+            /* from 50 s each stock is within 10^-6 m^3 of the balance 0. Before, each swung at 0.11 m^3 */
+            if (t >= 50) CHECK(llabs(stock(w, "s.x0")) <= 1000 && llabs(stock(w, "s.x1")) <= 1000);
+        }
+        CHECK(qw_boundaries(w) < 25000);                            /* about 18700: 100 s in steps of 5.4 ms */
+    }
+    qw_free(w);
+    qi_free(ir);
+    /* A river runs through two ponds, and a pump follows the level of b and adds to a: a loop through three
+     * kernels that swings with e^(-0.1 t). The pond a comes to 1000 m^3. */
+    ir = compile_alone("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                       "#Wet: { volume: %volume }\n#WetPort: #Port & #Wet\n"
+                       "#Pond: #Phenomenon & #Wet & { empties: %time, outflow: %volume / %time,\n"
+                       "  speed: .outflow == .volume / .empties, in: #WetPort & { volume: .volume } }\n"
+                       "#Stage: #Pond & { down: #WetPort, pass: #Interaction & { source: .volume, sink: .down.volume, rate: .outflow } }\n"
+                       "#Last:  #Pond & { leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                       "#Pump: #Phenomenon & { into: #WetPort, sees: #WetPort, target: %volume, most: %volume / %time,\n"
+                       "  fill: %ratio, pumping: %volume / %time, base: %volume / %time,\n"
+                       "  gauge: .fill == .sees.volume / .target, control: .pumping == .base + .most * (1 - .fill),\n"
+                       "  feed: #Interaction & { sink: .into.volume, rate: .pumping, conserved: false } }\n"
+                       "a: #Stage & { volume: 1100m^3, empties: 10s, down: b.in }\n"
+                       "b: #Last & { volume: 1100m^3, empties: 10s }\n"
+                       "pump: #Pump & { into: a.in, sees: b.in, target: 1000m^3, most: 10000m^3/s, base: 100m^3/s }\n");
+    if (!ir) return;
+    w = build(ir, 1);
+    if (w) {
+        for (int t = 7; t <= 400; t += 7) {
+            OK(qw_run(w, t * SEC));
+            if (t >= 200) CHECK(llabs(stock(w, "a.volume") - 1000000000000) <= 10000000);   /* within 0.01 m^3 */
+        }
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* A kernel of a model owns the loops of its model (ADR 0025). The room has a
+ * coarse model that loses heat at a rate, and a fine model with four cells
+ * and rates between them. A wall with a rate brings heat from the hall. The
+ * wall cannot read a gain of a model of another phenomenon, so it watches its
+ * flow. Each kernel of a model owns its loop, and it reads the rate of the
+ * wall through a copy. */
+#define MODEL_ROOM                                                                                          \
+    "#LeakyRoom: #Model & #Lump & { leakage: %conductance, loss: %energy / %time,\n"                       \
+    "  cool: .loss == .leakage * .temperature, out: #Interaction & { source: .energy, rate: .loss, conserved: false },\n" \
+    "  west: #ThermalPort & { temperature: .temperature, capacity: .capacity, energy: .energy } }\n"        \
+    "#RateRoom: #Model & { c0: #Lump, c1: #Lump, c2: #Lump, c3: #Lump, conductance: %conductance,\n"       \
+    "  p01: %energy / %time, p12: %energy / %time, p23: %energy / %time,\n"                                \
+    "  l01: .p01 == .conductance * (.c0.temperature - .c1.temperature),\n"                                 \
+    "  l12: .p12 == .conductance * (.c1.temperature - .c2.temperature),\n"                                 \
+    "  l23: .p23 == .conductance * (.c2.temperature - .c3.temperature),\n"                                 \
+    "  f01: #Interaction & { source: .c0.energy, sink: .c1.energy, rate: .p01 },\n"                        \
+    "  f12: #Interaction & { source: .c1.energy, sink: .c2.energy, rate: .p12 },\n"                        \
+    "  f23: #Interaction & { source: .c2.energy, sink: .c3.energy, rate: .p23 },\n"                        \
+    "  west: #ThermalPort & { temperature: .c0.temperature, capacity: .c0.capacity, energy: .c0.energy } }\n" \
+    "#TwoRoom: #Phenomenon & { west: #ThermalPort, spread: %temperature, model: *\"coarse\" | text,\n"     \
+    "  coarse: #LeakyRoom, fine: #RateRoom,\n"                                                              \
+    "  refine: #Map & { from: \"coarse\", to: \"fine\", evaluator: \"native.room.refine\" },\n"            \
+    "  abstract: #Map & { from: \"fine\", to: \"coarse\", evaluator: \"native.room.abstract\" } }\n"       \
+    "#RateWall: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %conductance,\n"       \
+    "  power: %energy / %time, law: .power == .conductance * (.hot.temperature - .cold.temperature),\n"   \
+    "  heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power } }\n"                \
+    "hall: #LumpedRoom & { temperature: 303.15K, capacity: 10000J/K }\n"                                    \
+    "room: #TwoRoom & { coarse: { temperature: 293.15K, capacity: 10000J/K, leakage: 1W/K },\n"            \
+    "  fine: { c0: { capacity: 2500J/K }, c1: { capacity: 2500J/K }, c2: { capacity: 2500J/K },\n"         \
+    "          c3: { capacity: 2500J/K }, conductance: 100W/K }, spread: 0K }\n"                             \
+    "wall: #RateWall & { hot: hall.west, cold: room.west, conductance: 10W/K }\n"
+
+void test_gain_of_a_model_owner(void)
+{
+    QIr *ir = compile(MODEL_ROOM);
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "  kernel K0, at a boundary, in the model coarse: native.rate\n");
+    HAS(text, "    loop 0: row room.coarse.energy, column room.coarse.energy, the gain room.coarse.out.gain.source, minus\n"
+              "    loop 0: the rate room.coarse.loss\n"
+              "    loop 0: the rate room.coarse.out.gain.source.4\n");
+    HAS(text, "    law room.coarse.out.gain.source: the rate wall.power, for the loop of room.coarse.energy\n");
+    HAS(text, "  kernel K1, at a boundary, in the model fine: native.rate\n");
+    HAS(text, "    loop 0: row room.fine.c3.energy, column room.fine.c3.energy, the gain room.fine.f23.gain.sink\n"
+              "    loop 0: the rate room.fine.p01\n");
+    HAS(text, "    transfer heat: hall.energy -> room.coarse.energy, conserved, at the rate wall.power, with the tolerance "
+              "wall.heat.tolerance, watched for turns\n");
+    free(text);
+    QWorld *two[2] = { build(ir, 1), build(ir, 1) };
+    for (int i = 0; i < 2 && two[0] && two[1]; i++) {
+        QWorld *w = two[i];
+        OK(qw_run(w, 500 * SEC));
+        OK(qi_switch(ir, w, "room", "fine"));
+        uint64_t before = qw_boundaries(w);
+        for (int t = 510; t <= 1500; t += 10) {
+            OK(qw_run(w, t * SEC));
+            /* heat comes in at c0 and goes on along the row: the cells stay in that order, with no swing */
+            int64_t c[4] = { stock(w, "room.fine.c0.temperature"), stock(w, "room.fine.c1.temperature"),
+                             stock(w, "room.fine.c2.temperature"), stock(w, "room.fine.c3.temperature") };
+            CHECK(c[0] >= c[1] - 1 && c[1] >= c[2] - 1 && c[2] >= c[3] - 1);
+            CHECK(c[0] <= stock(w, "hall.temperature"));
+        }
+        /* The kernel of the fine model owns its loop. Its gains are up to 0.04 per second for each pair of cells,
+         * and the bound is about 0.15 per second: steps of about 3 s, so 330 steps for 1000 s at least. */
+        uint64_t fine = qw_boundaries(w) - before;
+        CHECK(fine >= 300 && fine < 3000);
+        OK(qi_switch(ir, w, "room", "coarse"));
+        OK(qw_run(w, 3000 * SEC));
+    }
+    /* the same calls give the same world */
+    if (two[0] && two[1]) CHECK(qw_hash(two[0]) == qw_hash(two[1]));
+    qw_free(two[0]);
+    qw_free(two[1]);
+    qi_free(ir);
+    /* A tank with two models, and a pump of another phenomenon with a constant rate. The pump is the owner of
+     * the loop of the tank that is not a kernel of a model, and it cannot read a gain of a model of another
+     * phenomenon. So it watches its flow, also if its rate follows nothing. */
+    ir = compile(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+                 "#Slow: #Model & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+                 "  speed: .outflow == .volume / .empties, side: #TankPort & { volume: .volume },\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "#Two: #Phenomenon & { side: #TankPort, model: *\"slow\" | text, slow: #Slow, fast: #Slow }\n"
+                 "#Pump: #Phenomenon & { into: #TankPort, rate: %volume / %time,\n"
+                 "  give: #Interaction & { sink: .into.volume, rate: .rate, conserved: false } }\n"
+                 "pump: #Pump & { into: t.side, rate: 0.01m^3/s }\n"
+                 "t: #Two & { slow: { volume: 2m^3, empties: 100s }, fast: { empties: 10s } }\n");
+    if (!ir) return;
+    text = qi_text(ir);
+    HAS(text, "    transfer give: nothing -> t.slow.volume, at the rate pump.rate, with the tolerance pump.give.tolerance, "
+              "watched for turns\n");
+    HAS(text, "    loop 0: row t.slow.volume, column t.slow.volume, the gain t.slow.leak.gain.source, minus\n");
+    free(text);
+    QWorld *w = build(ir, 1);
+    if (w) {
+        OK(qw_run(w, 2000 * SEC));
+        CHECK(llabs(stock(w, "t.slow.volume") - 1000000000) <= 1000);    /* the balance of 1 m^3 */
+    }
+    qw_free(w);
+    qi_free(ir);
+}

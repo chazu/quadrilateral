@@ -3086,6 +3086,16 @@ static int gain_reads(const QiKernelUse *reader, const QiKernelUse *owner)
     return owner->model == reader->model ? 0 : reader->model != QI_NONE ? 1 : 2;
 }
 
+/* The cell that names a stock in the gains of the kernel ku: the cell of the
+ * model of the kernel if the stock is behind a port of a model, else the
+ * first cell of the stock. */
+static uint32_t gain_stock_cell(const Elab *e, const U32Vec *cells, const QiKernelUse *ku)
+{
+    for (size_t i = 0; i < cells->n; i++)
+        if (e->cells.v[cells->v[i]].phen == ku->phen && e->cells.v[cells->v[i]].model == ku->model) return cells->v[i];
+    return cells->v[0];
+}
+
 static int cmp_u32(const void *x, const void *y)
 {
     uint32_t a = *(const uint32_t *) x, b = *(const uint32_t *) y;
@@ -3476,8 +3486,8 @@ static void gains(Elab *e)
                     }
                     if (!pass) {
                         const GTerm *term = by_loop[x];
-                        QiGain row = { QI_GAIN_LOOP, number, stocks.v[term->i].cells.v[0], stocks.v[term->j].cells.v[0], cell, QI_NONE,
-                                       term->minus };
+                        QiGain row = { QI_GAIN_LOOP, number, gain_stock_cell(e, &stocks.v[term->i].cells, ku),
+                                       gain_stock_cell(e, &stocks.v[term->j].cells, ku), cell, QI_NONE, term->minus };
                         VEC_PUSH(rows, row);
                     } else {
                         QiGain row = { QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
