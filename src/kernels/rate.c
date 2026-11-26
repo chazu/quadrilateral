@@ -419,22 +419,24 @@ static int64_t least_tolerance(QkInstance *inst, QkCall *call, const Loop *lp)
 /* A loop of two stocks that swings. J has the signed sums of the gains: a
  * gain counts below zero if its flow takes from the stock of its row. With
  * the trace T and the determinant D of J, the eigenvalues are complex if
- * T^2 < 4 D. For T < 0 the swing is damped, and an explicit step is stable
- * only below |T| / D. The second limit is half of that step, in ticks, or
- * QK_NO_TIME if the loop does not swing. For T >= 0 no explicit step is
- * stable, and the second limit is the floor alone (quad-tkx).
+ * T^2 < 4 D. The result is the second limit in ticks, or QK_NO_TIME if the
+ * loop does not swing.
  *
- * |T| / (2 D) goes to zero with the damping, and a swing with little damping
- * then needs a very large count of steps (quad-k77). So the second limit is
- * never shorter than tolerance / root(D). The reason: explicit steps add
- * about step × root(D) / 2 to the size of a swing for each radian, so with
- * this floor a swing gains at most half of the tolerance in size for each
- * radian. The kernel treats a swing with no damping in the same way, through
- * the rule of the tolerance. The floor acts only while the damping ratio
- * |T| / (2 root(D)) is below the tolerance. The tolerance is the smallest
- * tolerance of the flows of the loop (least_tolerance). The root rounds up,
- * so the floor is not longer than its
- * exact value. */
+ * For T < 0 the swing is damped, and an explicit step is stable only below
+ * |T| / D. The second limit is half of that step, |T| / (2 D), with no
+ * floor (quad-k77). With very little damping that limit is short and a run
+ * is slow, but the swing decays as it must. A floor made a damped swing grow
+ * whenever its damping ratio |T| / (2 root(D)) was below half of the
+ * tolerance.
+ *
+ * For T >= 0, a swing with no damping or one that grows by its laws, no
+ * explicit step is stable (quad-tkx). The second limit is then the floor
+ * tolerance / root(D): explicit steps add about step × root(D) / 2 to the
+ * size of a swing for each radian, so the swing gains at most half of the
+ * tolerance in size for each radian, as the rule of the tolerance gives for
+ * a swing of one rate. The tolerance is the smallest tolerance of the flows
+ * of the loop (least_tolerance). The root rounds up, so the floor is not
+ * longer than its exact value. */
 static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
 {
     const LoopGain *gains = &inst->g->lgains[lp->gain0];
@@ -449,11 +451,10 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
     /* |J_ij| <= 2^62: T fits 2^63, each product 2^124, D 2^125, T^2 2^126 and 4 D 2^127 */
     km_i128 t = j[0][0] + j[1][1], d = j[0][0] * j[1][1] - j[0][1] * j[1][0];
     if (d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
-    /* |T| / (2 D) in ticks: the units of T are 10^-18 per tick, and of D 10^-36 per tick^2 */
-    km_i128 step = t < 0 ? -t * GAIN_ONE / (2 * d) : 0;
-    /* tolerance / root(D) in ticks: the tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
-    const km_i128 floor_ = (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d);
-    if (floor_ > step) step = floor_;
+    /* T < 0: |T| / (2 D) in ticks. The units of T are 10^-18 per tick, and of D 10^-36 per tick^2.
+     * T >= 0: tolerance / root(D) in ticks. The tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
+    const km_i128 step = t < 0 ? -t * GAIN_ONE / (2 * d)
+                               : (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d);
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
 

@@ -959,23 +959,29 @@ void test_rate_loop_rounding(void)
     }
 }
 
-/* The floor of the second limit (quad-k77). A swing with little damping:
- * x' = -e x - y, y' = x - e y, with e = 10^-5 per second. |T| / (2 D) is
- * 10^-5 s, so the second limit alone needs 10^5 steps for 1 s. The floor
- * tolerance / root(D) is 0.01 s for the tolerance of 1 % of the tap: about
- * 100 steps, and 14 that double the step from one tick. The first limit,
- * 1 / (2 × 1.00001) s, is longer. */
+/* The second limit of a swing of two stocks (quad-k77, quad-tkx). With no
+ * damping, x' = -y and y' = x: no explicit step is stable, and the second
+ * limit is the floor tolerance / root(D), 0.01 s for the tolerance of 1 %
+ * of the tap: about 100 steps for 1 s, and 14 that double the step from one
+ * tick. The first limit, 1 / (2 × 1) s, is longer. */
 void test_rate_swing_floor(void)
 {
     int64_t v = 0;
     const int64_t litre = 1000000000000;
     const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
                              RATE(0, 0), FLOW(0, QK_NONE) };
-    const QInterval g[] = { PER(0.00001), PER(1), PER(1), PER(0.00001) };
+    const QInterval g[] = { PER(0), PER(1), PER(1), PER(0) };
     uint64_t steps = loop_steps(e, 6, g, 4, litre, 1, &v);
     CHECK(steps >= 100 && steps <= 120);
     CHECK_I64(v, 1000000);
-    /* with the damping ratio 0.1, above the tolerance, the floor does not act: |T| / (2 D) = 0.099 s */
+    /* A damped swing with little damping: x' = -e x - y and y' = x - e y with e = 10^-5 per second. The damping
+     * ratio 10^-5 is below the tolerance, and the second limit is |T| / (2 D) = 10^-5 s with no floor. That is
+     * 9.99999 ticks, and the step rounds down to 9 ticks: 111111 steps for 1 s. A floor of 0.01 s made such a
+     * swing grow. */
+    const QInterval little[] = { PER(0.00001), PER(1), PER(1), PER(0.00001) };
+    steps = loop_steps(e, 6, little, 4, litre, 1, &v);
+    CHECK(steps >= 110000 && steps <= 112000);
+    /* with the damping ratio 0.1: |T| / (2 D) = 0.099 s */
     const QInterval damped[] = { PER(0.1), PER(1), PER(1), PER(0.1) };
     steps = loop_steps(e, 6, damped, 4, litre, 10, &v);
     CHECK(steps >= 101 && steps <= 125);                                   /* 101 steps of 0.099 s, and the doubling */
@@ -984,8 +990,8 @@ void test_rate_swing_floor(void)
 /* The floor of the second limit takes the smallest tolerance of the flows
  * of the loop (quad-x50). The tap of the owner has a tolerance of 1 %, and a
  * flow of another kernel on the loop has 0.1 %, in a slot of the scale -6.
- * The swing of test_rate_swing_floor then has the floor 0.001 s: about 1000
- * steps for 1 s, and not 100. */
+ * The swing with no damping of test_rate_swing_floor then has the floor
+ * 0.001 s: about 1000 steps for 1 s, and not 100. */
 void test_rate_swing_floor_of_the_loop(void)
 {
     static const QkSlot slots[] = {
@@ -1010,10 +1016,10 @@ void test_rate_swing_floor_of_the_loop(void)
         OK(qw_cell(w, "loop.a", kv, qi_point(0), NULL));
         OK(qw_cell(w, "loop.rate", kf, qi_point(1000000000000), NULL));
         OK(qw_cell(w, "loop.tolerance", kr, qi_point(10000000), NULL));          /* 1 % */
-        OK(qw_cell(w, "loop.g0", kp, PER(0.00001), NULL));
+        OK(qw_cell(w, "loop.g0", kp, PER(0), NULL));
         OK(qw_cell(w, "loop.g1", kp, PER(1), NULL));
         OK(qw_cell(w, "loop.g2", kp, PER(1), NULL));
-        OK(qw_cell(w, "loop.g3", kp, PER(0.00001), NULL));
+        OK(qw_cell(w, "loop.g3", kp, PER(0), NULL));
         OK(qw_cell(w, "loop.other", ko, qi_point(1000), NULL));                 /* 0.1 % in units of 10^-6 */
         QkKernel *k = qk_rate_new_gains(slots, 8, &tap, 1, e, with ? 8 : 6, guarded);
         CHECK(k != NULL);
@@ -1125,11 +1131,10 @@ void test_rate_swing_floor_rounding(void)
         uint64_t steps = floor_steps(0, 1, 2, 10000000, 9000000000000000000);
         CHECK(steps >= 1800 && steps <= 1900);                              /* 954 with a root that rounds down */
     }
-    /* M22. The least tolerance is one unit of 10^-9, and no more. A swing with ω = 10^-3 per second and T =
-     * -2 × 10^-12 per second: |T| / (2 D) is 10^-6 s, one tick, and the floor 10^-9 / 10^-3 s is one tick also.
-     * A least tolerance of 1000 units gives a floor of 1000 ticks. */
+    /* M22. The least tolerance is one unit of 10^-9, and no more. A swing with no damping and ω = 10^-3 per
+     * second: the floor 10^-9 / 10^-3 s is one tick. A least tolerance of 1000 units gives a floor of 1000 ticks. */
     {
-        uint64_t steps = floor_steps(1, 1000000000, 1000000000, 1, 10000);
+        uint64_t steps = floor_steps(0, 1000000000, 1000000000, 1, 10000);
         CHECK(steps >= 9900 && steps <= 10010);                             /* 20 with a least tolerance of 1000 */
     }
 }

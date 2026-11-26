@@ -293,26 +293,36 @@ void test_loop_range_of_a_cut_gain(void)
     qi_free(ir);
 }
 
-/* A swing of two stocks with little damping, x0' = -0.001 x0 - x1 and x1' =
- * x0 - 0.001 x1, with the flows of x0 in p (a tolerance of 50 %) and the
- * flows of x1 in q (1 %). The owner p has the tolerance of q through a copy
- * (quad-x50), so the floor of the second limit takes 1 %: the swing gains at
- * most half of 1 % in size for each radian, a factor e^0.5 for 100 radians.
- * With the tolerance of the owner only, the size was 217 at 100 s. */
+/* A swing of two stocks, x0' = -z x0 - x1 and x1' = x0 - z x1, with the
+ * flows of x0 in p (a tolerance of 50 %) and the flows of x1 in q (1 %). */
+static QIr *two_tolerances(const char *z)
+{
+    char text[2048];
+    snprintf(text, sizeof text,
+             "%%coef: { dimension: \"s^-1\", scale: -7 }\n"
+             "%%q: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+             "#Wet: { x: %%q }\n#WetPort: #Port & #Wet\n"
+             "#Store: #Phenomenon & #Wet & { side: #WetPort & { x: .x } }\n"
+             "#Flows: #Phenomenon & { me: #WetPort, other: #WetPort, am: %%coef, ao: %%coef, tol: %%ratio,\n"
+             "  r: %%q / %%time, b: %%q / %%time,\n"
+             "  out: #Interaction & { source: .me.x, rate: .b, conserved: false, tolerance: .tol },\n"
+             "  law: .r == .b + .am * .me.x + .ao * .other.x,\n"
+             "  in: #Interaction & { sink: .me.x, rate: .r, conserved: false, tolerance: .tol } }\n"
+             "s0: #Store & { x: 1m^3 }\ns1: #Store & { x: 0m^3 }\n"
+             "p: #Flows & { me: s0.side, other: s1.side, am: -%s, ao: -1Hz, b: 100m^3/s, tol: 50pct }\n"
+             "q: #Flows & { me: s1.side, other: s0.side, am: -%s, ao: 1Hz, b: 100m^3/s, tol: 1pct }\n",
+             z, z);
+    return compile(text);
+}
+
+/* With no damping (z = 0) the second limit is the floor tolerance / root(D).
+ * The owner p has the tolerance of q through a copy (quad-x50), so the floor
+ * takes 1 %: the swing gains at most half of 1 % in size for each radian, a
+ * factor e^0.5 for 100 radians. With the tolerance of the owner only, the
+ * floor took 50 %, and the swing grew without a limit. */
 void test_loop_range_of_two_tolerances(void)
 {
-    QIr *ir = compile("%coef: { dimension: \"s^-1\", scale: -7 }\n"
-                      "%q: { dimension: \"m^3\", scale: -9, conserved: true }\n"
-                      "#Wet: { x: %q }\n#WetPort: #Port & #Wet\n"
-                      "#Store: #Phenomenon & #Wet & { side: #WetPort & { x: .x } }\n"
-                      "#Flows: #Phenomenon & { me: #WetPort, other: #WetPort, am: %coef, ao: %coef, tol: %ratio,\n"
-                      "  r: %q / %time, b: %q / %time,\n"
-                      "  out: #Interaction & { source: .me.x, rate: .b, conserved: false, tolerance: .tol },\n"
-                      "  law: .r == .b + .am * .me.x + .ao * .other.x,\n"
-                      "  in: #Interaction & { sink: .me.x, rate: .r, conserved: false, tolerance: .tol } }\n"
-                      "s0: #Store & { x: 1m^3 }\ns1: #Store & { x: 0m^3 }\n"
-                      "p: #Flows & { me: s0.side, other: s1.side, am: -0.001Hz, ao: -1Hz, b: 100m^3/s, tol: 50pct }\n"
-                      "q: #Flows & { me: s1.side, other: s0.side, am: -0.001Hz, ao: 1Hz, b: 100m^3/s, tol: 1pct }\n");
+    QIr *ir = two_tolerances("0Hz");
     if (!ir) return;
     char *text = qi_text(ir);
     HAS(text, "    loop 0: the tolerance p.tol\n    loop 0: the tolerance p.in.gain.sink.7\n");
@@ -321,9 +331,33 @@ void test_loop_range_of_two_tolerances(void)
     QWorld *w = build(ir);
     if (w) {
         OK(qw_run(w, ticks(ir, 100)));
-        const double size = hypot(value(ir, w, "s0.x"), value(ir, w, "s1.x")), exact = exp(-0.1);
-        CHECK(size <= exact * exp(0.5) * 1.01);
+        const double size = hypot(value(ir, w, "s0.x"), value(ir, w, "s1.x"));
+        CHECK(size >= 1 && size <= exp(0.5) * 1.01);
         CHECK(qw_boundaries(w) >= 9000 && qw_boundaries(w) <= 11000);  /* 100 s in steps of 0.01 s */
+        qw_free(w);
+    }
+    qi_free(ir);
+}
+
+/* A damped swing with a damping ratio of 0.001, below the tolerance (z =
+ * 0.001 per second). The second limit is |T| / (2 D) = 0.001 s, with no
+ * floor (quad-k77): 10^5 steps for 100 s, and the swing decays. The exact
+ * values at 100 s are e^-0.1 cos(100) = 0.780 and e^-0.1 sin(100) = -0.458.
+ * Explicit steps at |T| / (2 D) damp a swing at about half of its true rate,
+ * so the result is about 5 % above the exact values. A floor of 0.01 s gave
+ * 1.284 and -0.758: the swing grew. */
+void test_loop_range_of_a_damped_swing(void)
+{
+    QIr *ir = two_tolerances("0.001Hz");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, ticks(ir, 100)));
+        const double x0 = value(ir, w, "s0.x"), x1 = value(ir, w, "s1.x");
+        CHECK(near(x0, exp(-0.1) * cos(100.0), 0.06));
+        CHECK(near(x1, exp(-0.1) * sin(100.0), 0.06));
+        CHECK(hypot(x0, x1) < 1);                                  /* the swing decays */
+        CHECK(qw_boundaries(w) >= 100000 && qw_boundaries(w) <= 100200);
         qw_free(w);
     }
     qi_free(ir);

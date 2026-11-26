@@ -136,15 +136,17 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * largest size of an eigenvalue of the matrix of the loop. That matrix has
  * the sum of the sizes of the gains of each row and column. The size of a
  * gain is the larger end of its range. For a loop of two stocks that swings,
- * the step is also at most |T| / (2 D), with T and D the trace and the
- * determinant of the signed gains: explicit steps of a damped swing grow
- * above that step. That second limit is never shorter than tolerance /
- * root(D), for the smallest tolerance of the entries QK_GAIN_TOL of the loop:
- * a swing with little damping then gains at most half of the tolerance in
- * size for each radian. A loop with no such entry takes the smallest
- * tolerance of the transfers of the kernel, because the owner cannot see the
- * tolerances of other kernels then. The limit holds for each step, also the
- * first step after a jump of a rate.
+ * the step is also at most a second limit, with T and D the trace and the
+ * determinant of the signed gains. For a damped swing (T < 0) it is
+ * |T| / (2 D): explicit steps of a damped swing grow above that step. With
+ * very little damping that step is short, and the run is slow. For T >= 0 no
+ * explicit step is stable, and the second limit is tolerance / root(D), for
+ * the smallest tolerance of the entries QK_GAIN_TOL of the loop: the swing
+ * then gains at most half of the tolerance in size for each radian. A loop
+ * with no such entry takes the smallest tolerance of the transfers of the
+ * kernel, because the owner cannot see the tolerances of other kernels then.
+ * The limit holds for each step, also the first step after a jump of a
+ * rate.
  *
  * The size rule. The kernel reads a gain at the start of a step, and a gain
  * can follow a stock: the gain of volume² / k is zero at an empty tank. For
