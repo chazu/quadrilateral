@@ -421,7 +421,8 @@ static int64_t least_tolerance(QkInstance *inst, QkCall *call, const Loop *lp)
  * the trace T and the determinant D of J, the eigenvalues are complex if
  * T^2 < 4 D. For T < 0 the swing is damped, and an explicit step is stable
  * only below |T| / D. The second limit is half of that step, in ticks, or
- * QK_NO_TIME if the loop does not swing.
+ * QK_NO_TIME if the loop does not swing. For T >= 0 no explicit step is
+ * stable, and the second limit is the floor alone (quad-tkx).
  *
  * |T| / (2 D) goes to zero with the damping, and a swing with little damping
  * then needs a very large count of steps (quad-k77). So the second limit is
@@ -447,9 +448,9 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
     }
     /* |J_ij| <= 2^62: T fits 2^63, each product 2^124, D 2^125, T^2 2^126 and 4 D 2^127 */
     km_i128 t = j[0][0] + j[1][1], d = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-    if (t >= 0 || d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
+    if (d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
     /* |T| / (2 D) in ticks: the units of T are 10^-18 per tick, and of D 10^-36 per tick^2 */
-    km_i128 step = -t * GAIN_ONE / (2 * d);
+    km_i128 step = t < 0 ? -t * GAIN_ONE / (2 * d) : 0;
     /* tolerance / root(D) in ticks: the tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
     const km_i128 floor_ = (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d);
     if (floor_ > step) step = floor_;

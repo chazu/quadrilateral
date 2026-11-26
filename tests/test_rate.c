@@ -837,13 +837,16 @@ void test_rate_loop_balance(void)
         CHECK(steps >= 1900 && steps <= 2200);
         CHECK_I64(v, 1000000000);
     }
-    /* a pair with no gain on its own stock, with the scales 3 and -27 and the values 10^12 and 10^-12 per second */
+    /* A pair with no gain on its own stock, with the scales 3 and -27 and the values 10^12 and 10^-12 per second: a
+     * swing with no damping, x' = -y and y' = x. The floor of the second limit holds also for T = 0 (quad-tkx):
+     * 0.01 / root(D) = 0.01 s with D = 1 after the balance, so about 1000 steps for 10 s. Without the balance D is
+     * wrong by many powers of ten. */
     {
         const QkRateGain e[] = { LOOP(0, 0, 1, 3, true), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
         const QInterval g[] = { qi_point(1000000000), qi_point(1000000000000000) };
         const int scales[] = { 3, -27 };
-        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, qi_point(litre), 1000, &v);
-        CHECK(steps >= 1900 && steps <= 2200);
+        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, qi_point(litre), 10, &v);
+        CHECK(steps >= 1000 && steps <= 1030);
     }
     /* A damped swing with a gain of 9 × 10^6 per second and its partner of 1.1 × 10^-7 per second. Balanced, the
      * two cross gains are about 1 per second each: the eigenvalues are -0.1 ± 0.995i, and the rule of the swing
@@ -1027,6 +1030,31 @@ void test_rate_swing_floor_of_the_loop(void)
         CHECK(k == NULL);
         qk_rate_free(k);
     }
+}
+
+/* A swing with a trace of zero or above (quad-tkx). The rule |T| / (2 D)
+ * is for a damped swing only, so a swing with T >= 0 had no second limit:
+ * x' = -y, y' = x grew to a size of 55 in 100 s. The floor tolerance /
+ * root(D) holds for each swing: 0.01 s, about 1000 steps for 10 s. The same
+ * with a small growth, T = 2 × 10^-5. A loop that does not swing (D < 0)
+ * has no second limit. */
+void test_rate_swing_with_no_damping(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;
+    const QkRateGain pure[] = { LOOP(0, 0, 1, 3, true), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+    const QInterval g[] = { PER(1), PER(1) };
+    uint64_t steps = loop_steps(pure, 4, g, 2, litre, 10, &v);
+    CHECK(steps >= 1000 && steps <= 1030);
+    const QkRateGain grow[] = { LOOP(0, 0, 0, 3, false), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, false),
+                                RATE(0, 0), FLOW(0, QK_NONE) };
+    const QInterval gg[] = { PER(0.00001), PER(1), PER(1), PER(0.00001) };
+    steps = loop_steps(grow, 6, gg, 4, litre, 10, &v);
+    CHECK(steps >= 1000 && steps <= 1030);
+    /* x' = y, y' = x: real eigenvalues 1 and -1, no swing, and the first limit of 0.5 s */
+    const QkRateGain saddle[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+    steps = loop_steps(saddle, 4, g, 2, litre, 10, &v);
+    CHECK(steps >= 20 && steps <= 45);
 }
 
 /* R26 of a third hunt. A watched rate that turned once holds its step at
