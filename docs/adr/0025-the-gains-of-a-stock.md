@@ -2,7 +2,7 @@
 status: proposed
 ---
 
-# The gains of a stock come from the flows of all kernels, and each kernel on the stock keeps the same limit
+# The gains of a stock come from the flows of all kernels, and one kernel owns the limit of each loop of stocks
 
 ## The problem
 
@@ -25,42 +25,50 @@ The project owner chose the direction on 2026-11-26, after a study of the prior 
 2. A flow with no limit and no watched mark is an error when the kernel is made.
 3. This ADR names the host group mode of ADR 0009 section 9 as the long-term owner of this duty.
 
-This ADR gives the details. The section "What this ADR adds to the short form" lists each detail that the short form did not have. Those details wait for the decision of the project owner.
+The first prototype (a318fb5) gave each kernel on a stock all gains of that stock. A second hunt found that this form fails also, and the owner said on the same day to repair what the hunt found:
+
+| Ticket | Defect of the first prototype |
+|---|---|
+| `quad-d2t` | 100 kernels on one stock make 31201 cells, against 1701 before. Each kernel had its own copy of each gain. |
+| `quad-mmd` | A ring of three tanks with different start sizes needs up to one step for each tick. The limit of a ring had the sizes of the stocks in it. |
+| `quad-jy0` | A damped loop that swings never comes to rest. The limit did not know that the loop swings. |
+| `quad-z4e` | A gain law divides by a cell that is zero, and the run stops on valid content. |
+| `quad-phs` | A rate that only inequalities bound has no gain and no watch. |
+
+This ADR describes the form after those repairs. The section "What this ADR adds to the short form" lists each detail that the short form did not have. Those details wait for the decision of the project owner.
 
 The sources of the design point the same way. The type system is the dependency system, so the compiler knows which flow follows which stock. The runtime must limit a step before it advances past an interaction, and not after it sees one. Phenomena that share a conserved quantity need a coordinated transfer mechanism. ADR 0009 section 9 says that tightly coupled physics needs one kernel or short horizons, and it calls that the main weakness of the decision. This ADR is the short horizons, from a fact that the compiler has.
 
 ## Decision
 
-### 1. The answer rate of a stock
+### 1. The loops of the stocks
 
-A stock and the flows that follow it are a loop. The answer rate of the stock says how fast that loop answers, in 1/s. Its time constant is 1 / answer rate. The answer rate of a stock is the sum of three parts:
+The compiler makes a graph of the stocks that a kernel `native.rate` moves. An edge from the stock j to the stock i says that a flow on i follows j. A loop is a set of stocks in which each one follows each other one, directly or through more stocks (a strong component of the graph). One stock that a flow on it follows is a loop also.
 
-- **Its own gains.** For each flow on the stock that follows the stock: the size of the change of the flow for one unit of the stock.
-- **Its pairs.** For another stock that follows this stock and that this stock follows back: the root of (the gains of the flows on this stock for the other) × (the gains of the flows on the other stock for this one).
-- **Its ring gains.** For another stock in a larger loop: the gains of the flows on this stock for the other, with the sizes of the two stocks (section 3).
+A stock j outside the loop of i is an input for i. It makes no loop, so it limits no step. The flow gets no gain for j, and the compiler makes no cell for one. The heat of a fire follows the wood, and the wood does not follow the heat of the room: the heat has no gain.
 
 A flow of any kernel `native.rate` counts, and not only the flows of one kernel.
 
-A kernel `native.rate` keeps its step at half of the shortest time constant of the stocks that it moves, as in ADR 0024 section 3. A kernel whose rates are all zero has no limit.
+### 2. The limit of a loop
 
-The root of the product is the right number for a pair. The two gains have units that do not add: a change of a flow of mass for one joule, and a change of a flow of heat for one kilogram. Their product is in 1/s², for each unit of the two stocks. For two rooms with a wall, the root is the conductance divided by the root of the product of the two capacities.
+The gains of a loop are a matrix: one row and one column for each stock, and in each place the gains of the flows on the row stock for the column stock. The step is at most half of the time constant of the loop: 1 / (2 × bound). The bound is an upper limit for the largest size of an eigenvalue of that matrix.
 
-### 2. The loops of the stocks
+- **The bound does not depend on the sizes of the stocks.** The kernel computes it with a known method for a matrix with no negative parts (the Collatz–Wielandt bound). For each list x of positive numbers, the largest of (M x) / x over the rows is an upper limit. The kernel starts with the largest row sum and makes x better with a power iteration, for at most 64 rounds. Each round gives a valid limit, and the kernel keeps the smallest.
+- **A loop of two stocks that swings has a second limit.** The kernel has the four sums of the gains with their signs. With T their trace and D their determinant, the loop swings if T² < 4 D. Explicit steps of a damped swing grow above the step |T| / D, so the step is also at most |T| / (2 D).
+- **A loop at rest gives no limit.** While each rate of each flow on the loop is zero, nothing moves, and a long step is exact.
+- **A gain with no bound gives no limit.** Section 4 says what guards the flow then.
 
-The compiler makes a graph of the stocks that a kernel `native.rate` moves. An edge from the stock j to the stock i says that a flow on i follows j. A loop is a set of stocks in which each one follows each other one, directly or through more stocks (a strong component of the graph).
+The limit holds for each step, also the first step and the step after a jump of a rate.
 
-- **A stock j outside the loop of i is an input for i.** It makes no loop, so it limits no step. The flow gets no gain for j, and the compiler makes no cell for one. The heat of a fire follows the wood, and the wood does not follow the heat of the room: the heat has no gain.
-- **A loop that is a tree of pairs uses the pair rule.** One stock is such a loop. Two stocks that follow each other are one. Three rooms in a row are one. For such a loop, the largest answer rate is an upper limit for how fast the loop can answer, with no size of a stock in it. The reason is an argument, and no test can prove it. A tree of pairs has a scaling of its stocks that makes the two gains of each pair equal. The largest row sum of a scaled matrix is a limit for its eigenvalues.
-- **A loop with a ring uses the ring gains.** Three tanks in a circle are a ring. The pair rule can be too small there: a ring in one direction has pairs with a product of zero. The ring gains are a limit by the same argument, with the sizes as the scaling. They can be too large by the ratio of the sizes of two stocks.
+### 3. One kernel owns the limit of a loop
 
-### 3. The size of a stock is a constant
+The world stops each kernel at the earliest horizon of all kernels, and advances each kernel to it. So one kernel can report the limit of a loop, and the other kernels on the loop obey it through the world.
 
-The pass of ADR 0024 works in a relative form, with the size of a stock as its factor. This ADR keeps the form and changes the size. The size is a constant: the smallest power of ten of whole units that is larger than the stock at the start. It is 1 unit for an empty stock.
-
-- The size is never zero, and a stock that changes its sign changes nothing. `quad-dhd` cannot occur.
-- The size is not in an own gain or in a pair. It only keeps the scales of the inner values in range.
-- The size is in a ring gain. It is the scaling of the ring.
-- The pass runs after the start (ADR 0019 section 3), because it needs the start values.
+- **The owner** of a loop is the kernel `native.rate` with the lowest index that moves a stock of the loop and that is not a kernel of a model.
+- **A kernel of a model** that moves a stock of the loop is an owner also. It runs only while its model is active, and its gains have values only then.
+- The compiler gives an owner each gain of the loop that it can read, and the rate of each flow on the loop. The owner reads the rates only to see if the loop moves.
+- The world gives a kernel only the cells of its own phenomenon, and a cell of another phenomenon only through a port. So a gain or a rate of another phenomenon gets a copy in the phenomenon of the owner: an inner value and an equation. A law that reads through a port has the same form. Only an owner gets copies.
+- Each kernel, owner or not, gets the gains of its own flows. It needs them for section 4.
 
 ### 4. A flow has one guard at least
 
@@ -71,65 +79,61 @@ The compiler marks a flow as watched if it cannot tell what the rate follows:
 - A law of a model that is not the model of the flow is on the way (as in ADR 0024).
 - A law on the way has no direction (see below).
 - A kernel writes a cell on the way (an `OUT` or `STATE` slot). The compiler cannot see what the kernel does.
+- An inequality or a condition bounds a cell on the way against a cell that is not a constant of the content.
 - The rate follows a stock that only a kernel in C moves.
 - The arithmetic of a gain does not fit, or a field has the path of a gain (as in ADR 0024).
-- A stock of the flow has a gain of a flow of a model of another phenomenon. That gain has a value only while the model is active, so the kernel does not get it.
+- A loop of the flow has a gain of a flow of a model of another phenomenon. That gain has a value only while the model is active, so the owner does not get it.
 
-A flow that follows a stock that another kernel `native.rate` moves is not watched for that reason. The loops of section 2 cover it.
+A flow that follows a stock that another kernel `native.rate` moves is not watched for that reason. The loops cover it.
 
 **The direction of a law.** A law is a relation. The pass finds which cell each law computes: a law with one cell that is not given computes that cell. A field with a range or with no value is an input: the application or a later value gives it. So when no law has only one open cell, a cell that only one law reads is an input. The rate or the ratio of a flow is never an input. A law that still has two open cells has no direction.
 
-**At run time.** While a gain of a stock has no bound, that stock has no limit. The kernel then watches each of its flows on that stock, until the gain has a bound again.
+**At run time.** While a gain of a flow has no bound, the kernel of that flow watches the flow, until the gain has a bound again.
 
-**When the kernel is made.** A transfer that is marked as guarded names the gains as its guard. Each stock that it moves must have an entry in the gains of the kernel, or `qk_rate_new_gains` gives NULL. An entry can say that the stock has no gain.
+**When the kernel is made.** A transfer that is marked as guarded names the gains as its guard. It must have an entry of its own in the gains of the kernel, or `qk_rate_new_gains` gives NULL. An entry can say that the flow follows no stock of a loop.
 
-### 5. Each kernel on a stock gets the gains of that stock
+### 5. A gain computes in one direction, and it has a constant size of the stock
 
-The compiler gives each kernel `native.rate` the gains of each stock that it moves, as `IN` slots. The kernel computes the answer rate.
+- **One direction.** A propagator of the network is a relation in each direction. A relation of a gain can narrow a cell of the content, and it cannot hold if it divides a number that is not zero by a cell that is zero. So each propagator that the gain pass makes computes its result from its inputs only. A quotient by a range with zero in it gives a result with no bound. The network has one new function for this (`qn_compute`), and a propagator of the IR has the mark `one way`.
+- **The size of a stock.** The pass of ADR 0024 works in a relative form, with the size of a stock as its factor. This ADR keeps the form and changes the size. The size is a constant: the smallest power of ten of whole units that is larger than the stock at the start. It is 1 unit for an empty stock. It is never zero, and a stock that changes its sign changes nothing. The size only keeps the scales of the inner values in range: the limit of section 2 does not depend on it.
+- The pass runs after the start (ADR 0019 section 3), because it needs the start values. A gain cannot contradict, so the check of the start does not need the gains.
 
-The world gives a kernel only the cells of its own phenomenon, and a cell of another phenomenon only through a port. So a gain of a flow of another phenomenon gets a copy. The copy is an inner value in the phenomenon of the reader, with an equation that makes it equal to the gain. A law that reads through a port has the same form.
+### 6. The contract
 
-A pump with a constant rate follows no stock. Its kernel still gets the gains of the tank that it fills, because its step moves that tank.
-
-### 6. Kernels that share a stock stop at the same times
-
-Each kernel on a stock has the same limit for that stock. But each kernel predicts at its own times, and steps from those times lie between each other. Three kernels with a limit of 25 s then make the world stop each 6 s.
-
-So for a stock that a kernel shares, the limit is a grid of the time. The kernel stops at the next multiple of the largest power of two ticks that is not above the limit. Kernels on one stock then stop at the same times, also if their limits are not the same. A step on the grid is between a quarter and a half of the time constant.
-
-A stock is shared if a flow of another kernel `native.rate` moves it, or if it has a gain of such a flow. A stock of one kernel has no grid.
-
-### 7. The contract
-
-- `include/quad/kernel.h` does not change, and the world does not change.
-- `qk_rate_new_gains` takes a list of `QkRateGain` and a list of marks `guarded`. An entry has the slot of the stock, the slot of the gain, and a number for the pair or `QK_NONE`. It has the mark `back` for a gain of a flow on the other stock of a pair, and the mark `shared`.
+- `include/quad/kernel.h` does not change. `src/world.c` does not change.
+- `include/quad/network.h` gets `qn_compute`.
+- `qk_rate_new_gains` takes a list of `QkRateGain` and a list of marks `guarded`. An entry is a gain of a loop, a rate of a loop, or a gain of a transfer of the kernel. A gain of a loop has the numbers of its loop, row and column, and the mark `minus` for a flow that takes from the row stock.
+- The constructor gives NULL for an entry with no meaning. `include/quad/kernels.h` lists the cases.
 - `QkRateTransfer` does not change, so content in C that uses `qk_rate_new` compiles as before. Each transfer of `qk_rate_new` is watched.
-- The IR has the list for each kernel use (`QiGain`). The text of the IR has one line for each entry: `stock a.volume: the gain a.pass.gain.sink_1, back from b.volume, shared`.
+- The IR has the list for each kernel use (`QiGain`). The text of the IR has one line for each entry: `loop 0: row a.volume, column b.volume, the gain a.pass.gain.source.3`, `loop 0: the rate b.outflow`, `transfer leak: its gain b.leak.gain.source`.
 - The saved state of the kernel does not change.
 
-### 8. The long-term owner is the host
+### 7. The long-term owner is the host
 
-The limit of a stock is a fact of the coupling between kernels, and coupling is the business of the host. ADR 0009 section 9 reserves a mode for it: a kernel with the flag `QK_RATES` reports its rates, and the host solves a group of such kernels as one system.
+The limit of a loop is a fact of the coupling between kernels, and coupling is the business of the host. ADR 0009 section 9 reserves a mode for it: a kernel with the flag `QK_RATES` reports its rates, and the host solves a group of such kernels as one system.
 
-This ADR is a bridge to that mode. Three of its parts are costs of the bridge, and they end with it. Each kernel on a stock computes the same number (section 5). A gain of another phenomenon needs a copy (section 5). The kernels need a grid to stop together (section 6). The general kernel contract gets no way to declare a gain. A kernel in C that needs one is a reason to build the host mode.
+This ADR is a bridge to that mode, and its unit is the same: a group of stocks that follow each other. Two of its parts are costs of the bridge, and they end with it. A kernel computes the limit of a loop that other kernels move also (section 3). A gain or a rate of another phenomenon needs a copy (section 3). The general kernel contract gets no way to declare a gain. A kernel in C that needs one is a reason to build the host mode.
 
 ## What this ADR adds to the short form
 
-The project owner agreed to three things. The compiler computes a step limit for each stock from every flow on it. Each kernel that moves the stock obeys it. The three conditions hold. Each point below is more than that.
+The project owner agreed to three things. The compiler computes a step limit for each stock from every flow on it. Each kernel that moves the stock obeys it. The three conditions hold. The owner also said to repair the findings of the second hunt. Each point below is more than that.
 
-- The pair rule with the root of the product, and no size of a stock in it (section 1).
-- The loops of the stocks: a stock outside the loop gets no gain and no cell, and a loop with a ring keeps the sizes (section 2). This removes the cross gains of ADR 0024 for a stock that does not follow back.
-- The size of a stock is a constant, the power of ten above the start value, and the pass runs after the start (section 3).
-- The rule for an input: a cell that only one law reads is given, but not a rate or a ratio (section 4).
-- A cell that a kernel writes makes a flow watched (section 4). ADR 0024 gave such a flow no gain and no watch.
+- The unit is a loop of stocks, and not one stock. A stock outside the loop gets no gain and no cell (section 1). This removes the cross gains of ADR 0024 for a stock that does not follow back.
+- The limit is a bound for the largest eigenvalue, by an iteration with at most 64 rounds (section 2).
+- The second limit for a loop of two stocks that swings (section 2).
+- One kernel owns the limit of a loop, and the other kernels obey it through the step of the world (section 3). The short form says that each kernel obeys the limit. It does not say that one kernel computes it.
+- The rule for the owner, and that each kernel of a model is an owner (section 3).
+- The copy cell and its equation for a gain or a rate of another phenomenon (section 3). The first plan was a slot on the cell of the other phenomenon. The world refuses that slot.
+- The owner reads the rates of the flows of other kernels on its loop, to see if the loop moves (section 3).
+- The rule for an input: a cell that only one law reads is an input, but not a rate or a ratio (section 4).
+- A cell that a kernel writes, and a cell that an inequality or a condition bounds, make a flow watched (section 4). ADR 0024 gave such a flow no gain and no watch.
 - A flow that follows a stock of another kernel `native.rate` is not watched for that reason (section 4). ADR 0024 watched it.
-- While a gain has no bound, the kernel watches the flows on that stock (section 4). ADR 0024 gave no limit and no watch then.
-- The form of condition 2 (section 4). The check when the kernel is made sees only that a guarded transfer has an entry for each stock. It cannot see that the compiler was right about the mark.
-- The copy cell and its equation for a gain of another phenomenon (section 5). The first plan was a slot on the cell of the other phenomenon. The world refuses that slot.
-- A kernel with a constant rate gets the gains of the stock that it moves (section 5).
-- The grid of the time for a shared stock (section 6).
-- The form of the contract: a list of entries and a list of marks, and `QkRateTransfer` as it was (section 7). One list of marks parallel to the transfers stays.
-- A gain of a flow of a model is not given to a kernel of another phenomenon (section 4).
+- While a gain has no bound, the kernel watches the flow (section 4). ADR 0024 gave no limit and no watch then.
+- The form of condition 2 (section 4). The check when the kernel is made sees only that a guarded transfer has an entry. It cannot see that the compiler was right about the mark.
+- A gain computes in one direction, with a new function of the network and a mark in the IR (section 5).
+- The size of a stock is a constant, the power of ten above the start value, and the pass runs after the start (section 5).
+- The form of the contract (section 6). One list of marks parallel to the transfers stays.
+- A gain of a flow of a model is not given to an owner of another phenomenon (section 4).
 
 ## Acceptance tests
 
@@ -137,62 +141,76 @@ The project owner agreed to three things. The compiler computes a step limit for
 2. A leak with `empties: >=90s & <=110s`. The flow has a gain with a range, and the volume stays at 0.198 m^3 (`quad-vdp`).
 3. A tank at rest for 100000 s, with its tap in another kernel. After the tap starts, the volume after 500 s is the balance of 5 m^3, and not 500 m^3 (`quad-ysx`, the case of two kernels).
 4. Two charges of -5 C and 5 C with a wire. The run does not stop, and each charge is 0.677 C after one life (`quad-dhd`).
-5. A pump fills the tank a and follows the level of the tank b, and a runs into b. No flow is watched, the tanks come to 1/3 and 2/3 m^3, and the three kernels need fewer than 16000 steps for 200000 s.
-6. A heater that follows the temperature of a room that only a wall in C moves is watched. Two rates in one law with no value are watched.
-7. A fire in a room: the heat has no gain and no cell for one.
-8. The kernel alone: a pair with the gains 0.04 and 0.01 and an own gain of 0.01 gives an answer rate of 0.03 per second. A gain with no bound gives a run that is still right.
-9. A gain slot of scale 8 with a value of 9 × 10^18 does not overflow (`quad-zfr`). A chain of 100000 laws compiles (`quad-h4y`, checked by hand).
-10. A guarded transfer on a stock with no entry gives NULL.
-11. Each test of ADR 0024 passes, with new expected text where the rows of the IR changed.
+5. A pump fills the tank a and follows the level of the tank b, and a runs into b. No flow is watched, the tanks come to 1/3 and 2/3 m^3, and the world needs fewer than 10500 steps for 200000 s.
+6. A ring of three tanks with one full tank of 300, 30000 and 3 × 10^6 m^3: each tank ends at one third, with at most 3000 steps for 100 s (`quad-mmd`).
+7. One lake, 100 tanks and 100 pipes: at most 4000 cells (`quad-d2t`).
+8. A damped swing of two stocks (x' = -5x - 30y, y' = 30x - 5y) is at rest after 50 s (`quad-jy0`).
+9. An empty mixing tank with `strength == salt / water` runs, and a field with a range keeps its range (`quad-z4e`).
+10. A rate between two inequalities is watched, and its stock stays at the balance. A rate bounded against a constant is not watched (`quad-phs`).
+11. A heater that follows the temperature of a room that only a wall in C moves is watched. Two rates in one law with no value are watched.
+12. A fire in a room: the heat has no gain and no cell for one.
+13. The kernel alone: loops of one, two and three stocks with known gains give the expected counts of steps. A loop at rest gives no limit. A gain with no bound gives a run that is still right.
+14. A gain slot of scale 8 with a value of 9 × 10^18 does not overflow (`quad-zfr`). A chain of 100000 laws compiles (`quad-h4y`, checked by hand).
+15. The constructor gives NULL for each entry with no meaning, and for a guarded transfer with no entry.
+16. A kernel of a model is an owner, also after a switch during the run.
+17. Each test of ADR 0024 passes, with new expected text where the IR changed.
 
 ## Measurements
 
-Steps of the world, for the same inputs, on `flow-gain` (81e0947) and on the prototype (`stock-limit`, a318fb5). The inputs are in `tests/data/boundary/` and in the session scratch directory.
+Steps of the world, for the same inputs, on `flow-gain` (81e0947), on the first prototype (a318fb5), and on the branch `stock-limit` after the repairs (9dbc58b). The inputs are in `tests/data/boundary/` and in the session scratch directory.
 
-| Case | `flow-gain` | prototype |
-|---|---|---|
-| Five kernels on one tank (`gain/multi.quad`) | 1.14 m^3, wrong | 0.2 m^3, 753 steps |
-| A leak with an input for its time (`gain/unset.quad`) | 19.2 m^3, wrong | 0.2 m^3, 147 steps |
-| Two charges (`gain/charge.quad`) | the run stops | -0.670 C, 297 steps |
-| A tap in another kernel after a rest (`gain/wake.quad`) | 500 m^3, wrong | 5 m^3, 436 steps |
-| A basin with a large base (`rate/through.quad`) | 0.2 m^3, 156 steps | 0.2 m^3, 147 steps |
-| A heater on a room with a wall | 1609 steps | 1603 steps |
-| A tank and a leak in two kernels (`two-kernels.quad`) | 3570 steps | 4548 steps |
-| A loop through three kernels (`control.quad`) | 9781 steps | 14583 steps |
-| The plant for 10 h | 175769 steps, 6.3 s | 178795 steps, 5.9 s |
-| The plant: cells and propagators | 152 and 101 | 149 and 94 |
-| A leak of `volume² / k` from an empty tank (`gain/quadleak.quad`) | 500 m^3, wrong | 500 m^3, wrong |
-| A leak that saturates (`gain/mm.quad`) | -2.0 m^3, wrong | -2.0 m^3, wrong |
-| A pipe and a wall for 12 h (`noise/pipe.quad`) | 2.05 million steps | 2.06 million steps |
+| Case | `flow-gain` | first prototype | `stock-limit` |
+|---|---|---|---|
+| Five kernels on one tank (`gain/multi.quad`) | 1.14 m^3, wrong | 0.2 m^3, 753 steps | 0.2 m^3, 636 steps |
+| A leak with an input for its time (`gain/unset.quad`) | 19.2 m^3, wrong | 0.2 m^3, 147 steps | 0.2 m^3, 147 steps |
+| Two charges (`gain/charge.quad`) | the run stops | -0.670 C | -0.670 C, 297 steps |
+| A tap in another kernel after a rest (`gain/wake.quad`) | 500 m^3, wrong | 5 m^3, 436 steps | 5 m^3, 283 steps |
+| A basin with a large base (`rate/through.quad`) | 156 steps | 147 steps | 147 steps |
+| A tank and a leak in two kernels | 3570 steps | 4548 steps | 3566 steps |
+| A loop through three kernels | 9781 steps | 14583 steps | 9712 steps |
+| The plant for 10 h | 175769 steps, 6.3 s | 178795 steps, 5.9 s | 175532 steps, 3.3 s |
+| A ring of three tanks, one with 30000 m^3 (`stock/tri30000.quad`) | 2105 steps | 2458658 steps | 2095 steps |
+| 100 kernels on one lake (`stock/many-100.quad`) | 1701 cells, 1.2 s | 31201 cells, 29.9 s | 1996 cells, 0.5 s |
+| A damped swing (`stock/o-osc-a5-b30-base.quad`) | 0, right | swings at 0.11 | 0, right |
+| A level control with two ponds (`stock/cascade2.quad`) | 985 to 1015, wrong | 996 to 1004, wrong | 999.999 to 1000.003 |
+| An empty mixing tank (`stock/salt.quad`) | compile error | the run stops | runs, water 0.2 m^3 |
+| A rate between two inequalities (`stock/q2.quad`) | swings | swings | 0.0005 m^3 |
+| A leak of `volume² / k` from an empty tank (`gain/quadleak.quad`) | 500 m^3, wrong | 500 m^3, wrong | 500 m^3, wrong |
+| A leak that saturates (`gain/mm.quad`) | -2.0 m^3, wrong | -2.0 m^3, wrong | -2.0 m^3, wrong |
+| A pipe and a wall for 12 h (`noise/pipe.quad`) | 2.05 million steps | 2.06 million steps | 2.06 million steps |
 
-The three cases with more steps are the cost of the grid (section 6) for a shared stock: 27 % and 49 % more steps, and 2 % for the plant. Without the grid, the loop through three kernels needs 35594 steps.
+The plant is faster because a gain that computes in one direction does not wake the network in the other directions.
 
 ## Open points
 
-- **A gain that changes fast inside one step.** The kernel reads the gain at the start of a step. For `volume² / k` the gain is zero at an empty tank, and for a leak that saturates it grows by 10^6 near the empty tank. The limit from the start of the step is far too long then. Two inputs of the hunt still give wrong results. The study names a candidate: a slope predicted from the gain times the net flow of the stock, and a floor on the allowed change of a rate.
+- **A gain that changes fast inside one step** (`quad-lp5`). The kernel reads the gain at the start of a step. For `volume² / k` the gain is zero at an empty tank, and for a leak that saturates it grows by 10^6 near the empty tank. Two inputs still give wrong results. A prototype of a size rule repairs both on a branch of its own, and it needs its own proposed ADR.
 - **Very short steps near a rate of zero** (`quad-a43`). This ADR does not change the tolerance rule.
-- **A kernel in C on a stock.** Its flows add no gain to the stock, because the compiler cannot see its law. A flow that follows such a stock is watched. A flow of `native.rate` on a stock that a wall also moves has the limit of its own gains only.
-- **A loop with a ring.** The ring gains can give a step that is too short by the ratio of two sizes. No case of the two hunts has a ring, so no measurement shows the cost.
+- **A loop of three or more stocks that swings.** The second limit is only for a loop of two stocks. A lightly damped ring can still swing with steps that are too long.
+- **The factor one half of the second limit.** At the step |T| / (2 D), explicit steps damp a swing at half of its true rate. One input of the hunt (`thr-osc-a0.5-b3.quad`) is at 2.6 × 10^-6 after 50 s, where the exact value is 10^-11.
+- **A kernel in C on a stock.** Its flows add no gain to a loop, because the compiler cannot see its law. A flow that follows such a stock is watched. A flow of `native.rate` on a stock that a wall also moves has the limit of the gains of `native.rate` only.
+- **More flows are watched.** A rate with a band of two conditions, and a rate bounded against a field with no value, are watched. That is safe, and it can cost steps. The watch has known defects of its own (`quad-txi`, `quad-lop`).
+- **A gain that is zero at a start with a division by zero.** In the mixing tank, one gain is zero and not without a bound at the start. Another row limits the step there. A content with no other limit could take a first step that is too long.
 - **Content that swings by its laws.** A mass on a spring gains size slowly with explicit steps, for each step length. This ADR does not change that.
-- **Cost.** A kernel with a constant rate on a shared stock gets a copy of each gain of that stock. A chain of 100000 laws compiles in 13 s, and a chain of 50000 in 3.6 s: the time grows with the square of the length. A chain of 20000 laws needs the same 0.6 s on `flow-gain`, so this cost is older than the pass of this ADR. Its cause is not measured.
-- **The margin.** A step on the grid is a quarter to a half of the time constant. A grid at up to one time constant has fewer steps and a smaller margin for a loop that swings.
+- **Compile time.** A chain of 100000 laws compiles in 6 s to 13 s, and the time grows with the square of the length. A chain of 20000 laws needs the same 0.6 s on `flow-gain`, so this cost is older than the pass of this ADR. Its cause is not measured.
+- **A hunt on the form of this ADR** is not done yet. The first two hunts each found defects that the tests of the builder did not find.
 
 ## Considered options
 
 - **ADR 0024 with small repairs.** A watch for a stock that another kernel moves, and the absolute value for the size. It keeps the kernel as the unit, so each new defect of the same family needs its own repair. The loop through two kernels stays with the watch and its defects (`quad-txi`, `quad-lop`).
-- **One cell with the limit for each stock.** The compiler adds the gains with propagators, and each kernel reads one cell. The IR has no absolute value and no root, and both would be new propagators of the world. We rejected it for the bridge.
-- **The host reads the limit.** The world gets a cell that limits its step. No kernel can ignore it, and no grid is necessary. But the world then has a second way to a horizon next to `predict`, and the planned way for the host is the group mode of ADR 0009 section 9. We rejected it for the bridge, and it is the direction of section 8.
+- **Each kernel on a stock gets the gains of that stock** (the first prototype). Each kernel computes the same limit from its own copies. The hunt showed the cost. The cells grow with the square of the count of kernels. Kernels that predict at different times need a time grid to stop together, and the grid cost 27 % to 49 % more steps. We replaced it with one owner for each loop.
+- **Roots of products for pairs, and the sizes of the stocks for a ring** (the first prototype). A ring with different sizes got a limit that was too short by the ratio of the sizes. The bound of section 2 needs no case for pairs and rings.
+- **One cell with the limit for each loop.** The compiler does the arithmetic with propagators, and a kernel reads one cell. The network has no root, no largest value and no iteration. We rejected it for the bridge.
+- **The host reads the limit.** The world gets a cell that limits its step. No kernel can ignore it. But the world then has a second way to a horizon next to `predict`, and the planned way for the host is the group mode of ADR 0009 section 9. We rejected it for the bridge, and it is the direction of section 7.
 - **A slot on the gain cell of the other phenomenon.** The world refuses it, because a kernel reads another phenomenon only through a port (ADR 0006, ADR 0009). We kept that rule and made the copy.
-- **The sizes of the stocks for each loop** (ADR 0024). A proven limit for each loop, but a stock that does not follow back gets a limit also, and the limit of a pair depends on the sizes. We kept it only for a ring.
-- **No grid.** Fewer steps for two kernels, and many more for three (35594 against 14583).
+- **A gain as a relation, with a check of its values at the start.** The run still stops when a divisor becomes zero later. We made the gain compute in one direction.
 
 ## Consequences
 
-- A stock that many kernels move has one limit, and each of those kernels has it. A loop through kernels of `native.rate` is not watched, so it has no turn count, no cap and no noise rule.
+- A loop of stocks that many kernels move has one limit, and the world gives it to each kernel. A loop through kernels of `native.rate` is not watched, so it has no turn count, no cap and no noise rule.
+- The cells of the gains grow with the count of the flows, and not with its square.
 - A flow that follows a field with a range or an input has a gain.
-- A stock can be negative, zero or of any size at the start.
-- A flow that follows only a stock that does not follow back has no gain and no cells for one. The plant has 3 cells and 7 propagators fewer than with ADR 0024.
-- Two kernels on one stock need up to two times the steps of one kernel with the same flows, because of the grid.
-- The text of the IR has new lines for the gains of each stock.
+- A stock can be negative, zero or of any size at the start. A gain cannot stop a run.
+- A flow that follows only a stock that does not follow back has no gain and no cells for one.
+- The text of the IR has new lines for the loops, and a gain propagator has the mark `one way`.
 - The rate kernel still has two step rules, and the compiler selects one for each flow. A wrong mark gives a wrong result with no error. Section 4 makes the mark safe where the compiler knows that it does not know.
-- ADR 0024 sections 2, 3 and 5 change: the unit is the stock, the size is a constant, and "a loop through two kernels" is no reason to watch. If the project owner accepts this ADR, ADR 0024 gets a note that points here.
+- ADR 0024 sections 2, 3 and 5 change: the unit is the loop, the size is a constant, and "a loop through two kernels" is no reason to watch. If the project owner accepts this ADR, ADR 0024 gets a note that points here.
