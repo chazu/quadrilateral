@@ -3339,6 +3339,38 @@ void test_rate_range_around_zero(void)
     }
 }
 
+/* quad-eso: a real range with zero at one end. Two inequalities give the leak the range [0, V / 100 s], and
+ * the tap gives 0.01 m^3/s: the balance is 2 m^3. The rule of the rounding took each change of that range as
+ * no change, so the step doubled, and with stops of 500 s the tank was between 1.817 and 2.122 m^3. With no
+ * tap the tank empties: 2.09e-7 m^3 after 3000 s on 92b9d7f, never below 0. */
+void test_rate_range_with_zero_at_one_end(void)
+{
+    static const char *const content =
+        "#Tank: #Phenomenon & { volume: %volume, empties: %time, inflow: %volume / %time, outflow: %volume / %time,\n"
+        "  z: %volume / %time, lo: .outflow >= .z, hi: .outflow <= .volume / .empties,\n"
+        "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 1m^3, empties: 100s, z: 0m^3/s, inflow: ";
+    static const char *const inflow[2] = { "0.01m^3/s", "0m^3/s" };
+    for (int c = 0; c < 2; c++) {
+        char text[2000];
+        snprintf(text, sizeof text, "%s%s%s }\n", VOLUME, content, inflow[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = 500; t <= 3000; t += 500) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                const int64_t v = stock(w, "tank.volume");
+                if (c == 0 && t >= 2000) CHECK(v >= 1999000000 && v <= 2001000000);     /* 2 m^3 within 1e-3 */
+                if (c == 1) CHECK(v >= 0);
+                if (c == 1 && t == 3000) CHECK(v <= 1209);                              /* 2.09e-7 m^3 within 1e-6 */
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
 /* quad-1lf: two reactions with one ratio cell. The rates of a loop had one entry for each ratio cell, so the
  * second reaction had none, and with a rate of 0 for the first one the loop did not move for the kernel. The
  * wood went to -2.0 kg. Now each pair of a rate and a ratio has an entry. Never below 0 at stops of 7 s, 50 s
@@ -3428,4 +3460,112 @@ void test_gain_balance_of_a_long_chain(void)
         qw_free(w);
         qi_free(ir);
     }
+}
+
+/* quad-eso: the size rule in a real net range with zero at one end. A seep of one quantum gives the tank a
+ * gain that follows the stock, so the stock has a size rule. Two inequalities give the leak the range
+ * [0, 0.01 m^3/s × V / (V + 0.001 m^3)], and the net flow has zero at one end. The rule gave no limit in that
+ * state, the gains of the seep are small, and the tank went to -1.999 m^3 with stops of 600 s. The state of
+ * the stall now needs a turn of the sign of the middle of the net flow against its sign at the start of the
+ * step before. Never below 0 at stops of 7 s, 50 s and 600 s. */
+static const char *const SEEP =
+    VOLUME "%flow: { dimension: \"m^3/s\", scale: -9 }\n"
+    "#Tank: #Phenomenon & { volume: %volume, tiny: %flow, half: %volume, most: %flow, z: %flow, seep: %flow,\n"
+    "  outflow: %flow, law: .seep == .tiny * .volume / (.volume + .half),\n"
+    "  lo: .outflow >= .z, hi: .outflow <= .most * .volume / (.volume + .half),\n"
+    "  s:    #Interaction & { source: .volume, rate: .seep, conserved: false },\n"
+    "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+    "tank: #Tank & { volume: 1m^3, tiny: 0.000000001m^3/s, half: 0.001m^3, most: 0.01m^3/s, z: 0m^3/s }\n";
+
+void test_size_rule_turn_of_the_net_flow(void)
+{
+    static const int every[3] = { 7, 50, 600 };
+    for (int c = 0; c < 3; c++) {
+        QIr *ir = compile(SEEP);
+        if (!ir) continue;
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = every[c]; t <= 600; t += every[c]) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= 0);
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* The kernel keeps the sign of each net flow in its saved state (quad-eso). A snapshot in the approach to the
+ * stall and in the stall, and its restore in a new world: the two worlds then run the same steps. The leak
+ * that saturates of hunt5/sat18.quad enters the stall at about 102.3 s. */
+void test_size_rule_snapshot_in_the_stall(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -18, conserved: true }\n"
+                      "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time,\n"
+                      "  inflow: %volume / %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .most * .volume / (.volume + .half),\n"
+                      "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s, inflow: 0m^3/s }\n");
+    if (!ir) return;
+    static const int64_t at[6] = { 100000000, 102000000, 102300000, 102340000, 150000000, 250000000 };   /* in µs */
+    for (int c = 0; c < 6; c++) {
+        QWorld *first = build_watched(ir, 1), *second = build_watched(ir, 1);
+        if (first && second) {
+            OK(qw_run(first, at[c] * (SEC / 1000000)));
+            void *snap = NULL;
+            size_t len = 0;
+            OK(qw_snapshot(first, &snap, &len));
+            OK(qw_restore(second, snap, len));
+            CHECK(qw_hash(second) == qw_hash(first));
+            const uint64_t b1 = qw_boundaries(first), b2 = qw_boundaries(second);
+            for (int s = 1; s <= 20; s++) {
+                const int64_t t = at[c] * (SEC / 1000000) + (int64_t) s * SEC / 4;
+                OK(qw_run(first, t));
+                OK(qw_run(second, t));
+                CHECK_I64(stock(second, "tank.volume"), stock(first, "tank.volume"));
+                CHECK(qw_hash(second) == qw_hash(first));
+            }
+            CHECK_I64((int64_t) (qw_boundaries(second) - b2), (int64_t) (qw_boundaries(first) - b1));
+            free(snap);
+        }
+        qw_free(first);
+        qw_free(second);
+    }
+    qi_free(ir);
+}
+
+/* quad-39y: only inequalities bound the rate of the leak, and the upper bound follows the volume:
+ * 0 <= outflow <= most * volume / (volume + half). The rate has no gain, so the stock had no size rule, and
+ * the tank went to -2.0 m^3 with stops of 50 s and 600 s. The walk back from the bounds of the rate meets the
+ * volume: the flow gets a gain with no bound, it is still watched, and the owner keeps the size rule for the
+ * volume. Never below 0 at stops of 7 s, 50 s and 600 s. */
+void test_size_rule_for_a_rate_from_bounds(void)
+{
+    static const char *const content =
+        VOLUME "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time, z: %volume / %time,\n"
+        "  outflow: %volume / %time, lo: .outflow >= .z, hi: .outflow <= .most * .volume / (.volume + .half),\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s, z: 0m^3/s }\n";
+    QIr *ir = compile(content);
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance tank.leak.tolerance, "
+              "watched for turns\n"
+              "    loop 0: row tank.volume, column tank.volume, the gain tank.leak.gain.source, minus\n");
+    HAS(text, "    loop 0: the value of tank.volume, tank.volume\n"
+              "    loop 0: the net flow on tank.volume, tank.outflow\n");
+    HAS(text, "  inner tank.leak.gain.source: ");
+    CHECK(!strstr(text, ": tank.leak.gain.source ="));                 /* no propagator computes the gain */
+    free(text);
+    static const int every[3] = { 7, 50, 600 };
+    for (int c = 0; c < 3; c++) {
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = every[c]; t <= 600; t += every[c]) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= 0);
+            }
+        qw_free(w);
+    }
+    qi_free(ir);
 }

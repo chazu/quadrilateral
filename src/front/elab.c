@@ -3212,6 +3212,42 @@ static bool gain_walk(GPass *g, uint32_t c0, uint32_t phen, uint32_t model, U32V
     return cannot;
 }
 
+/* Walks back from the rate c0 of a watched flow through its bounds, for the
+ * kernel use (phen, model): from a cell to each cell on the other side of an
+ * inequality on it, and to each cell from which a propagator computes it.
+ * stocks: the moved stocks at the end of the ways. ineq0 and ineq list the
+ * inequalities of each cell (see gains). So in `.outflow <= .most * .volume
+ * / (.volume + .half)` the rate follows the volume through its upper bound,
+ * and no gain shows it (quad-39y). A law of another model, or a cell that a
+ * kernel writes, ends a way. Cells with the stamp of g->gen are done. */
+static void bound_walk(GPass *g, const uint32_t *ineq0, const uint32_t *ineq, uint32_t c0, uint32_t phen, uint32_t model,
+                       U32Vec *stack, U32Vec *stocks)
+{
+    Elab *e = g->e;
+    stack->n = 0;
+    VEC_PUSH(*stack, c0);
+    while (stack->n) {
+        const uint32_t c = stack->v[--stack->n];
+        if (c >= g->n || g->stamp[c] == g->gen) continue;
+        g->stamp[c] = g->gen;
+        if (e->cells.v[c].stock) {
+            if (g->moves[c]) VEC_PUSH(*stocks, c);
+            continue;
+        }
+        if (g->opaque[c]) continue;
+        for (uint32_t i = ineq0[c]; i < ineq0[c + 1]; i++) {
+            const QiProp *p = &e->props.v[ineq[i]];
+            if (p->model != QI_NONE && !(p->mphen == phen && p->model == model)) continue;
+            VEC_PUSH(*stack, p->cell[0] == c ? p->cell[1] : p->cell[0]);
+        }
+        if (g->known[c] || g->comp[c] == QI_NONE) continue;
+        const QiProp *p = &e->props.v[g->comp[c]];
+        if (p->model != QI_NONE && !(p->mphen == phen && p->model == model) && p->op != QI_EQUAL) continue;
+        for (int k = 0; k < 3; k++)
+            if (p->cell[k] != QI_NONE && p->cell[k] != c) VEC_PUSH(*stack, p->cell[k]);
+    }
+}
+
 /* A stock for the pass. A stock behind a port of a model is one stock with
  * a cell for each model. */
 typedef struct { U32Vec cells; int64_t units; } GStock;
@@ -3838,6 +3874,68 @@ static void gains(Elab *e)
     VEC_FREE(scales);
     GNets nets = { 0 };
 
+    /* --- a watched flow whose rate follows its stock through a bound (quad-39y) --- */
+    /* Only inequalities bound such a rate, as in `.outflow <= .most * .volume / (.volume + .half)`, so it has no
+     * gain, and its stock had no size rule: the tank went to -2.0 m^3. The flow gets a gain with no bound on
+     * each stock that it moves and that the walk back from its bounds meets (see bound_walk). A stock that it
+     * does not move gets no such gain: the walk adds no edge, so the loops do not change. The kernel takes a
+     * gain with no bound as zero and still watches the flow, so the limits of the gains do not change. The gain
+     * makes the loop of the stock, and the gain follows the stock: the owner of the loop keeps the size rule
+     * for the stock. A flow of a reaction is not in this rule yet. */
+    uint8_t *bound_bends = qf_xcalloc(ns + 1, 1);
+    {
+        uint32_t *ineq0 = qf_xcalloc(n + 2, sizeof *ineq0), *ifill = qf_xcalloc(n + 1, sizeof *ifill);
+        for (size_t i = 0; i < e->props.n; i++) {
+            const QiProp *p = &e->props.v[i];
+            if ((p->op != QI_LESS_EQUAL && p->op != QI_LESS) || p->cell[0] >= n || p->cell[1] >= n) continue;
+            ineq0[p->cell[0] + 1]++;
+            ineq0[p->cell[1] + 1]++;
+        }
+        for (uint32_t c = 0; c < n; c++) ineq0[c + 1] += ineq0[c];
+        uint32_t *ineq = qf_xcalloc(ineq0[n] + 1, sizeof *ineq);
+        for (size_t i = 0; i < e->props.n; i++) {
+            const QiProp *p = &e->props.v[i];
+            if ((p->op != QI_LESS_EQUAL && p->op != QI_LESS) || p->cell[0] >= n || p->cell[1] >= n) continue;
+            for (int k = 0; k < 2; k++) ineq[ineq0[p->cell[k]] + ifill[p->cell[k]]++] = (uint32_t) i;
+        }
+        for (size_t k = 0; k < e->kernels.n; k++) {
+            const QiKernelUse *ku = &e->kernels.v[k];
+            if (strcmp(ku->kernel, "native.rate")) continue;
+            for (uint32_t t = 0; t < ku->ntransfers; t++) {
+                const QiTransfer *tr = &ku->transfers[t];
+                if (tr->rate == QI_NONE || !tr->stated || !tr->watched || tr->ratio != QI_NONE || !g.stuck[tr->rate]) continue;
+                g.gen++;
+                reach.n = 0;
+                bound_walk(&g, ineq0, ineq, tr->rate, ku->phen, ku->model, &stack, &reach);
+                for (int i = 0; i < 2; i++) {
+                    const uint32_t end = i ? tr->to : tr->from;
+                    if (end == QI_NONE || sid[end] == QI_NONE || tr->gain[i] != QI_NONE) continue;
+                    bool follows = false;
+                    for (size_t r = 0; r < reach.n && !follows; r++) follows = sid[reach.v[r]] == sid[end];
+                    if (!follows) continue;
+                    Buf gname = { 0 };
+                    qf_buf_printf(&gname, "%s.gain.%s", tr->stated, i ? "sink" : "source");
+                    Sym path = qf_sym(e->f, gname.s);
+                    qf_buf_free(&gname);
+                    if (u64map_get(&e->paths, (uint64_t) (uintptr_t) path, NULL)) continue;   /* a field has the path */
+                    const int64_t units = stocks.v[sid[end]].units;
+                    QType qt = qtype_make(0, per_second, gain_scale(units, units));
+                    QiCell c = { keep(e, path), ku->phen, ku->model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true };
+                    VEC_PUSH(e->cells, c);
+                    VEC_PUSH(e->ctypes, qt);
+                    VEC_PUSH(e->start, qi_top());
+                    u64map_put(&e->paths, (uint64_t) (uintptr_t) path, e->cells.n);
+                    GTerm term = { (uint32_t) k, t, sid[end], sid[end], (uint32_t) e->cells.n - 1, i == 0 };
+                    VEC_PUSH(terms, term);
+                    bound_bends[sid[end]] = 1;
+                }
+            }
+        }
+        free(ineq0);
+        free(ifill);
+        free(ineq);
+    }
+
     /* --- the stocks whose gains follow them: the size rule (quad-lp5) --- */
     /* A gain can follow a stock of its loop, and then it can grow by much inside one step. The owner of the loop
      * keeps the size rule for each such stock: it gets the value of the stock and the net flow on it. */
@@ -3849,6 +3947,8 @@ static void gains(Elab *e)
     uint8_t *bends = qf_xcalloc(ns + 1, 1);
     for (size_t x = 0; x < terms.n; x++)
         gain_follows(&g, maker, bstamp, (uint32_t) x + 1, &stack, terms.v[x].cell, sid, loop, loop[terms.v[x].i], bends);
+    for (uint32_t s = 0; s < ns; s++) bends[s] |= bound_bends[s];
+    free(bound_bends);
     free(maker);
     free(bstamp);
 
