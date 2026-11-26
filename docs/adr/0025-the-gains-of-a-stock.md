@@ -155,13 +155,13 @@ The project owner agreed to three things. The compiler computes a step limit for
 11. A heater that follows the temperature of a room that only a wall in C moves is watched. Two rates in one law with no value are watched.
 12. A fire in a room: the heat has no gain and no cell for one.
 13. The kernel alone: loops of one, two and three stocks with known gains give the expected counts of steps. A loop at rest gives no limit. A gain with no bound gives a run that is still right.
-18. A tank of 10^12 m^3 and a tank of 1 m^3 with a pipe, and a drain in another kernel: the small tank is within 0.1 % of the exact values (`quad-b26`). The same with ratios of 10^15 and 10^18.
-19. A swing with a damping ratio below the tolerance takes steps of tolerance / root(D) (`quad-k77`).
-20. A loop with no rate gives NULL (`quad-2pl`).
 14. A gain slot of scale 8 with a value of 9 × 10^18 does not overflow (`quad-zfr`). A chain of 100000 laws compiles (`quad-h4y`, checked by hand).
 15. The constructor gives NULL for each entry with no meaning, and for a guarded transfer with no entry.
 16. A kernel of a model is an owner, also after a switch during the run.
 17. Each test of ADR 0024 passes, with new expected text where the IR changed.
+18. A tank of 10^12 m^3 and a tank of 1 m^3 with a pipe, and a drain in another kernel: the small tank is within 0.1 % of the exact values (`quad-b26`). The same with ratios of 10^15 and 10^18.
+19. A swing with a damping ratio below the tolerance takes steps of tolerance / root(D) (`quad-k77`).
+20. A loop with no rate gives NULL (`quad-2pl`).
 
 ## Measurements
 
