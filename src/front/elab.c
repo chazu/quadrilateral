@@ -3397,13 +3397,36 @@ static uint32_t gain_copy(Law *law, uint32_t far, U32Vec *copies)
     return copy;
 }
 
+/* A one-way copy of the cell `far` of a kernel of the model `model` of the
+ * phenomenon `mphen`, in the phenomenon of the law. The copy is `far` while
+ * that model is active, and zero while another model is active: a flow of a
+ * kernel of a model moves nothing while its model is not active. Each model
+ * has one propagator, as for a copy that follows a switch (see mirror).
+ * QI_NONE if the path is taken. */
+static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t model)
+{
+    Elab *e = law->e;
+    QType qt = e->ctypes.v[far];
+    qt.kind = 0;
+    const uint32_t z = inner(law, &qt, qi_top()), zero = z == QI_NONE ? QI_NONE : inner(law, &qt, qi_point(0));
+    if (zero == QI_NONE) return QI_NONE;
+    for (uint32_t m = 0; m < nmodels(e, mphen); m++) {
+        QiProp p = { law->phen, mphen, m, QI_EQUAL, { z, m == model ? far : zero, QI_NONE }, keep(e, law->name), keep(e, law->law),
+                     law->loc.file ? keep(e, law->loc.file) : NULL, law->loc.line, law->loc.col, { 0, 0 }, 0, true };
+        VEC_PUSH(e->props, p);
+    }
+    return z;
+}
+
 /* The net flow of the stock with the number s, for the kernel ku: the sum of
  * the flows of all kernels native.rate on the stock. A flow is its rate, or
  * the ratio times the rate for a flow of a reaction. The kernel uses only the
  * size of the net flow, so one flow with no ratio is its rate, with no new
- * cell. A rate or a ratio of another phenomenon gets a copy. QI_NONE if the
- * compiler cannot make the sum: the kernel ku cannot read a flow of a model,
- * or the quantities do not fit. Each propagator is one way. */
+ * cell. A rate or a ratio of another phenomenon gets a copy. A flow of a
+ * kernel of a model that ku cannot read directly gets a copy that is zero
+ * while that model is not active (see model_copy): the size rule then holds
+ * in each state of the models (quad-kux). QI_NONE if the quantities do not
+ * fit. Each propagator is one way. */
 static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, const uint32_t *sid, uint32_t n, U32Vec *copies)
 {
     Gain gx = { e, *law, ku->phen, ku->model, NULL, 0, 0, QI_NONE, n, NULL, NULL, NULL, NULL };
@@ -3419,15 +3442,18 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
                 const bool from = tr->from != QI_NONE && tr->from < n && sid[tr->from] == s;
                 const bool to = tr->to != QI_NONE && tr->to < n && sid[tr->to] == s;
                 if ((!from && !to) || reads == 1) continue;      /* reads 1: the two kernels never run together */
-                if (reads == 2 || tr->rate == QI_NONE) return QI_NONE;
+                if (tr->rate == QI_NONE) return QI_NONE;
                 if (!pass) {
                     count++;
-                    only = tr->ratio == QI_NONE ? tr->rate : QI_NONE;
+                    only = tr->ratio == QI_NONE && reads == 0 ? tr->rate : QI_NONE;
                     continue;
                 }
                 if (count == 1 && only != QI_NONE) return gain_copy(&gx.l, only, copies);
-                uint32_t rate = gain_copy(&gx.l, tr->rate, copies);
-                uint32_t ratio = tr->ratio == QI_NONE ? QI_NONE : gain_copy(&gx.l, tr->ratio, copies);
+                /* reads 2: a flow of a model that ku cannot tell: a copy that is zero in each other model */
+                uint32_t rate = reads == 2 ? model_copy(&gx.l, tr->rate, other->phen, other->model) : gain_copy(&gx.l, tr->rate, copies);
+                uint32_t ratio = tr->ratio == QI_NONE ? QI_NONE
+                                 : reads == 2         ? model_copy(&gx.l, tr->ratio, other->phen, other->model)
+                                                      : gain_copy(&gx.l, tr->ratio, copies);
                 if (rate == QI_NONE || (tr->ratio != QI_NONE && ratio == QI_NONE)) return QI_NONE;
                 GVal flow = gain_cell_value(ratio == QI_NONE ? rate : gain_arith(&gx, QI_PRODUCT, ratio, rate));
                 sum = to ? gain_add(&gx, sum, flow) : gain_sub(&gx, sum, flow);
@@ -3811,6 +3837,26 @@ static void gains(Elab *e)
                      * the owner cannot read makes it watch its flows on the loop (see gain_reads). */
                     int reads = gain_reads(ku, &e->kernels.v[from]);
                     if (reads == 2 && !pass) watch = true;
+                    if (reads == 2 && pass == 1 && stated) {
+                        /* A rate of a flow of a model that the owner cannot tell: a copy that is zero in each other
+                         * model, so that the loop moves while that flow moves (quad-kux) */
+                        bool again = false;
+                        for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == far;
+                        if (again) continue;
+                        VEC_PUSH(done, far);
+                        Buf name = { 0 }, text = { 0 };
+                        qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
+                        qf_buf_printf(&text, "the rate %s while its model is active, for the loop of %s", e->cells.v[far].path,
+                                      e->cells.v[at].path);
+                        Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                        qf_buf_free(&name);
+                        qf_buf_free(&text);
+                        const uint32_t cell = model_copy(&law, far, e->kernels.v[from].phen, e->kernels.v[from].model);
+                        if (cell == QI_NONE) continue;
+                        QiGain row = { QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
+                        VEC_PUSH(rows, row);
+                        continue;
+                    }
                     if (reads) continue;
                     if (pass) {
                         bool again = false;

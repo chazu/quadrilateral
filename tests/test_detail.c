@@ -3040,3 +3040,118 @@ void test_size_rule_near_zero_with_a_coarse_rate(void)
         qi_free(ir);
     }
 }
+
+/* quad-kux: the size rule next to a model of another phenomenon. The tank has the leak that saturates, and a
+ * feeder has the models `on` (a tap of 0.001 m^3/s into the tank) and `off`. The owner of the loop of the tank
+ * is the kernel of the tank, and the tap is a flow of a model of another phenomenon. Before, the net flow had no
+ * cell for such a flow, so the owner had no size rule: with `off` active the volume was -2.0 m^3 after 300 s.
+ * The net flow now has a copy of the tap that is zero while `off` is active. A map with no slots switches the
+ * feeder: the models have no stocks. */
+static QkResult nothing_create(const QkKernel *self, const QkHost *host, QkCall *call, QkInstance **out)
+{
+    (void) self;
+    (void) host;
+    (void) call;
+    *out = calloc(1, 1);
+    return *out ? QK_OK : QK_ERROR;
+}
+
+static void nothing_destroy(QkInstance *i) { free(i); }
+
+static QkResult nothing_map(QkInstance *i, QkCall *call)
+{
+    (void) i;
+    (void) call;
+    return QK_OK;
+}
+
+static const QkKernel nothing_map_kernel = {
+    .abi_version = QK_ABI_VERSION, .size = sizeof(QkKernel), .qr_version = QR_VERSION, .name = "test.nothing",
+    .flags = QK_MAP | QK_STATELESS | QK_PORTABLE, .create = nothing_create, .destroy = nothing_destroy, .map = nothing_map,
+};
+
+#define FEEDER                                                                                                       \
+    VOLUME "#TankPort: #Port & { volume: %volume }\n"                                                                \
+           "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time, outflow: %volume / %time,\n" \
+           "  side: #TankPort & { volume: .volume }, speed: .outflow == .most * .volume / (.volume + .half),\n"       \
+           "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"                          \
+           "#On: #Model & { tank: #TankPort, inflow: %volume / %time,\n"                                              \
+           "  tap: #Interaction & { sink: .tank.volume, rate: .inflow, conserved: false } }\n"                        \
+           "#Off: #Model & { tank: #TankPort }\n"                                                                     \
+           "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s }\n"
+
+void test_size_rule_next_to_a_model(void)
+{
+    /* case 0: off. 1: on. 2: off, and on at 90 s. 3: on, and off at 60 s */
+    static const char *const start[4] = { "off", "on", "off", "on" };
+    static const char *const later[4] = { NULL, NULL, "on", "off" };
+    static const int at[4] = { 0, 0, 90, 60 };
+    for (int c = 0; c < 4; c++) {
+        char text[3000];
+        snprintf(text, sizeof text,
+                 "%s#Feeder: #Phenomenon & { tank: #TankPort, model: *\"%s\" | text, on: #On & { tank: .tank }, off: #Off & "
+                 "{ tank: .tank } }\n"
+                 "feed: #Feeder & { tank: tank.side, on: { inflow: 0.001m^3/s } }\n",
+                 FEEDER, start[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        /* each propagator of the size rule and of the copies that follow a model is one way */
+        uint32_t copies = 0;
+        for (uint32_t p = 0; p < ir->nprops; p++)
+            if (strstr(ir->props[p].name, ".size.") || strstr(ir->props[p].law, "while its model is active")) {
+                CHECK(ir->props[p].oneway);
+                copies += ir->props[p].model != QI_NONE && !strncmp(ir->props[p].name, "tank.", 5);
+            }
+        CHECK(copies == 4);                            /* the tap in the net flow and in the rates: on and off for each */
+        QWorld *w = build(ir, 1);
+        QwPhen feed;
+        if (w && qw_find_phenomenon(w, "feed", &feed) == QW_OK) {
+            /* few stops: a stop limits a step, and many stops hide the defect */
+            int64_t least = INT64_MAX;
+            const int stops[3] = { at[c], 150, 300 };
+            for (int i = 0; i < 3; i++) {
+                if (!stops[i]) continue;
+                OK(qw_run(w, (int64_t) stops[i] * SEC));
+                if (later[c] && stops[i] == at[c]) OK(qw_switch(w, feed, later[c], &nothing_map_kernel));
+                int64_t v = stock(w, "tank.volume");
+                if (v < least) least = v;
+            }
+            CHECK(least >= 0);
+            CHECK(qw_boundaries(w) < 50000);
+            /* off at the end: the tank is empty. On: the balance 0.01 V / (V + 0.001) = 0.001 gives 1.111 × 10^-4 m^3 */
+            int64_t v = stock(w, "tank.volume");
+            const bool on = later[c] ? !strcmp(later[c], "on") : !strcmp(start[c], "on");
+            if (on) CHECK(v > 110000 && v < 112300);
+            else CHECK(v >= 0 && v < 1000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+    /* two drains with models on one tank (hunt5/m4.quad): the drains are flows of models of other phenomena */
+    QIr *ir = compile(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+                      "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, side: #TankPort & { volume: .volume },\n"
+                      "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+                      "#Sat: #Model & { tank: #TankPort, half: %length*%length*%length, most: %volume / %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+                      "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+                      "#Drain: #Phenomenon & { tank: #TankPort, model: *\"slow\" | text, slow: #Sat & { tank: .tank }, fast: #Sat & "
+                      "{ tank: .tank } }\n"
+                      "tank: #Tank & { volume: 1m^3, inflow: 0m^3/s }\n"
+                      "d1: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s }, fast: { half: 0.001m^3, most: "
+                      "0.02m^3/s } }\n"
+                      "d2: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s }, fast: { half: 0.001m^3, most: "
+                      "0.02m^3/s } }\n");
+    if (ir) {
+        QWorld *w = build(ir, 1);
+        if (w) {
+            /* stops of 100 s: 0.02 m^3/s together, so the tank is empty after 50 s */
+            for (int t = 100; t <= 300; t += 100) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= 0 && stock(w, "tank.volume") < 1000);
+            }
+            CHECK(qw_boundaries(w) < 50000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
