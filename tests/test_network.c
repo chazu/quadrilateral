@@ -522,3 +522,68 @@ void test_net_less_equal(void)
     CHECK(qn_propagate(net) == QN_CONTRADICTION);
     qn_free(net);
 }
+
+/* One-way propagators (ADR 0025, quad-z4e): z = x op y narrows z only. */
+void test_net_compute(void)
+{
+    QNet *net = qn_new();
+    QDim len = dim4(1, 0, 0, 0), area = dim4(2, 0, 0, 0);
+    QnCell x = cell(net, 0, len, -3, iv(2000, 3000)), y = cell(net, 0, len, -3, iv(1000, 1000));
+    QnCell sum = cell(net, 0, len, -3, qi_top()), diff = cell(net, 0, len, -6, qi_top());
+    QnCell prod = cell(net, 0, area, -6, qi_top()), quot = num(net, -3, qi_top()), copy = cell(net, 0, len, 0, qi_top());
+    CHECK(qn_compute(net, QN_ADD, sum, x, y, NULL) == QN_OK);
+    CHECK(qn_compute(net, QN_SUBTRACT, diff, x, y, NULL) == QN_OK);
+    CHECK(qn_compute(net, QN_MULTIPLY, prod, x, y, NULL) == QN_OK);
+    CHECK(qn_compute(net, QN_DIVIDE, quot, x, y, NULL) == QN_OK);
+    CHECK(qn_compute(net, QN_COPY, copy, x, x, NULL) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_IV(qn_get(net, sum), 3000, 4000);
+    CHECK_IV(qn_get(net, diff), 1000000, 2000000);
+    CHECK_IV(qn_get(net, prod), 2000000, 3000000);
+    CHECK_IV(qn_get(net, quot), 2000, 3000);
+    CHECK_IV(qn_get(net, copy), 2, 3);                   /* whole metres, outward */
+
+    /* a narrower result follows a narrower input */
+    CHECK(qn_tell(net, x, iv(2500, 2500)) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_IV(qn_get(net, sum), 3500, 3500);
+    CHECK_IV(qn_get(net, quot), 2500, 2500);
+
+    /* the result never narrows an input: a tell on z leaves x and y as they are */
+    CHECK(qn_tell(net, sum, iv(3500, 3500)) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_IV(qn_get(net, x), 2500, 2500);
+    CHECK_IV(qn_get(net, y), 1000, 1000);
+    qn_free(net);
+
+    /* x / 0 with x not 0: no bound, and no contradiction. As a relation, x = z × 0 cannot hold. */
+    net = qn_new();
+    QnCell one = num(net, 0, iv(1, 1)), zero = cell(net, 0, len, -9, iv(0, 0)), z = cell(net, 0, dim4(-1, 0, 0, 0), -9, qi_top());
+    CHECK(qn_compute(net, QN_DIVIDE, z, one, zero, NULL) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_IV(qn_get(net, z), Q_NINF, Q_INF);
+    /* the same with a range for the divisor: it keeps its range */
+    QnCell wide = cell(net, 0, len, -9, iv(0, 5)), w = cell(net, 0, dim4(-1, 0, 0, 0), -9, qi_top());
+    CHECK(qn_compute(net, QN_DIVIDE, w, one, wide, NULL) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_IV(qn_get(net, w), Q_NINF, Q_INF);
+    CHECK_IV(qn_get(net, wide), 0, 5);
+    qn_free(net);
+
+    /* a result that does not meet z keeps z: no contradiction */
+    net = qn_new();
+    QnCell a = cell(net, 0, len, -3, iv(1000, 1000)), b = cell(net, 0, len, -3, iv(5000, 5000));
+    CHECK(qn_compute(net, QN_COPY, b, a, a, NULL) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK(!qn_contradicted(net, NULL));
+    CHECK_IV(qn_get(net, b), 5000, 5000);
+
+    /* types must fit, and a set cell is not a quantity */
+    QStatus why = Q_OK;
+    QnCell t = cell(net, 0, dim4(0, 0, 0, 1), -3, qi_top()), s = 0;
+    CHECK(qn_compute(net, QN_ADD, t, a, a, &why) == QN_ETYPE && why == Q_EDIM);
+    CHECK(qn_set_cell(net, 1, 2, 3, &s) == QN_OK);
+    CHECK(qn_compute(net, QN_COPY, s, a, a, NULL) == QN_EDOMAIN);
+    CHECK(qn_compute(net, QN_ADD, a, a, 9999, NULL) == QN_ECELL);
+    qn_free(net);
+}

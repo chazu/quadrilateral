@@ -25,7 +25,8 @@ const char *qn_status_str(QnStatus s)
 
 #define NO_PROP UINT32_MAX
 
-typedef enum { P_SUM, P_PRODUCT, P_EQUAL, P_CUSTOM, P_SETEQ, P_ELEMENT, P_REIFY, P_LE, P_REIFYSET, P_AND, P_OR, P_NOT } PKind;
+typedef enum { P_SUM, P_PRODUCT, P_EQUAL, P_CUSTOM, P_SETEQ, P_ELEMENT, P_REIFY, P_LE, P_REIFYSET, P_AND, P_OR, P_NOT,
+               P_COMPUTE } PKind;
 
 typedef struct {
     PKind  kind;
@@ -40,6 +41,7 @@ typedef struct {
     QInterval range;      /* reify */
     uint64_t  atoms;      /* reify of a set */
     bool   strict;        /* less-or-equal: a < b */
+    QnArith arith;        /* compute: the operation */
 } Prop;
 
 typedef struct { uint32_t *ids; size_t n, cap; } List;
@@ -421,6 +423,48 @@ QnStatus qn_custom(QNet *net, const QnCell *cells, size_t n, QnFn fn, void *ctx)
     return add_prop(net, &p, cells, n);
 }
 
+/* Compute plans. QN_ADD and QN_SUBTRACT: k[1] and k[2] convert x and y to the
+ * working scale (the finest of the three), and k[3] converts the result to z.
+ * QN_MULTIPLY and QN_DIVIDE: k[0] for z = x op y. QN_COPY: k[0] converts x to
+ * z. The propagator watches only x and y. */
+QnStatus qn_compute(QNet *net, QnArith op, QnCell z, QnCell x, QnCell y, QStatus *why)
+{
+    const bool two = op != QN_COPY;
+    if (!valid_cell(net, z) || !valid_cell(net, x) || (two && !valid_cell(net, y))) return QN_ECELL;
+    if (is_set(net, z) || is_set(net, x) || (two && is_set(net, y))) return QN_EDOMAIN;
+    const QType *tz = &net->cells[z].type, *tx = &net->cells[x].type, *ty = two ? &net->cells[y].type : NULL;
+    Prop p;
+    memset(&p, 0, sizeof p);
+    p.kind = P_COMPUTE;
+    p.arith = op;
+    p.c[0] = z;
+    p.c[1] = x;
+    p.c[2] = two ? y : x;
+    QType t1, t2;
+    QStatus q = Q_OK;
+    switch (op) {
+    case QN_COPY:
+        if ((q = qtype_sum(tz, tx, &t1))) return type_error(q, why);
+        p.k[0] = plan(scale_of(net, x) - scale_of(net, z));
+        break;
+    case QN_ADD:
+    case QN_SUBTRACT:
+        if ((q = qtype_sum(tx, ty, &t1)) || (q = qtype_sum(&t1, tz, &t2))) return type_error(q, why);
+        for (int i = 0; i < 3; i++) p.k[i] = plan(scale_of(net, p.c[i]) - t2.scale);
+        p.k[3] = plan(t2.scale - scale_of(net, z));
+        break;
+    case QN_MULTIPLY:
+        if ((q = qtype_mul_plan(tx, ty, tz, &p.k[0]))) return type_error(q, why);
+        break;
+    case QN_DIVIDE:
+        if ((q = qtype_div_plan(tx, ty, tz, &p.k[0]))) return type_error(q, why);
+        break;
+    default:
+        return QN_EVALUE;
+    }
+    return add_prop(net, &p, p.c + 1, two ? 2 : 1);
+}
+
 /* --- running propagators ------------------------------------------------------------ */
 
 /* Each run reads its cells once and tells every cell. If a tell narrows a
@@ -561,6 +605,21 @@ static void run_not(QNet *net, const Prop *p)
     qn_tell_set(net, p->c[1], (rv & TRUE_ONLY ? FALSE_ONLY : 0) | (rv & FALSE_ONLY ? TRUE_ONLY : 0));
 }
 
+/* z = x op y, and only z. A result that does not meet z leaves z as it is. */
+static void run_compute(QNet *net, const Prop *p)
+{
+    QInterval x = net->cells[p->c[1]].cur, y = net->cells[p->c[2]].cur, r, m;
+    switch (p->arith) {
+    case QN_COPY:     r = qi_conv(x, &p->k[0]); break;
+    case QN_ADD:      r = qi_conv(qi_add(qi_conv(x, &p->k[1]), qi_conv(y, &p->k[2])), &p->k[3]); break;
+    case QN_SUBTRACT: r = qi_conv(qi_sub(qi_conv(x, &p->k[1]), qi_conv(y, &p->k[2])), &p->k[3]); break;
+    case QN_MULTIPLY: r = qi_mul(x, y, &p->k[0]); break;
+    case QN_DIVIDE:   r = qi_div(x, y, &p->k[0]); break;
+    default:          return;
+    }
+    if (qi_meet(net->cells[p->c[0]].cur, r, &m)) qn_tell(net, p->c[0], m);
+}
+
 static void run(QNet *net, const Prop *p)
 {
     switch (p->kind) {
@@ -576,6 +635,7 @@ static void run(QNet *net, const Prop *p)
     case P_AND:     run_and(net, p, false); break;
     case P_OR:      run_and(net, p, true); break;
     case P_NOT:     run_not(net, p); break;
+    case P_COMPUTE: run_compute(net, p); break;
     }
 }
 

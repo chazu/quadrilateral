@@ -71,6 +71,15 @@ QnStatus qn_quotient(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why);
 typedef void (*QnFn)(QNet *net, void *ctx, const QnCell *cells, size_t n);
 QnStatus qn_custom(QNet *net, const QnCell *cells, size_t n, QnFn fn, void *ctx);
 
+/* A one-way propagator: z = x op y, or z = x for QN_COPY (then y is not
+ * used). It computes z from x and y, and it never narrows x or y. It runs
+ * again when x or y narrows. A quotient by an interval with 0 in it gives z no
+ * bound. If the result does not meet the value of z, the propagator keeps z,
+ * so it never makes a contradiction. The compiler uses it for a value that
+ * the laws do not state, such as a gain of a stock (ADR 0025). */
+typedef enum { QN_COPY, QN_ADD, QN_SUBTRACT, QN_MULTIPLY, QN_DIVIDE } QnArith;
+QnStatus qn_compute(QNet *net, QnArith op, QnCell z, QnCell x, QnCell y, QStatus *why);
+
 /* --- finite sets of atoms (ADR 0012) --------------------------------------------- */
 
 /* A set cell holds the atoms of an enumeration kind that are still possible,
