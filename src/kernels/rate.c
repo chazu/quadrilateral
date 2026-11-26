@@ -172,10 +172,47 @@ static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
  * of a leak the range [-10^-9, 0] m^3/s on one side of zero and [0, 10^-9]
  * on the other. Its middle then turns its sign at each step. As a real
  * change, that turn made each step one tick, with no end (quad-nlg). */
+/* True if one tick at a flow of m × 10^e quanta of the stock for each tick
+ * moves one quantum of the stock at least */
+static bool tick_moves(km_i128 m, int e)
+{
+    if (m <= 0) return false;
+    if (e >= 0) return true;
+    return -e <= 36 && m >= km_pow10(-e);
+}
+
+/* The state of the stall of quad-nlg, for a range [lo, hi] of a flow in
+ * quanta of the stock for each tick times 10^-e. Two facts make it:
+ *
+ * - Zero is one end of the range. A product of the stock that is smaller than
+ *   one quantum of its inner value rounds out to [0, q] or [-q, 0], so near
+ *   an empty tank a leak has the range [0, 10^-9] m^3/s on one side of zero
+ *   and [-10^-9, 0] on the other. A range from an inequality or from an input
+ *   has zero inside it, or not at all: such a range is real, and the rules
+ *   take it as it is (quad-xn6).
+ * - One tick at the larger end of the range moves one quantum of the stock
+ *   at least. The kernel moves the middle of the range, so the stock then
+ *   jumps over zero at each tick and the middle turns its sign with no end.
+ *   With less than one quantum for each tick, the carry takes the stock to
+ *   exactly zero, the rate is exactly zero, and the flow stops: nothing
+ *   stalls, and the rules act as they do elsewhere. */
+static bool stall_state(km_i128 lo, km_i128 hi, int e)
+{
+    if (!(lo == 0 && hi > 0) && !(hi == 0 && lo < 0)) return false;
+    return tick_moves(km_abs(lo) > km_abs(hi) ? km_abs(lo) : km_abs(hi), e);
+}
+
+/* True if the change from `old` to `r` of the flow of the transfer t is no
+ * change: in the state of the stall (see stall_state), a change that is not
+ * wider than the range is the turn of its middle around zero. As a real
+ * change, that turn made each step one tick, with no end (quad-nlg). In each
+ * other state each change counts. The kernel needs only the scale of the
+ * stock for this, so a kernel with a LINK stock has it also. */
 static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int64_t old, int shift)
 {
     const Gen *g = inst->g;
     const QInterval v = inst->host->read(call, g->uses[t].rate);
+    if (v.lo == Q_NINF || v.hi == Q_INF) return false;
     km_i128 lo = v.lo, hi = v.hi;
     if (g->uses[t].ratio != QK_NONE) {
         /* the range of the flow: the products of the ends of the ranges of the rate and the ratio */
@@ -190,7 +227,13 @@ static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int6
         lo /= (km_i128) 1 << shift;
         hi /= (km_i128) 1 << shift;
     }
-    return lo <= 0 && hi >= 0 && km_abs((km_i128) r - old) <= hi - lo;
+    if (km_abs((km_i128) r - old) > hi - lo || shift > 60) return false;
+    /* the flow in quanta of the stock for each tick: (range × 2^shift) × 10^e */
+    const QkTransfer *tr = &g->transfers[t];
+    int e = g->slots[g->uses[t].rate].scale + inst->host->tick_scale(call) - g->slots[tr->from != QK_NONE ? tr->from : tr->to].scale;
+    if (g->uses[t].ratio != QK_NONE) e += g->slots[g->uses[t].ratio].scale;
+    if (km_abs(lo) > KM_I128_MAX >> 61 || km_abs(hi) > KM_I128_MAX >> 61) return false;
+    return stall_state(lo * ((km_i128) 1 << shift), hi * ((km_i128) 1 << shift), e);
 }
 
 /* The flow of the transfer t now, in the units of Flow.rate (see Flow): in
@@ -632,14 +675,16 @@ static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
         x = km_abs(x);
         e = low;
     } else {
-        /* A net flow whose range has zero in it is zero for the rule: the stock is at its balance within the
-         * rounding of the rates. Near an empty tank the rounding of an inner value gives the rate a range such
-         * as [-10^-9, 0] m^3/s. Its middle is not zero, so with the rule each step was one tick, each tick moved
-         * more than the stock, and the sign turned with no end (quad-nlg). The gains still limit the step */
-        if (nv.lo <= 0 && nv.hi >= 0) return QK_NO_TIME;
+        /* The net flow is x × 10^e quanta of the stock for each tick: the middle of its range, because each
+         * kernel moves the middle of the range of each rate, and the rule limits what a step moves. A tap that
+         * is a range with the middle 0 adds nothing then, and the rule holds for the other flows (quad-xn6).
+         * The larger end would count a move that no kernel makes: hunt6/mmtaprange.quad took 194337 steps
+         * with it, and 1191 with the middle */
         x = km_abs((km_i128) km_mid(nv));
-        /* the net flow is x × 10^e quanta of the stock for each tick */
         e = g->slots[sz->net].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+        /* In the state of the stall (see stall_state) the rule gives no limit: it would make each step one
+         * tick with no end, and the stock is in the rounding of its rates. The gains still limit the step */
+        if (stall_state(nv.lo, nv.hi, e)) return QK_NO_TIME;
     }
     if (x == 0) return QK_NO_TIME;
     /* the step is part / (x × 10^e) */

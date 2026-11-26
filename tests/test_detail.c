@@ -3247,3 +3247,78 @@ void test_reaction_whose_ratio_follows_a_stock(void)
         qi_free(ir);
     }
 }
+
+/* quad-xn6: a real range around zero is not rounding. The rule of quad-nlg acts only in the state of its
+ * stall: zero is one end of the range of a flow, and one tick moves one quantum of the stock at least. A range
+ * from inequalities, from a target with a range, or from a tap that is a range has zero inside it, and the
+ * rules take it as it is. Before, hunt6/q2bal.quad swung from -1.9 to 26.9 m^3 around its balance of 1 m^3,
+ * q2band.quad went to -0.28 m^3, band.quad stopped at 1.00195 m^3, mmtaprange.quad went to -2.0 m^3, and the
+ * leak of netscale0.quad took the tank 99 quanta below zero. */
+void test_rate_range_around_zero(void)
+{
+    static const struct { const char *content; const char *cell; int every, until, from; int64_t lo, hi; } cases[] = {
+        /* a rate between two inequalities, with a tap: the balance is 1 m^3 */
+        { "#Tank: #Phenomenon & { volume: %volume, empties: %time, inflow: %volume / %time, outflow: %volume / %time,\n"
+          "  w: %volume / %time, lo: .outflow >= .volume / .empties - .w, hi: .outflow <= .volume / .empties + .w,\n"
+          "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 0m^3, empties: 100s, inflow: 0.01m^3/s, w: 0.02m^3/s }\n",
+          "tank.volume", 1000, 5000, 1000, 990000000, 1010000000 },
+        /* the same with no tap: e^-10 m^3 = 4.54e-5 m^3 after 1000 s, within 10 % */
+        { "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time, w: %volume / %time,\n"
+          "  lo: .outflow >= .volume / .empties - .w, hi: .outflow <= .volume / .empties + .w,\n"
+          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1m^3, empties: 100s, w: 0.02m^3/s }\n",
+          "tank.volume", 500, 1000, 1000, 40860, 49940 },
+        /* a target that is a range: 1.004979 m^3 after 300 s, within 2 % of the distance to the balance */
+        { "#Tank: #Phenomenon & { volume: %volume, target: %length*%length*%length, empties: %time, outflow: %volume / %time,\n"
+          "  speed: .outflow == (.volume - .target) / .empties,\n"
+          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1.1m^3, target: >=0.5m^3 & <=1.5m^3, empties: 100s }\n",
+          "tank.volume", 300, 300, 300, 1004879000, 1005079000 },
+        /* a tap that is a range with the middle 0, and the leak that saturates: never below 0 */
+        { "#Tank: #Phenomenon & { volume: %volume, half: %length*%length*%length, most: %volume / %time,\n"
+          "  inflow: %volume / %time, outflow: %volume / %time, speed: .outflow == .most * .volume / (.volume + .half),\n"
+          "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s, inflow: >=-0.02m^3/s & <=0.02m^3/s }\n",
+          "tank.volume", 50, 300, 50, 0, 1000000000 },
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof *cases; c++) {
+        char text[2000];
+        snprintf(text, sizeof text, "%s%s", VOLUME, cases[c].content);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, cases[c].cell, "m^3", -9, 100000));   /* a stall fails at once */
+        if (w) {
+            for (int t = cases[c].every; t <= cases[c].until; t += cases[c].every) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                const int64_t v = stock(w, cases[c].cell);
+                if (t >= cases[c].from) CHECK(v >= cases[c].lo && v <= cases[c].hi);
+            }
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+    /* the leak that saturates at fine scales: near the empty tank one tick moves less than one quantum, so the
+     * carry takes the stock to exactly zero. Never below zero, at stops of 100 s and of 1000 s */
+    for (int every = 100; every <= 1000; every += 900) {
+        QIr *ir = compile(VOLUME "%flow: { dimension: \"m^3/s\", scale: -12 }\n"
+                          "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %flow, inflow: %flow, outflow: %flow,\n"
+                          "  speed: .outflow == .most * .volume / (.volume + .half),\n"
+                          "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                          "tank: #Tank & { volume: 0.0001m^3, half: 0.000001m^3, most: 0.0000001m^3/s, inflow: 0m^3/s }\n");
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));
+        if (w)
+            for (int t = every; t <= 3000; t += every) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= -1);
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
