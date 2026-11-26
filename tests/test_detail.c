@@ -2835,3 +2835,154 @@ void test_gain_of_a_model_owner(void)
     qw_free(w);
     qi_free(ir);
 }
+
+/* --- the size rule: a gain that follows the stock (quad-lp5) ---------------------------------------------- */
+
+/* The volume of `cell` at each stop of `every` s up to `until` s. */
+static void volumes(QWorld *w, const char *cell, int every, int until, int64_t *out)
+{
+    for (int i = 1; i * every <= until; i++) {
+        OK(qw_run(w, (int64_t) i * every * SEC));
+        out[i - 1] = stock(w, cell);
+    }
+}
+
+/* Case 1 of quad-lp5: a leak that saturates, most × volume / (volume + half). The rate is almost constant
+ * while the tank is full, and the gain grows by 10^6 on the way to the empty tank. Before, one step went from
+ * about 0.3 m^3 past zero, and the volume was -2.0 m^3 after 300 s. The exact volume falls to zero from
+ * above: 0.00523 m^3 at 100 s. The same leak in another phenomenon reads the volume through a copy. */
+void test_size_rule_for_a_leak_that_saturates(void)
+{
+    static const char *const content[2] = {
+        VOLUME "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time, outflow: %volume / %time,\n"
+               "  speed: .outflow == .most * .volume / (.volume + .half),\n"
+               "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+               "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s }\n",
+        VOLUME "#TankPort: #Port & { volume: %volume }\n"
+               "#Tank: #Phenomenon & { volume: %volume, side: #TankPort & { volume: .volume } }\n"
+               "#Drain: #Phenomenon & { tank: #TankPort, half: %volume, most: %volume / %time, outflow: %volume / %time,\n"
+               "  speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+               "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+               "tank: #Tank & { volume: 1m^3 }\n"
+               "drain: #Drain & { tank: tank.side, half: 0.001m^3, most: 0.01m^3/s }\n",
+    };
+    for (int c = 0; c < 2; c++) {
+        QIr *ir = compile(content[c]);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            int64_t v[6];
+            volumes(w, "tank.volume", 50, 300, v);
+            CHECK(v[0] > 495000000 && v[0] < 505000000);            /* 0.50069 m^3 at 50 s */
+            CHECK(v[1] > 3000000 && v[1] < 7500000);                /* 0.00523 m^3 at 100 s */
+            for (int i = 2; i < 6; i++) CHECK(v[i] >= 0 && v[i] < 1000);
+            CHECK(qw_boundaries(w) < 5000);                         /* about 1200: most of them for the last 0.005 m^3 */
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* Case 2 of quad-lp5, and the second case of quad-ysx: a leak of volume² / k from an empty tank. The tank is at
+ * rest for 100000 s, and then the inflow is 1 m^3/s. The gain is 0 at the empty tank. Before, the first step
+ * after the jump was 1 % of the rest, and the volume was 500 m^3 after 500 s. The exact volume is
+ * 10 × tanh(t / 10 s): 7.616 m^3 after 10 s, and 10 m^3 after 500 s. Then the same with the tap in another
+ * phenomenon: two kernels move the tank, and the kernel of the tap reads the volume through a copy. */
+void test_size_rule_for_a_leak_from_an_empty_tank(void)
+{
+    static const char *const content[2] = {
+        VOLUME "#Tank: #Phenomenon & { volume: %volume, k: %volume * %time, inflow: %volume / %time, outflow: %volume / %time,\n"
+               "  speed: .outflow == .volume * .volume / .k,\n"
+               "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+               "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+               "tank: #Tank & { volume: 0m^3, k: 100m^3*s, inflow: 0m^3/s }\n",
+        VOLUME "#TankPort: #Port & { volume: %volume }\n"
+               "#Tank: #Phenomenon & { volume: %volume, k: %volume * %time, outflow: %volume / %time,\n"
+               "  speed: .outflow == .volume * .volume / .k, side: #TankPort & { volume: .volume },\n"
+               "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+               "#Pump: #Phenomenon & { into: #TankPort, inflow: %volume / %time,\n"
+               "  tap: #Interaction & { sink: .into.volume, rate: .inflow, conserved: false } }\n"
+               "tank: #Tank & { volume: 0m^3, k: 100m^3*s }\n"
+               "pump: #Pump & { into: tank.side, inflow: 0m^3/s }\n",
+    };
+    for (int c = 0; c < 2; c++) {
+        QIr *ir = compile(content[c]);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 100000 * SEC));
+            CHECK_I64(stock(w, "tank.volume"), 0);
+            CHECK(qw_boundaries(w) < 200);                          /* a tank at rest needs few steps */
+            uint64_t before = qw_boundaries(w);
+            OK(qw_input(w, c ? "pump.inflow" : "tank.inflow", qi_point(1000000000000000)));   /* 1 m^3/s */
+            OK(qw_run(w, 100010 * SEC));
+            int64_t v = stock(w, "tank.volume");
+            CHECK(v > 7540000000 && v < 7690000000);                /* 7.616 m^3, within 1 % */
+            OK(qw_run(w, 100500 * SEC));
+            v = stock(w, "tank.volume");
+            CHECK(v > 9990000000 && v < 10010000000);               /* 10 m^3 */
+            CHECK(qw_boundaries(w) - before < 10000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* A stock that crosses zero by design keeps its size rule, and it does not stall at zero. A charge of -1 C
+ * gets 0.01 C/s, and it loses q² / k with k = 10^6 C s: the gain 2 q / k follows the charge. After 200 s the
+ * charge is 1 - 6.7 × 10^-5 C. Then the same with whole pieces: a stock whose quantum is one piece fills from
+ * zero at 0.001 pieces/s, and the balance of p² / k is 10 pieces. */
+void test_size_rule_through_zero(void)
+{
+    QIr *ir = compile("%charge: { dimension: \"C\", scale: -9, conserved: true }\n"
+                      "#Cell: #Phenomenon & { q: %charge, k: %charge * %time, current: %charge / %time, loss: %charge / %time,\n"
+                      "  drag: .loss == .q * .q / .k,\n"
+                      "  feed: #Interaction & { sink: .q, rate: .current, conserved: false },\n"
+                      "  leak: #Interaction & { source: .q, rate: .loss, conserved: false } }\n"
+                      "cell: #Cell & { q: -1C, k: 1000000C*s, current: 0.01C/s }\n");
+    if (ir) {
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 200 * SEC));
+            int64_t q = stock(w, "cell.q");
+            CHECK(q > 999900000 && q < 999960000);                  /* 0.999933 C */
+            CHECK(qw_boundaries(w) < 5000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+    ir = compile("%pieces: { dimension: \"mol\", scale: 0, conserved: true }\n"
+                 "#Bin: #Phenomenon & { p: %pieces, k: %pieces * %time, inflow: %pieces / %time, outflow: %pieces / %time,\n"
+                 "  speed: .outflow == .p * .p / .k,\n"
+                 "  fill: #Interaction & { sink: .p, rate: .inflow, conserved: false },\n"
+                 "  leak: #Interaction & { source: .p, rate: .outflow, conserved: false } }\n"
+                 "bin: #Bin & { p: 0mol, k: 100000mol*s, inflow: 0.001mol/s }\n");
+    if (ir) {
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 100000 * SEC));
+            int64_t p = stock(w, "bin.p");
+            CHECK(p >= 9 && p <= 11);
+            CHECK(qw_boundaries(w) < 5000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* Two kernels whose flows cancel at the balance. The tap gives 10.0004 m^3/s in one phenomenon, and a drain
+ * in another takes 10 m^3/s + volume² / k. Each flow alone moves the 0.2 m^3 of the tank in 0.02 s. The kernels
+ * read the net flow of both, so the size rule does not make their steps short. With the flow of its own
+ * kernel only, each kernel took 1.5 million steps for 6000 s. */
+void test_size_rule_with_flows_that_cancel(void)
+{
+    stays_at(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+             "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, side: #TankPort & { volume: .volume },\n"
+             "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+             "#Drain: #Phenomenon & { tank: #TankPort, base: %volume / %time, k: %volume * %time, outflow: %volume / %time,\n"
+             "  speed: .outflow == .base + .tank.volume * .tank.volume / .k,\n"
+             "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+             "tank: #Tank & { volume: 0.1m^3, inflow: 10.0004m^3/s }\n"
+             "drain: #Drain & { tank: tank.side, base: 10m^3/s, k: 100m^3*s }\n",
+             "tank.volume", 200000000, 600, 10, 2400);
+}

@@ -84,7 +84,8 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
         uint32_t nstocks = 0;
         for (uint32_t r = 0; r < ku->ngains && stock && loop; r++) {
             const QiGain *gn = &ku->gains[r];
-            static const uint32_t kinds[] = { [QI_GAIN_LOOP] = QK_GAIN_LOOP, [QI_GAIN_RATE] = QK_GAIN_RATE, [QI_GAIN_FLOW] = QK_GAIN_FLOW };
+            static const uint32_t kinds[] = { [QI_GAIN_LOOP] = QK_GAIN_LOOP, [QI_GAIN_RATE] = QK_GAIN_RATE, [QI_GAIN_FLOW] = QK_GAIN_FLOW,
+                                              [QI_GAIN_LEVEL] = QK_GAIN_LEVEL, [QI_GAIN_NET] = QK_GAIN_NET };
             gains[r] = (QkRateGain) { kinds[gn->kind], gn->loop == QI_NONE ? QK_NONE : gn->loop, QK_NONE, QK_NONE, QK_NONE,
                                       gn->transfer == QI_NONE ? QK_NONE : gn->transfer, gn->minus };
             for (int end = 0; end < 2 && gn->kind == QI_GAIN_LOOP; end++) {
@@ -103,9 +104,17 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
                 if (end) gains[r].column = at;
                 else gains[r].row = at;
             }
+            /* the value of a stock and the net flow on it: the number of the stock in its loop, from a gain */
+            if (gn->kind == QI_GAIN_LEVEL || gn->kind == QI_GAIN_NET)
+                for (uint32_t s = 0, num = 0; s < nstocks; s++)
+                    if (loop[s] == gn->loop) {
+                        if (stock[s] == gn->row) gains[r].row = num;
+                        num++;
+                    }
             /* a gain is an IN slot. A rate can be a stock of the phenomenon: a speed is the rate of a position */
             for (uint32_t b = 0; b < ku->nbinds && gn->cell != QI_NONE; b++)
-                if (ku->binds[b].cell == gn->cell && (ku->binds[b].role == QK_IN || (gn->kind == QI_GAIN_RATE && ku->binds[b].role == QK_STOCK)))
+                if (ku->binds[b].cell == gn->cell &&
+                    (ku->binds[b].role == QK_IN || (gn->kind != QI_GAIN_LOOP && gn->kind != QI_GAIN_FLOW && ku->binds[b].role == QK_STOCK)))
                     gains[r].slot = b;
         }
         if (stock && loop) k = qk_rate_new_gains(slots, ku->nbinds, moves, ku->ntransfers, gains, ku->ngains, guarded);

@@ -3293,6 +3293,97 @@ static int cmp_u32(const void *x, const void *y)
     return a < b ? -1 : a > b;
 }
 
+/* --- the size rule: a gain that follows a stock (quad-lp5) --- */
+
+/* Marks each stock of the loop `lp` that the gain c0 follows: bends[s] = 1.
+ * The walk goes back from c0 through the propagator that computes each
+ * cell: for a cell of the content the propagator of the direction step, and
+ * for a cell of the pass the propagator that the pass made for it (maker).
+ * The gain of volume / empties is 1 / empties, and it follows no stock. The
+ * gain of volume² / k is 2 × volume / k, and it follows the volume. The walk
+ * uses a stack and no recursion, so a long chain of laws needs no deep calls
+ * (quad-h4y). */
+static void gain_follows(const GPass *g, const uint32_t *maker, uint32_t *stamp, uint32_t gen, U32Vec *stack, uint32_t c0,
+                         const uint32_t *sid, const uint32_t *loop, uint32_t lp, uint8_t *bends)
+{
+    const Elab *e = g->e;
+    stack->n = 0;
+    VEC_PUSH(*stack, c0);
+    while (stack->n) {
+        const uint32_t c = stack->v[--stack->n];
+        if (stamp[c] == gen) continue;
+        stamp[c] = gen;
+        if (c < g->n && e->cells.v[c].stock) {
+            if (sid[c] != QI_NONE && loop[sid[c]] == lp) bends[sid[c]] = 1;
+            continue;
+        }
+        const uint32_t p = c < g->n ? (g->known[c] ? QI_NONE : g->comp[c]) : maker[c];
+        if (p == QI_NONE) continue;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t x = e->props.v[p].cell[k];
+            if (x != QI_NONE && x != c) VEC_PUSH(*stack, x);
+        }
+    }
+}
+
+/* A one-way copy of the cell `far` in the phenomenon of the law, or `far`
+ * itself if it is a cell of that phenomenon. `copies` keeps pairs of a cell
+ * and its copy, so that a cell gets one copy. QI_NONE if the path is taken. */
+static uint32_t gain_copy(Law *law, uint32_t far, U32Vec *copies)
+{
+    Elab *e = law->e;
+    if (e->cells.v[far].phen == law->phen) return far;
+    for (size_t c = 0; c < copies->n; c += 2)
+        if (copies->v[c] == far) return copies->v[c + 1];
+    QType qt = e->ctypes.v[far];
+    uint32_t copy = inner(law, &qt, qi_top());
+    if (copy == QI_NONE) return QI_NONE;
+    emit_one_way(law, QI_EQUAL, copy, far, QI_NONE);
+    VEC_PUSH(*copies, far);
+    VEC_PUSH(*copies, copy);
+    return copy;
+}
+
+/* The net flow of the stock with the number s, for the kernel ku: the sum of
+ * the flows of all kernels native.rate on the stock. A flow is its rate, or
+ * the ratio times the rate for a flow of a reaction. The kernel uses only the
+ * size of the net flow, so one flow with no ratio is its rate, with no new
+ * cell. A rate or a ratio of another phenomenon gets a copy. QI_NONE if the
+ * compiler cannot make the sum: the kernel ku cannot read a flow of a model,
+ * or the quantities do not fit. Each propagator is one way. */
+static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, const uint32_t *sid, uint32_t n, U32Vec *copies)
+{
+    Gain gx = { e, *law, ku->phen, ku->model, NULL, 0, 0, QI_NONE, n, NULL, NULL, NULL, NULL };
+    GVal sum = G_NOTHING;
+    uint32_t count = 0, only = QI_NONE;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t k = 0; k < e->kernels.n; k++) {
+            const QiKernelUse *other = &e->kernels.v[k];
+            if (strcmp(other->kernel, "native.rate")) continue;
+            const int reads = gain_reads(ku, other);
+            for (uint32_t t = 0; t < other->ntransfers; t++) {
+                const QiTransfer *tr = &other->transfers[t];
+                const bool from = tr->from != QI_NONE && tr->from < n && sid[tr->from] == s;
+                const bool to = tr->to != QI_NONE && tr->to < n && sid[tr->to] == s;
+                if ((!from && !to) || reads == 1) continue;      /* reads 1: the two kernels never run together */
+                if (reads == 2 || tr->rate == QI_NONE) return QI_NONE;
+                if (!pass) {
+                    count++;
+                    only = tr->ratio == QI_NONE ? tr->rate : QI_NONE;
+                    continue;
+                }
+                if (count == 1 && only != QI_NONE) return gain_copy(&gx.l, only, copies);
+                uint32_t rate = gain_copy(&gx.l, tr->rate, copies);
+                uint32_t ratio = tr->ratio == QI_NONE ? QI_NONE : gain_copy(&gx.l, tr->ratio, copies);
+                if (rate == QI_NONE || (tr->ratio != QI_NONE && ratio == QI_NONE)) return QI_NONE;
+                GVal flow = gain_cell_value(ratio == QI_NONE ? rate : gain_arith(&gx, QI_PRODUCT, ratio, rate));
+                sum = to ? gain_add(&gx, sum, flow) : gain_sub(&gx, sum, flow);
+                if (sum.k == G_FAIL) return QI_NONE;
+            }
+        }
+    return sum.k == G_CELL ? sum.cell : QI_NONE;
+}
+
 /* Makes the gains of the stocks that the kernels native.rate move (ADR 0024,
  * ADR 0025).
  *
@@ -3542,6 +3633,20 @@ static void gains(Elab *e)
         }
     }
 
+    /* --- the stocks whose gains follow them: the size rule (quad-lp5) --- */
+    /* A gain can follow a stock of its loop, and then it can grow by much inside one step. The owner of the loop
+     * keeps the size rule for each such stock: it gets the value of the stock and the net flow on it. */
+    const uint32_t nall = (uint32_t) e->cells.n;
+    uint32_t *maker = qf_xcalloc(nall + 1, sizeof *maker), *bstamp = qf_xcalloc(nall + 1, sizeof *bstamp);
+    for (uint32_t c = 0; c < nall; c++) maker[c] = QI_NONE;
+    for (size_t p = 0; p < e->props.n; p++)
+        if (e->props.v[p].cell[0] >= n && e->props.v[p].cell[0] < nall && gain_op(e->props.v[p].op)) maker[e->props.v[p].cell[0]] = (uint32_t) p;
+    uint8_t *bends = qf_xcalloc(ns + 1, 1);
+    for (size_t x = 0; x < terms.n; x++)
+        gain_follows(&g, maker, bstamp, (uint32_t) x + 1, &stack, terms.v[x].cell, sid, loop, loop[terms.v[x].i], bends);
+    free(maker);
+    free(bstamp);
+
     /* --- the owner of each loop (ADR 0025) --- */
     /* The world stops each kernel at the earliest horizon of all kernels, so
      * one kernel can limit the steps of a loop for all kernels on it. The
@@ -3687,6 +3792,35 @@ static void gains(Elab *e)
                     }
                 }
             }
+            /* The size rule for each stock of the loop that a gain follows: the value of the stock and the net flow
+             * of all kernels on it. The kernel reads its own stock, and a copy of another stock (also of a LINK
+             * stock). A stock behind a port of a model gets a copy only through a STOCK slot of the kernel. */
+            const size_t gains_end = rows.n;
+            for (size_t r = before; r < gains_end && stated; r++) {
+                if (rows.v[r].kind != QI_GAIN_LOOP) continue;
+                for (int end = 0; end < 2; end++) {
+                    const uint32_t cell = end ? rows.v[r].column : rows.v[r].row, s = sid[cell];
+                    bool again = false;
+                    for (size_t q = gains_end; q < rows.n && !again; q++) again = rows.v[q].row == cell;
+                    if (again || s == QI_NONE || !bends[s]) continue;
+                    uint32_t level = QI_NONE;
+                    for (uint32_t b = 0; b < ku->nbinds && level == QI_NONE; b++)
+                        if (ku->binds[b].cell == cell && ku->binds[b].role == QK_STOCK && ku->binds[b].mphen == QI_NONE) level = cell;
+                    Buf name = { 0 }, text = { 0 };
+                    qf_buf_printf(&name, "%s.size.%s", stated, sink ? "sink" : "source");
+                    qf_buf_printf(&text, "the size rule of the stock %s", e->cells.v[cell].path);
+                    Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                    qf_buf_free(&name);
+                    qf_buf_free(&text);
+                    if (level == QI_NONE && stocks.v[s].cells.n == 1) level = gain_copy(&law, cell, &copies);
+                    const uint32_t net = level == QI_NONE ? QI_NONE : net_flow(e, ku, &law, s, sid, n, &copies);
+                    if (net == QI_NONE) continue;
+                    QiGain lv = { QI_GAIN_LEVEL, number, cell, QI_NONE, level, QI_NONE, false };
+                    QiGain nf = { QI_GAIN_NET, number, cell, QI_NONE, net, QI_NONE, false };
+                    VEC_PUSH(rows, lv);
+                    VEC_PUSH(rows, nf);
+                }
+            }
             if (rows.n > before) number++;
             for (uint32_t t = 0; t < ku->ntransfers && watch; t++) {
                 const QiTransfer *tr = &ku->transfers[t];
@@ -3738,6 +3872,7 @@ static void gains(Elab *e)
     free(by_rloop);
     free(owner);
     free(stamp);
+    free(bends);
     VEC_FREE(rates);
     VEC_FREE(rloop);
 

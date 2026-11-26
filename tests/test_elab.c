@@ -2556,11 +2556,14 @@ void test_gain_from_laws(void)
                       "    law a.pass.gain.source: the rate pump.pumping, for the loop of a.volume\n");
             HAS(text, "    transfer give: nothing -> a.volume, at the rate tap.rate, with the tolerance tap.give.tolerance\n"
                       "    transfer give: no gain\n");
-            /* the bunker is a loop of one stock, and its kernel owns it */
+            /* The bunker is a loop of one stock, and its kernel owns it. The feeder saturates, so the gain follows
+             * the coal, and the owner keeps the size rule with the coal and the net flow on it (quad-lp5) */
             HAS(text, "    transfer move: bunker.coal -> nothing, at the rate bunker.fed, with the tolerance bunker.move.tolerance, "
                       "with the gain bunker.move.gain.source\n"
                       "    loop 0: row bunker.coal, column bunker.coal, the gain bunker.move.gain.source, minus\n"
                       "    loop 0: the rate bunker.fed\n"
+                      "    loop 0: the value of bunker.coal, bunker.coal\n"
+                      "    loop 0: the net flow on bunker.coal, bunker.fed\n"
                       "    transfer move: its gain bunker.move.gain.source\n");
             /* no kernel has a copy for each kernel on a stock: only the owner of the loop has the gains of the loop */
             CHECK(!strstr(text, "pump.feed.gain.sink.1") && !strstr(text, "tap.give.gain"));
@@ -2655,6 +2658,66 @@ void test_gain_from_laws(void)
                 CHECK(tr->gain[0] != QI_NONE && tr->gain[1] == QI_NONE && tr->nmore == 0 && !tr->watched);
                 if (tr->gain[0] != QI_NONE) STR_EQ(ir->cells[tr->gain[0]].path, "tank.leak.gain.source");
             }
+    }
+    qi_free(ir);
+}
+
+/* A gain that follows a stock (quad-lp5). The owner of the loop gets the
+ * value of the stock and the net flow on it, for the size rule. The gain of
+ * volume / empties is 1 / empties: no size rule. The gains of a leak that
+ * saturates and of volume² / k follow the volume. A gain that follows a
+ * stock outside the loop of the stock gives no size rule: the valve is an
+ * input for the tank. Two kernels move sat.volume: the drain owns the loop,
+ * it reads a copy of the LINK stock, and the net flow is the sum of the two
+ * flows. One flow with no ratio is its own net flow. Each propagator of the
+ * size rule is one way. */
+void test_gain_that_bends(void)
+{
+    QIr *ir = compile_alone(
+        GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
+        "#Lin: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .volume / .empties,\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "#Sat: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .most * .volume / (.volume + .half), side: #TankPort & { volume: .volume },\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "#Sq: #Phenomenon & { volume: %volume, k: %volume * %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .volume * .volume / .k,\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "#Valve: #Phenomenon & { volume: %volume, open: %volume, k: %volume * %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .volume * .open / .k, turn: %volume / %time,\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false },\n"
+        "  wheel: #Interaction & { sink: .open, rate: .turn, conserved: false } }\n"
+        "#Drain: #Phenomenon & { tank: #TankPort, half: %volume, most: %volume / %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+        "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+        "lin: #Lin & { volume: 1m^3, empties: 100s }\n"
+        "sat: #Sat & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s }\n"
+        "sq: #Sq & { volume: 1m^3, k: 100m^3*s }\n"
+        "valve: #Valve & { volume: 1m^3, open: 0m^3, k: 100m^3*s, turn: 0.001m^3/s }\n"
+        "drain: #Drain & { tank: sat.side, half: 0.001m^3, most: 0.01m^3/s }\n");
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "    loop 0: the rate sq.outflow\n"
+                  "    loop 0: the value of sq.volume, sq.volume\n"
+                  "    loop 0: the net flow on sq.volume, sq.outflow\n");
+        HAS(text, "    loop 0: the value of sat.volume, drain.leak.size.source.1\n"
+                  "    loop 0: the net flow on sat.volume, drain.leak.size.source.4\n");
+        HAS(text, "  propagator P7, in an epoch, one way: drain.leak.size.source.1 = sat.volume\n"
+                  "    law drain.leak.size.source: the size rule of the stock sat.volume\n");
+        HAS(text, "one way: drain.leak.size.source.3 = drain.leak.size.source.2 - drain.outflow\n");
+        HAS(text, "    in leak.size.source.1 = drain.leak.size.source.1\n");
+        CHECK(!strstr(text, "the value of lin.volume") && !strstr(text, "the value of valve."));
+        free(text);
+        uint32_t levels = 0, nets = 0;
+        for (uint32_t k = 0; k < ir->nkernels; k++)
+            for (uint32_t r = 0; r < ir->kernels[k].ngains; r++) {
+                levels += ir->kernels[k].gains[r].kind == QI_GAIN_LEVEL;
+                nets += ir->kernels[k].gains[r].kind == QI_GAIN_NET;
+            }
+        CHECK(levels == 2 && nets == 2);
+        for (uint32_t p = 0; p < ir->nprops; p++)
+            if (strstr(ir->props[p].name, ".size.")) CHECK(ir->props[p].oneway);
     }
     qi_free(ir);
 }
