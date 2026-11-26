@@ -385,3 +385,134 @@ void test_gain_bound_by_a_constant(void)
     }
     qi_free(ir);
 }
+
+/* --- defects that an independent hunt planted, and that no test found ---------------------------------- */
+
+static char *read_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    rewind(f);
+    char *s = malloc((size_t) n + 1);
+    size_t got = s ? fread(s, 1, (size_t) n, f) : 0;
+    fclose(f);
+    if (s) s[got] = 0;
+    return s;
+}
+
+/* The arithmetic of a gain does not fit: the change of the rate has the
+ * scale 120, and the quotient by a time in 10^-9 s needs the scale 129. The
+ * pass gives "unknown" (G_FAIL). It cannot tell what the rate follows, so the
+ * flow is watched, and it has no gain. */
+void test_gain_unknown_makes_a_flow_watched(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "%huge: { dimension: \"1\", scale: 60 }\n"
+                      "%fine: { dimension: \"s\", scale: -9 }\n"
+                      "#Tank: #Phenomenon & {\n"
+                      "    volume: %volume, empties: %fine, k: %huge, outflow: %volume / %time\n"
+                      "    speed: .outflow == .k * (.k * .volume) / .empties\n"
+                      "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                      "}\n"
+                      "tank: #Tank & { volume: 0m^3, empties: 100s, k: 0 }\n");
+    if (!ir) return;
+    const QiTransfer *leak = transfer(ir, "leak");
+    CHECK(leak && leak->watched && leak->gain[0] == QI_NONE);
+    qi_free(ir);
+}
+
+/* A heater takes from its own store, and its rate follows the temperature
+ * of a room with two models, through a port of the active model. The law of
+ * each model of the room computes that temperature, and the pass does not
+ * follow a law of a model of another phenomenon (ADR 0025 section 4). The
+ * room makes no loop with the store, so no gain of the heater needs the
+ * room: only the walk sees the law of the model, and the flow is watched. */
+void test_gain_walk_stops_at_a_law_of_another_model(void)
+{
+    char *thermal = read_file("tests/data/elab/thermal.quad"), *detail = read_file("tests/data/elab/detail.quad");
+    CHECK(thermal && detail);
+    const char *names[3] = { "thermal.quad", "detail.quad", "heater.quad" };
+    const char *src[3] = {
+        thermal ? thermal : "", detail ? detail : "",
+        "#Heater: #Phenomenon & { sees: #ThermalPort, store: %energy, gain: %conductance, power: %energy / %time,\n"
+        "  law: .power == .gain * (.sees.temperature - 273.15K),\n"
+        "  heat: #Interaction & { source: .store, rate: .power, conserved: false } }\n"
+        "roomB: #DetailRoom & { coarse: { temperature: 293.15K, capacity: 10000J/K },\n"
+        "  fine: { c0: { capacity: 2500J/K }, c1: { capacity: 2500J/K }, c2: { capacity: 2500J/K },\n"
+        "          c3: { capacity: 2500J/K }, conductance: 100W/K }, spread: 0K }\n"
+        "heater: #Heater & { sees: roomB.west, store: 1000000J, gain: 10W/K }\n",
+    };
+    char *diag = NULL;
+    QIr *ir = qi_compile(names, src, 3, NULL, &diag);
+    CHECK(ir != NULL);
+    if (!ir) fprintf(stderr, "%s", diag);
+    if (ir) {
+        const QiTransfer *heat = transfer(ir, "heat");
+        CHECK(heat && heat->watched);
+    }
+    qi_free(ir);
+    free(diag);
+    free(thermal);
+    free(detail);
+}
+
+/* A leak takes from a tank through a port of the active model of the tank.
+ * The volume of each model is one stock for the pass: the rate follows it,
+ * and the flow has its gain. If the volume of the other model were a stock
+ * of no kernel native.rate, the flow would be watched. The walk follows the
+ * copy of one model only, so the test starts in each model. */
+void test_gain_of_a_stock_behind_a_port_of_a_model(void)
+{
+    static const char *const starts[2][2] = { { "a", "t: #Two & { model: \"a\", a: { volume: 1m^3 }, b: {} }\n" },
+                                              { "b", "t: #Two & { model: \"b\", a: {}, b: { volume: 1m^3 } }\n" } };
+    for (int s = 0; s < 2; s++) {
+        char content[2048], want[128];
+        snprintf(content, sizeof content,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "#TankPort: #Port & { volume: %%volume }\n"
+                 "#Hold: #Model & { volume: %%volume, side: #TankPort & { volume: .volume } }\n"
+                 "#Two: #Phenomenon & { side: #TankPort, model: *\"a\" | text, a: #Hold, b: #Hold }\n"
+                 "#Drain: #Phenomenon & { tank: #TankPort, empties: %%time, outflow: %%volume / %%time,\n"
+                 "  speed: .outflow == .tank.volume / .empties,\n"
+                 "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+                 "%s"
+                 "d: #Drain & { tank: t.side, empties: 100s }\n",
+                 starts[s][1]);
+        QIr *ir = compile(content);
+        if (!ir) continue;
+        const QiTransfer *leak = transfer(ir, "leak");
+        CHECK(leak && !leak->watched && leak->gain[0] != QI_NONE);
+        char *text = qi_text(ir);
+        snprintf(want, sizeof want, "    stock t.%s.volume: the gain d.leak.gain.source\n", starts[s][0]);
+        HAS(text, want);
+        free(text);
+        qi_free(ir);
+    }
+}
+
+/* The size of a stock for the pass is the power of ten above the size of
+ * its start value, also for a stock below zero (ADR 0025 section 3). */
+void test_gain_size_of_a_stock_below_zero(void)
+{
+    static const char *const starts[] = { "-2m^3", "-20m^3", "-0.5m^3", "2m^3" };
+    static const char *const sizes[] = { "= 10\n", "= 100\n", "= 1\n", "= 10\n" };
+    for (size_t i = 0; i < sizeof starts / sizeof *starts; i++) {
+        char content[1024];
+        snprintf(content, sizeof content,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "#Tank: #Phenomenon & { volume: %%volume, empties: %%time, base: %%volume / %%time, outflow: %%volume / %%time,\n"
+                 "  speed: .outflow == .base + .volume / .empties,\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "tank: #Tank & { volume: %s, empties: 100s, base: 1m^3/s }\n",
+                 starts[i]);
+        QIr *ir = compile(content);
+        if (!ir) continue;
+        char *text = qi_text(ir), want[128];
+        snprintf(want, sizeof want, "  inner tank.leak.gain.source.1: dim[m^3]@0 %s", sizes[i]);
+        HAS(text, want);
+        free(text);
+        qi_free(ir);
+    }
+}
