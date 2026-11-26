@@ -560,6 +560,92 @@ void test_host_assumptions_and_events(void)
     misbehave = MB_NONE;
 }
 
+/* A kernel with many inputs (quad-zl8). Its predict reads each slot two
+ * times, assumes a wide range for the slot 5, and reads the slot 5 again.
+ * The world keeps one assumption for each slot, and a read does not replace
+ * an explicit assumption. A snapshot then has 40 assumptions, and a world
+ * from that snapshot has the same hash. */
+enum { WIDE_SLOTS = 40 };
+static QkSlot wide_slots[WIDE_SLOTS];
+static char wide_names[WIDE_SLOTS][8];
+
+static QkResult w_predict(QkInstance *i, QkCall *call, QkPrediction *out)
+{
+    const QkHost *h = i->host;
+    for (int pass = 0; pass < 2; pass++)
+        for (uint32_t s = 0; s < WIDE_SLOTS; s++) h->read(call, s);
+    h->assume(call, 5, iv(0, 1000));
+    h->read(call, 5);
+    out->horizon = h->now(call) + 1000000000;
+    out->event_lo = out->event_hi = QK_NO_TIME;
+    return QK_OK;
+}
+
+static QkResult w_advance(QkInstance *i, QkCall *call, int64_t to)
+{
+    (void) i;
+    (void) call;
+    (void) to;
+    return QK_OK;
+}
+
+void test_host_assumptions_of_many_slots(void)
+{
+    for (uint32_t s = 0; s < WIDE_SLOTS; s++) {
+        snprintf(wide_names[s], sizeof wide_names[s], "x%u", s);
+        wide_slots[s] = (QkSlot) { wide_names[s], QK_IN, "", 0, { Q_NINF, Q_INF } };
+    }
+    const QkKernel wide = {
+        .abi_version = QK_ABI_VERSION, .size = sizeof(QkKernel), .qr_version = QR_VERSION, .name = "test.wide",
+        .flags = QK_EVOLVE | QK_STATELESS | QK_PORTABLE, .slots = wide_slots, .nslots = WIDE_SLOTS,
+        .create = c_create, .destroy = c_destroy, .predict = w_predict, .advance = w_advance,
+    };
+    QWorld *w = qw_new(1, -6);
+    QwKind k;
+    QwPhen p;
+    OK(qw_kind(w, "n", "", 0, false, &k));
+    OK(qw_phenomenon(w, "many", &p));
+    for (uint32_t s = 0; s < WIDE_SLOTS; s++) {
+        char path[32];
+        snprintf(path, sizeof path, "many.x%u", s);
+        OK(qw_cell(w, path, k, qi_point(s), NULL));
+    }
+    OK(qw_attach(w, p, &wide));
+    OK(qw_run(w, 1000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 1);
+    /* the explicit range of the slot 5 holds the change, and the read after it does not narrow it */
+    OK(qw_input(w, "many.x5", qi_point(700)));
+    OK(qw_run(w, 2000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 1);
+    /* a world from a snapshot has the same assumptions and the same hash */
+    size_t len = 0;
+    void *snap = NULL;
+    OK(qw_snapshot(w, &snap, &len));
+    QWorld *again = qw_new(1, -6);
+    QwKind k2;
+    QwPhen p2;
+    OK(qw_kind(again, "n", "", 0, false, &k2));
+    OK(qw_phenomenon(again, "many", &p2));
+    for (uint32_t s = 0; s < WIDE_SLOTS; s++) {
+        char path[32];
+        snprintf(path, sizeof path, "many.x%u", s);
+        OK(qw_cell(again, path, k2, qi_point(s), NULL));
+    }
+    OK(qw_attach(again, p2, &wide));
+    OK(qw_restore(again, snap, len));
+    CHECK(qw_hash(again) == qw_hash(w));
+    /* a change of a slot that the kernel only read ends the prediction, in both worlds */
+    OK(qw_input(w, "many.x30", qi_point(31)));
+    OK(qw_run(w, 3000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 2);
+    OK(qw_input(again, "many.x30", qi_point(31)));
+    OK(qw_run(again, 3000000));
+    CHECK(qw_hash(again) == qw_hash(w));
+    free(snap);
+    qw_free(again);
+    qw_free(w);
+}
+
 /* --- a narrowing kernel ------------------------------------------------------------- */
 
 enum { N_LOW, N_HIGH, N_NSLOTS };

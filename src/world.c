@@ -37,6 +37,7 @@ typedef struct {
     QkPrediction    pred;
     Assume         *as;
     size_t          nas, capas;
+    uint32_t       *aspos;      /* for each slot: its place in `as` plus one, if as_find says it is valid */
     uint64_t        events;
 } Att;
 
@@ -253,6 +254,7 @@ static void free_att(Att *a)
     free(a->to_slot);
     free(a->to_cell);
     free(a->as);
+    free(a->aspos);
     memset(a, 0, sizeof *a);
 }
 
@@ -279,17 +281,41 @@ static bool slot_ok(QkCall *c, uint32_t slot)
     return false;
 }
 
+/* The assumption of the slot, or NULL (quad-zl8). A kernel that reads many
+ * slots in a predict made a scan of the list for each read. So `aspos` has
+ * the place of each slot in the list. Each entry of the list has its slot
+ * there, so a place that is past the end or that has another slot says that
+ * the slot is not in the list. A reset of the list to nothing keeps that
+ * true, and a restore sets the places again (see as_places). */
+static Assume *as_find(const Att *a, uint32_t slot)
+{
+    if (!a->aspos) return NULL;
+    const uint32_t at = a->aspos[slot];
+    return at && at <= a->nas && a->as[at - 1].slot == slot ? &a->as[at - 1] : NULL;
+}
+
+/* The place of each entry of the list. False if there is no memory. */
+static bool as_places(Att *a)
+{
+    if (!a->aspos && !(a->aspos = calloc(a->k->nslots ? a->k->nslots : 1, sizeof *a->aspos))) return false;
+    for (size_t i = 0; i < a->nas; i++)
+        if (a->as[i].slot < a->k->nslots) a->aspos[a->as[i].slot] = (uint32_t) i + 1;
+    return true;
+}
+
 static void set_assume(Att *a, uint32_t slot, QnCell cell, QInterval range, bool explicit_)
 {
-    for (size_t i = 0; i < a->nas; i++)
-        if (a->as[i].slot == slot) {
-            if (explicit_ || !a->as[i].explicit_) {
-                a->as[i].range = range;
-                a->as[i].explicit_ = explicit_;
-            }
-            return;
+    Assume *have = as_find(a, slot);
+    if (have) {
+        if (explicit_ || !have->explicit_) {
+            have->range = range;
+            have->explicit_ = explicit_;
         }
+        return;
+    }
+    if ((!a->aspos && !as_places(a)) || a->nas >= UINT32_MAX) return;
     if (!grow((void **) &a->as, &a->capas, a->nas + 1, sizeof *a->as)) return;
+    a->aspos[slot] = (uint32_t) a->nas + 1;
     a->as[a->nas++] = (Assume) { slot, cell, range, explicit_ };
 }
 
@@ -2882,6 +2908,7 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
                 a->as[j].range.hi = (int64_t) get(&in);
                 a->as[j].explicit_ = get(&in) != 0;
             }
+            if (!as_places(a)) return fail(w, QW_ENOMEM, "out of memory");
             size_t need = (size_t) get(&in);
             if (need) {
                 if (!a->inst || !a->k->restore || a->k->restore(a->inst, in.p + in.at, need) != QK_OK)
