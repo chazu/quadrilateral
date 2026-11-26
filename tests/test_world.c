@@ -646,6 +646,59 @@ void test_host_assumptions_of_many_slots(void)
     qw_free(w);
 }
 
+/* M12 of a fourth hunt. A kernel that reads its slots in another order in
+ * each predict. The place of a slot in the list of assumptions is then
+ * often the place of another slot, and the world must check the slot of
+ * that place. Else the read of x0 changes the assumption of x1: x1 has the
+ * range of x0, and an input to a cell that the kernel does not read ends the
+ * prediction. */
+static int order_calls;
+static const QkSlot order_slots[2] = { { "x0", QK_IN, "", 0, { Q_NINF, Q_INF } }, { "x1", QK_IN, "", 0, { Q_NINF, Q_INF } } };
+
+static QkResult o_predict(QkInstance *i, QkCall *call, QkPrediction *out)
+{
+    const QkHost *h = i->host;
+    const uint32_t first = (uint32_t) (order_calls++ % 2);
+    h->read(call, first);
+    h->read(call, 1 - first);
+    out->horizon = h->now(call) + 1000000000;
+    out->event_lo = out->event_hi = QK_NO_TIME;
+    return QK_OK;
+}
+
+void test_host_assumptions_in_another_order(void)
+{
+    const QkKernel order = {
+        .abi_version = QK_ABI_VERSION, .size = sizeof(QkKernel), .qr_version = QR_VERSION, .name = "test.order",
+        .flags = QK_EVOLVE | QK_STATELESS | QK_PORTABLE, .slots = order_slots, .nslots = 2,
+        .create = c_create, .destroy = c_destroy, .predict = o_predict, .advance = w_advance,
+    };
+    order_calls = 0;
+    QWorld *w = qw_new(1, -6);
+    QwKind k;
+    QwPhen p;
+    OK(qw_kind(w, "n", "", 0, false, &k));
+    OK(qw_phenomenon(w, "two", &p));
+    OK(qw_cell(w, "two.x0", k, qi_point(0), NULL));
+    OK(qw_cell(w, "two.x1", k, qi_point(1), NULL));
+    OK(qw_cell(w, "two.other", k, qi_point(7), NULL));
+    OK(qw_attach(w, p, &order));
+    OK(qw_run(w, 1000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 1);                       /* x0, then x1 */
+    OK(qw_input(w, "two.x1", qi_point(2)));
+    OK(qw_run(w, 2000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 2);                       /* x1, then x0 */
+    /* a cell that the kernel does not read: no new prediction */
+    OK(qw_input(w, "two.other", qi_point(8)));
+    OK(qw_run(w, 3000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 2);
+    /* each slot has its own assumption */
+    OK(qw_input(w, "two.x0", qi_point(5)));
+    OK(qw_run(w, 4000000));
+    CHECK_I64((int64_t) qw_predicts(w, p), 3);
+    qw_free(w);
+}
+
 /* --- a narrowing kernel ------------------------------------------------------------- */
 
 enum { N_LOW, N_HIGH, N_NSLOTS };

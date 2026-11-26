@@ -328,3 +328,44 @@ void test_loop_range_of_two_tolerances(void)
     }
     qi_free(ir);
 }
+
+/* The scale of a gain cell from its value at the start (quad-qfe). x0' =
+ * -0.001 x0 - 10^-13 x1 and x1' = 10^13 x0 - 0.001 x1, with x1 = 10^13 m^3
+ * at the start. The gain on x1 for x0 is 10^13 per second, and the sizes
+ * give the cell the scale -25: 10^38 quanta, so the gain had no bound, the
+ * flow was watched, and 100 s took 93.8 million steps. The value at the
+ * start gives the scale 5, and the floor of the second limit gives steps of
+ * 0.01 s. */
+void test_loop_range_of_a_gain_of_the_size(void)
+{
+    QIr *ir = compile("%coef: { dimension: \"s^-1\", scale: -3 }\n%r1: { dimension: \"m^3 s^-1\", scale: 0 }\n"
+                      "%c1_0: { dimension: \"s^-1\", scale: 0 }\n%r0: { dimension: \"m^3 s^-1\", scale: -3 }\n"
+                      "%c0_1: { dimension: \"s^-1\", scale: -15 }\n"
+                      "%q0: { dimension: \"m^3\", scale: -3, conserved: true }\n%q1: { dimension: \"m^3\", scale: 0, conserved: true }\n"
+                      "#Sys: #Phenomenon & {\n"
+                      "    x0: %q0, a0_0: %coef, a0_1: %c0_1, r0: %r0, b0: %r0\n"
+                      "    g0: #Interaction & { source: .x0, rate: .b0, conserved: false }\n"
+                      "    law0: .r0 == .b0 + .a0_0 * .x0 + .a0_1 * .x1\n"
+                      "    f0: #Interaction & { sink: .x0, rate: .r0, conserved: false }\n"
+                      "    x1: %q1, a1_0: %c1_0, a1_1: %coef, r1: %r1, b1: %r1\n"
+                      "    g1: #Interaction & { source: .x1, rate: .b1, conserved: false }\n"
+                      "    law1: .r1 == .b1 + .a1_0 * .x0 + .a1_1 * .x1\n"
+                      "    f1: #Interaction & { sink: .x1, rate: .r1, conserved: false }\n"
+                      "}\n"
+                      "s: #Sys & { x0: 1m^3, b0: 100m^3/s, a0_0: -0.001Hz, a0_1: -0.0000000000001Hz, x1: 10000000000000m^3,\n"
+                      "  b1: 100m^3/s, a1_0: 10000000000000Hz, a1_1: -0.001Hz }\n");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, 0));
+        QInterval g = qw_get(w, "s.f1.gain.sink_1");
+        CHECK(g.lo != Q_NINF && g.hi != Q_INF);
+        const QiTransfer *f1 = transfer(ir, "f1");
+        CHECK(f1 && !f1->watched);
+        OK(qw_run(w, ticks(ir, 1)));
+        CHECK(qw_boundaries(w) < 5000);                            /* about 1050: 1 s in steps of 0.001 s or more */
+        CHECK(near(value(ir, w, "s.x1"), 1e13 * (cos(1.0) + sin(1.0)) * exp(-0.001), 0.01));   /* 1.38 × 10^13 m^3 */
+        qw_free(w);
+    }
+    qi_free(ir);
+}

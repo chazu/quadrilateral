@@ -859,6 +859,18 @@ void test_rate_loop_balance(void)
         uint64_t steps = loop_steps_at(e, 6, g, scales, 4, qi_point(litre), 100, &v);
         CHECK(steps >= 1000 && steps <= 1030);                             /* 100 s in steps of 0.1 s */
     }
+    /* A loop of four stocks whose gains are 10^5 to 10^36 times apart. One round of the balance leaves gains 10^55
+     * apart, more than the unit of the sums holds: the step is then one tick. More rounds give gains within 10^3
+     * of each other, and the bound is a few per second. */
+    {
+        const QkRateGain e[] = { LOOP(0, 1, 0, 3, false), LOOP(0, 2, 1, 4, false), LOOP(0, 1, 2, 5, false), LOOP(0, 3, 2, 6, false),
+                                 LOOP(0, 2, 0, 7, false), LOOP(0, 0, 3, 8, false), LOOP(0, 3, 0, 9, false), RATE(0, 0),
+                                 FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(1), qi_point(1), qi_point(1), qi_point(1), qi_point(1), qi_point(1), qi_point(1) };
+        const int scales[] = { 5, -28, 30, 36, -24, -13, 13 };
+        uint64_t steps = loop_steps_at(e, 9, g, scales, 7, qi_point(litre), 10, &v);
+        CHECK(steps >= 150 && steps <= 300);                               /* about 216; 10^7 with one round */
+    }
 }
 
 /* Rules of the limit of a loop that a third hunt changed and that no test
@@ -1055,6 +1067,71 @@ void test_rate_swing_with_no_damping(void)
     const QkRateGain saddle[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
     steps = loop_steps(saddle, 4, g, 2, litre, 10, &v);
     CHECK(steps >= 20 && steps <= 45);
+}
+
+/* A world with a swing of two stocks and a tolerance entry of the loop:
+ * gains of `a`, `b01`, `b10` and `a` in units of 10^-12 per second (j00 =
+ * -a, j01 = -b01, j10 = b10, j11 = -a), and the tolerance `tol` in units of
+ * 10^-9. Returns the count of steps for `ticks`. */
+static uint64_t floor_steps(int64_t a, int64_t b01, int64_t b10, int64_t tol, int64_t ticks)
+{
+    static const QkSlot slots[] = {
+        { "rate", QK_IN, "m^3/s", -15, ANY }, { "tolerance", QK_IN, "", -9, { 1, 1000000000 } }, { "a", QK_STOCK, "m^3", -9, ANY },
+        { "g0", QK_IN, "s^-1", -12, ANY },    { "g1", QK_IN, "s^-1", -12, ANY },                  { "g2", QK_IN, "s^-1", -12, ANY },
+        { "g3", QK_IN, "s^-1", -12, ANY },    { "tl", QK_IN, "", -9, ANY },
+    };
+    const QkRateTransfer tap = { "tap", 0, 1, QK_NONE, 2, QK_NONE };
+    const bool guarded[] = { true };
+    const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                             RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 7) };
+    QWorld *w = qw_new(1, -6);
+    QwKind kv, kf, kr, kp;
+    QwPhen p;
+    OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
+    OK(qw_kind(w, "flow", "m^3/s", -15, false, &kf));
+    OK(qw_kind(w, "ratio", "", -9, false, &kr));
+    OK(qw_kind(w, "per", "s^-1", -12, false, &kp));
+    OK(qw_phenomenon(w, "loop", &p));
+    OK(qw_cell(w, "loop.a", kv, qi_point(0), NULL));
+    OK(qw_cell(w, "loop.rate", kf, qi_point(1000000000000), NULL));
+    OK(qw_cell(w, "loop.tolerance", kr, qi_point(10000000), NULL));
+    OK(qw_cell(w, "loop.g0", kp, qi_point(a), NULL));
+    OK(qw_cell(w, "loop.g1", kp, qi_point(b01), NULL));
+    OK(qw_cell(w, "loop.g2", kp, qi_point(b10), NULL));
+    OK(qw_cell(w, "loop.g3", kp, qi_point(a), NULL));
+    OK(qw_cell(w, "loop.tl", kr, qi_point(tol), NULL));
+    QkKernel *k = qk_rate_new_gains(slots, 8, &tap, 1, e, 7, guarded);
+    CHECK(k != NULL);
+    uint64_t steps = 0;
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        OK(qw_run(w, ticks));
+        steps = qw_boundaries(w);
+    }
+    qw_free(w);
+    return steps;
+}
+
+/* Two rules of the floor of the second limit that a fourth hunt changed and
+ * that no test saw (M8, M22). */
+void test_rate_swing_floor_rounding(void)
+{
+    /* M8. A swing with no damping and the cross gains of 1 and 2 units of 10^-18 per tick: D is 2 units, and its
+     * root rounds up to 2. The floor is 0.01 × 10^9 / 2 = 5 × 10^15 ticks: 1800 steps for 9 × 10^18 ticks, and
+     * about 53 that double the step. A root that rounds down is 1: a floor of 10^16 ticks, longer than the exact
+     * value. */
+    {
+        uint64_t steps = floor_steps(0, 1, 2, 10000000, 9000000000000000000);
+        CHECK(steps >= 1800 && steps <= 1900);                              /* 954 with a root that rounds down */
+    }
+    /* M22. The least tolerance is one unit of 10^-9, and no more. A swing with ω = 10^-3 per second and T =
+     * -2 × 10^-12 per second: |T| / (2 D) is 10^-6 s, one tick, and the floor 10^-9 / 10^-3 s is one tick also.
+     * A least tolerance of 1000 units gives a floor of 1000 ticks. */
+    {
+        uint64_t steps = floor_steps(1, 1000000000, 1000000000, 1, 10000);
+        CHECK(steps >= 9900 && steps <= 10010);                             /* 20 with a least tolerance of 1000 */
+    }
 }
 
 /* R26 of a third hunt. A watched rate that turned once holds its step at
