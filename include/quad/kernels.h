@@ -88,28 +88,52 @@ typedef struct {
 
 QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers);
 
-/* The gains of a transfer (ADR 0024): the slot with the gain of the transfer
- * and its source, and the slot with the gain of the transfer and its sink,
- * or QK_NONE. A gain is an IN slot with the dimension "s^-1": the change of
- * the flow for one unit of the stock. The compiler makes the gains from the
- * laws of the content.
+/* One gain of a stock (ADR 0025). A gain is an IN slot with the dimension
+ * "s^-1". The compiler makes the gains from the laws of the content, for the
+ * flows of all kernels on the stock.
  *
- * `gains` lists the slots with the gains of the kernel: for each transfer and
- * each stock that a transfer of the kernel moves, the change of the flow of
- * that transfer for one unit of that stock, if the flow follows the stock.
- * The kernel keeps its step at half of the time constant: 1 divided by two
- * times the sum of the sizes of all its gains.
+ * The kernel computes the answer rate of each stock that it moves, and it
+ * keeps its step at half of the shortest time constant: 1 divided by two
+ * times the largest answer rate. The answer rate of a stock is the sum of:
  *
- * `watched` has one entry for each transfer. True says that the flow can
- * follow a stock in a way that the gains do not show: it follows a stock
- * that no transfer of the kernel moves, or the compiler cannot tell. The
- * kernel then watches the rate for turns, with the cap and the noise rule of
- * ADR 0020 section 5. A transfer that is not watched has none of them.
+ * - the size of each gain with no pair: the change of a flow on the stock
+ *   for one unit of the stock, or a gain for another stock that the compiler
+ *   gives with the sizes of the two stocks;
+ * - for each pair number: the root of (the sum of the sizes of the gains
+ *   that are not `back`) × (the sum of the sizes of the gains that are
+ *   `back`). A gain that is not `back` is of a flow on the stock for the
+ *   other stock of the pair. A gain that is `back` is of a flow on the other
+ *   stock for this stock.
  *
- * qk_rate_new_gains is qk_rate_new with the gains. With `watched` NULL, each
- * transfer is watched, as in qk_rate_new. */
+ * An entry with `gain` QK_NONE says that the stock has no gain: no flow on
+ * it follows a stock.
+ *
+ * Each kernel on a stock gets the same gains for that stock, so each has the
+ * same limit. But each predicts at its own times, and steps from those times
+ * would lie between each other. So for a stock with an entry that is
+ * `shared`, the limit is a grid of the time: the kernel stops at the next
+ * multiple of the largest power of two ticks that is not above the limit.
+ * The kernels on the stock then stop at the same times. */
+typedef struct {
+    uint32_t stock;    /* slot index of a stock that a transfer of the kernel moves */
+    uint32_t gain;     /* slot index, or QK_NONE */
+    uint32_t pair;     /* QK_NONE, or a number for the other stock of a pair */
+    bool     back;
+    bool     shared;   /* a flow of another kernel moves the stock, or a stock in a loop with it. See below */
+} QkRateGain;
+
+/* qk_rate_new_gains is qk_rate_new with the gains.
+ *
+ * A flow has one guard at least: the gains, or the watch for turns (ADR 0020
+ * section 5). `guarded` has one entry for each transfer, or it is NULL for
+ * no transfer. True says that the gains show each stock that the rate of the
+ * transfer can follow. Such a transfer has no turn count, no cap and no
+ * noise rule. Each stock that it moves must have an entry in `gains`, or the
+ * result is NULL. While a gain of such a stock has no bound, the kernel
+ * watches the transfer. The kernel watches each other transfer always, as
+ * with qk_rate_new. */
 QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
-                            const uint32_t *gains, uint32_t ngains, const bool *watched);
+                            const QkRateGain *gains, uint32_t ngains, const bool *guarded);
 void      qk_rate_free(QkKernel *k);
 
 #endif

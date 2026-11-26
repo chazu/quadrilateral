@@ -146,6 +146,17 @@ char *qi_text(const QIr *ir)
                 if (k->transfers[t].watched) qf_buf_puts(&b, ", watched for turns");
                 qf_buf_putc(&b, '\n');
             }
+            /* the gains of each stock (ADR 0025) */
+            for (uint32_t r = 0; r < k->ngains; r++) {
+                const QiGain *gn = &k->gains[r];
+                if (gn->gain == QI_NONE) {
+                    qf_buf_printf(&b, "    stock %s: no gain%s\n", cell_path(ir, gn->stock), gn->shared ? ", shared" : "");
+                    continue;
+                }
+                qf_buf_printf(&b, "    stock %s: the gain %s", cell_path(ir, gn->stock), cell_path(ir, gn->gain));
+                if (gn->pair != QI_NONE) qf_buf_printf(&b, ", %s %s", gn->back ? "back from" : "with", cell_path(ir, gn->pair));
+                qf_buf_printf(&b, "%s\n", gn->shared ? ", shared" : "");
+            }
         }
         for (uint32_t i = 0; i < ir->nmaps; i++) {
             const QiMap *mp = &ir->maps[i];

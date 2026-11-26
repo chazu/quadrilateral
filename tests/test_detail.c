@@ -1156,13 +1156,15 @@ void test_reaction_fire(void)
               "    in heating = fire.heating\n"
               "    link room.energy = r.energy\n"
               "    in burn.fuel.gain.source = fire.burn.fuel.gain.source\n"
-              "    in burn.heat.gain.sink_1 = fire.burn.heat.gain.sink_1\n"
               "    transfer burn.fuel: fire.wood -> nothing, at the rate fire.burning times the ratio fire.burn.fuel.ratio, "
               "with the tolerance fire.burn.tolerance, with the gain fire.burn.fuel.gain.source\n"
               "    transfer burn.heat: nothing -> r.energy, at the rate fire.burning times the ratio fire.heating, with "
-              "the tolerance fire.burn.tolerance, with the gain fire.burn.heat.gain.sink_1\n");
-    /* the heat follows the wood, and not the energy of the room: its gain at the room is for the wood (ADR 0024) */
-    HAS(text, "    law fire.burn.heat.gain.sink_1: the gain of fire.burn.heat at r.energy for fire.wood\n");
+              "the tolerance fire.burn.tolerance\n"
+              "    stock fire.wood: the gain fire.burn.fuel.gain.source\n"
+              "    stock r.energy: no gain\n");
+    /* The heat follows the wood, and the wood does not follow the energy of the room. So the wood is an input
+     * for the room and they make no loop: the heat has no gain, and no cell for one (ADR 0025 section 2). */
+    CHECK(!strstr(text, "fire.burn.heat.gain"));
     /* the flows have no tolerance of their own, and the reaction has one */
     CHECK(!strstr(text, "fire.burn.fuel.tolerance") && !strstr(text, "fire.burn.heat.tolerance"));
     free(text);
@@ -2324,6 +2326,118 @@ void test_gain_keeps_a_balance(void)
     };
     stays_at(link[0], "tank.volume", 200000000, 600, 10, 2400);
     stays_at(link[1], "tank.volume", 200000000, 10000, 20, 20000);
+}
+
+/* ADR 0025, acceptance tests 1 to 4. A stock belongs to all its flows, so
+ * the limit of a stock has the gains of the flows of all kernels. */
+void test_gain_of_a_stock_with_many_kernels(void)
+{
+    /* Test 1 (quad-c7d): five phenomena take from one tank through a port, each with base + volume / 100 s.
+     * The time constant of the tank is 20 s. Each kernel alone has 100 s, and a step of 50 s diverges. */
+    stays_at(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+             "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, side: #TankPort & { volume: .volume },\n"
+             "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+             "#Drain: #Phenomenon & { tank: #TankPort, empties: %time, base: %volume / %time, outflow: %volume / %time,\n"
+             "  speed: .outflow == .base + .tank.volume / .empties,\n"
+             "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+             "tank: #Tank & { volume: 0.1m^3, inflow: 50.01m^3/s }\n"
+             "d1: #Drain & { tank: tank.side, empties: 100s, base: 10m^3/s }\n"
+             "d2: #Drain & { tank: tank.side, empties: 100s, base: 10m^3/s }\n"
+             "d3: #Drain & { tank: tank.side, empties: 100s, base: 10m^3/s }\n"
+             "d4: #Drain & { tank: tank.side, empties: 100s, base: 10m^3/s }\n"
+             "d5: #Drain & { tank: tank.side, empties: 100s, base: 10m^3/s }\n",
+             "tank.volume", 200000000, 600, 10, 2400);
+    /* Test 2 (quad-vdp): the time of the leak is a field with a range. The law computes the rate, the gain is
+     * a range, and the kernel takes its larger end. The rate is the middle of its range: the balance is
+     * 0.002 / ((1/90 + 1/110) / 2) = 0.198 m^3. */
+    stays_at(VOLUME "#Basin: #Phenomenon & { volume: %volume, empties: %time, base: %volume / %time,\n"
+             "  inflow: %volume / %time, outflow: %volume / %time, speed: .outflow == .base + .volume / .empties,\n"
+             "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+             "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+             "basin: #Basin & { volume: 0.1m^3, empties: >=90s & <=110s, base: 10m^3/s, inflow: 10.002m^3/s }\n",
+             "basin.volume", 198000000, 600, 10, 2400);
+    /* Test 3 (quad-ysx): the tap is in another kernel than the leak. The tank is empty and at rest for
+     * 100000 s. Then the pump gives 1 m^3/s. The kernel of the pump has the gain of the leak, so its first
+     * step is at most 2.5 s, and the volume after 500 s is the balance of 5 m^3. Before, it was 500 m^3. */
+    QIr *ir = compile(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+                      "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .volume / .empties, side: #TankPort & { volume: .volume },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "#Pump: #Phenomenon & { into: #TankPort, rate: %volume / %time,\n"
+                      "  give: #Interaction & { sink: .into.volume, rate: .rate, conserved: false } }\n"
+                      "tank: #Tank & { volume: 0m^3, empties: 5s }\n"
+                      "pump: #Pump & { into: tank.side, rate: 0m^3/s }\n");
+    if (ir) {
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 100000 * SEC));
+            CHECK(qw_boundaries(w) < 200);                          /* at rest: few steps */
+            OK(qw_input(w, "pump.rate", qi_point(1000000000000000)));   /* 1 m^3/s, in quanta of 10^-15 m^3/s */
+            OK(qw_run(w, 100500 * SEC));
+            int64_t v = stock(w, "tank.volume");
+            CHECK(v > 4950000000 && v < 5050000000);
+        }
+        qw_free(w);
+    }
+    qi_free(ir);
+    /* Test 4 (quad-dhd): two charges, -5 C and 5 C, with a wire. A stock goes through -1 unit and through
+     * zero, and the run does not stop. After one life of 10000 s each charge is 5 × e^-2 = 0.677 C. */
+    ir = compile("%charge: { dimension: \"C\", scale: -9, conserved: true }\n"
+                 "#Pair: #Phenomenon & { a: %charge, b: %charge, life: %time, current: %charge / %time,\n"
+                 "  ohm: .current == (.b - .a) / .life, wire: #Interaction & { source: .b, sink: .a, rate: .current } }\n"
+                 "pair: #Pair & { a: -5C, b: 5C, life: 10000s }\n");
+    if (ir) {
+        QWorld *w = build(ir, 1);
+        if (w) {
+            OK(qw_run(w, 10000 * SEC));
+            int64_t a = stock(w, "pair.a"), b = stock(w, "pair.b");
+            CHECK(a == -b && b > 660000000 && b < 690000000);
+        }
+        qw_free(w);
+    }
+    qi_free(ir);
+}
+
+/* ADR 0025, acceptance test 5: a loop through three kernels. A pump fills
+ * the tank a, and its rate follows the level of the tank b. The tank a runs
+ * into b, and b runs out. The two tanks are a pair, and no flow is watched.
+ * The balance is a = 1/3 m^3 and b = 2/3 m^3. */
+void test_gain_of_a_pair_of_stocks(void)
+{
+    QIr *ir = compile(VOLUME "#TankPort: #Port & { volume: %volume }\n"
+                      "#Stage: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .volume / .empties, in: #TankPort & { volume: .volume }, down: #TankPort,\n"
+                      "  pass: #Interaction & { source: .volume, sink: .down.volume, rate: .outflow } }\n"
+                      "#Last: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .volume / .empties, in: #TankPort & { volume: .volume },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "#Pump: #Phenomenon & { into: #TankPort, sees: #TankPort, target: %volume, most: %volume / %time,\n"
+                      "  fill: %ratio, pumping: %volume / %time, gauge: .fill == .sees.volume / .target,\n"
+                      "  control: .pumping == .most * (1 - .fill),\n"
+                      "  feed: #Interaction & { sink: .into.volume, rate: .pumping, conserved: false } }\n"
+                      "a: #Stage & { volume: 0m^3, empties: 100s, down: b.in }\n"
+                      "b: #Last & { volume: 0m^3, empties: 200s }\n"
+                      "pump: #Pump & { into: a.in, sees: b.in, target: 1m^3, most: 0.01m^3/s }\n");
+    if (!ir) return;
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++) CHECK(!ir->kernels[k].transfers[t].watched);
+    QWorld *w = build(ir, 1), *again = build(ir, 1);
+    if (w && again) {
+        for (int t = 20000; t <= 200000; t += 20000) {
+            OK(qw_run(w, (int64_t) t * SEC));
+            OK(qw_run(again, (int64_t) t * SEC));
+            int64_t a = stock(w, "a.volume"), b = stock(w, "b.volume");
+            CHECK(a > 333000000 && a < 333700000 && b > 666300000 && b < 667000000);
+            CHECK(qw_hash(w) == qw_hash(again));           /* two runs with the same stops are the same */
+        }
+        /* The answer rate of a is 1/100 s and the root of (0.01 × 0.01) per second: a step of 25 s at most.
+         * The three kernels stop at the same times, on a grid of 2^24 ticks: about 12000 steps, and not
+         * the 36000 of three kernels that each count from their own time. */
+        CHECK(qw_boundaries(w) < 16000);
+    }
+    qw_free(w);
+    qw_free(again);
+    qi_free(ir);
 }
 
 /* ADR 0024, acceptance test 5 (quad-ysx): the time constant limits the first

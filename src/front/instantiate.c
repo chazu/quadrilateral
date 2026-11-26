@@ -55,11 +55,11 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
 {
     QkSlot *slots = calloc(ku->nbinds ? ku->nbinds : 1, sizeof *slots);
     QkRateTransfer *moves = calloc(ku->ntransfers, sizeof *moves);
-    /* the gains that the compiler made (ADR 0024): each is a bind of the kernel use */
-    uint32_t *gains = calloc(ku->nbinds ? ku->nbinds : 1, sizeof *gains), ngains = 0;
-    bool *watched = calloc(ku->ntransfers ? ku->ntransfers : 1, sizeof *watched);
+    /* the gains of the stocks (ADR 0025): each stock and each gain is a bind of the kernel use */
+    QkRateGain *gains = calloc(ku->ngains ? ku->ngains : 1, sizeof *gains);
+    bool *guarded = calloc(ku->ntransfers ? ku->ntransfers : 1, sizeof *guarded);
     QkKernel *k = NULL;
-    if (slots && moves && gains && watched) {
+    if (slots && moves && gains && guarded) {
         for (uint32_t b = 0; b < ku->nbinds; b++) {
             const QiKind *kind = &ir->kinds[ir->cells[ku->binds[b].cell].kind];
             slots[b] = (QkSlot) { ku->binds[b].slot, ku->binds[b].role, kind->dimension, kind->scale, { Q_NINF, Q_INF } };
@@ -72,25 +72,27 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
                 for (uint32_t b = 0; b < ku->nbinds && ends[e] != QI_NONE; b++)
                     if (ku->binds[b].cell == ends[e]) at[e] = b;
             moves[t] = (QkRateTransfer) { tr->name, at[0], at[1], at[2], at[3], at[4] };
-            watched[t] = tr->watched;
-            for (uint32_t b = 0; b < ku->nbinds; b++) {
-                bool is = (tr->gain[0] != QI_NONE && ku->binds[b].cell == tr->gain[0]) ||
-                          (tr->gain[1] != QI_NONE && ku->binds[b].cell == tr->gain[1]);
-                for (uint32_t m = 0; m < tr->nmore && !is; m++) is = ku->binds[b].cell == tr->more[m];
-                if (is) gains[ngains++] = b;
-            }
+            guarded[t] = !tr->watched;
             /* the kernel reads the tolerance as a part of one, in units of 10^-9 */
             if (at[1] != QK_NONE) {
                 slots[at[1]].scale = -9;
                 slots[at[1]].valid = (QInterval) { 1, 1000000000 };
             }
         }
-        k = qk_rate_new_gains(slots, ku->nbinds, moves, ku->ntransfers, gains, ngains, watched);
+        for (uint32_t r = 0; r < ku->ngains; r++) {
+            gains[r] = (QkRateGain) { QK_NONE, QK_NONE, ku->gains[r].pair == QI_NONE ? QK_NONE : ku->gains[r].pair, ku->gains[r].back,
+                                      ku->gains[r].shared };
+            for (uint32_t b = 0; b < ku->nbinds; b++) {
+                if (ku->binds[b].cell == ku->gains[r].stock && ku->binds[b].role != QK_IN) gains[r].stock = b;
+                if (ku->gains[r].gain != QI_NONE && ku->binds[b].cell == ku->gains[r].gain && ku->binds[b].role == QK_IN) gains[r].gain = b;
+            }
+        }
+        k = qk_rate_new_gains(slots, ku->nbinds, moves, ku->ntransfers, gains, ku->ngains, guarded);
     }
     free(slots);
     free(moves);
     free(gains);
-    free(watched);
+    free(guarded);
     return k;
 }
 

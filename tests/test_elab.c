@@ -2456,10 +2456,12 @@ void test_gain_from_laws(void)
     gain_is(wall, "wall.heat.gain.source", 20.0 / 10000);
     gain_is(wall, "wall.heat.gain.sink", -20.0 / 40000);
     /* The flow follows the two stocks, and it moves the two. So it has a gain at each stock for the other
-     * stock also: the change of the flow for a change of the other stock by its size (and one joule), divided
-     * by the size of this stock. The sizes make a number in 1/s. */
+     * stock also: the change of the flow for a change of the other stock by its size, divided by the size of
+     * this stock. The sizes make a number in 1/s. The size of a stock is a constant: the power of ten above
+     * its value at the start (ADR 0025 section 3). The kernel takes the root of the product of the two gains,
+     * and the sizes are not in that number: 20 W/K / sqrt(10000 J/K × 40000 J/K) = 0.001 per second. */
     {
-        const double eh = 10000 * 303.15 + 1, ec = 40000 * 293.15 + 1;
+        const double eh = 1e7, ec = 1e8;                    /* above 3031500 J and above 11726000 J */
         gain_is(wall, "wall.heat.gain.sink_1", eh * (20.0 / 10000) / ec);
         gain_is(wall, "wall.heat.gain.source_2", ec * (-20.0 / 40000) / eh);
     }
@@ -2497,10 +2499,11 @@ void test_gain_from_laws(void)
         qi_free(ir);
     }
 
-    /* Which rates the kernel watches for turns (ADR 0024 section 3). The pump follows the level of the tank b,
-     * and its flow goes into the tank a: a loop through the kernels of a and b. A tap with a rate that the
-     * application gives follows no stock. The feeder follows its bunker, and the reserve is a value of the
-     * content, and not a stock that something moves. */
+    /* A loop through three kernels (ADR 0025 section 2). The pump follows the level of the tank b, and its flow
+     * goes into the tank a, which runs into b. The stocks a and b are a pair: each kernel on a gets the gain of
+     * the pump for b, and back the gain of the flow of a at b. No flow is watched. A tap with a rate that the
+     * application gives follows no stock, and it gets the gains of the tank that it fills. The feeder follows
+     * its bunker, and the reserve is a value of the content, and not a stock that something moves. */
     {
         QIr *ir = compile_alone(
             GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
@@ -2527,17 +2530,84 @@ void test_gain_from_laws(void)
         if (ir) {
             char *text = qi_text(ir);
             HAS(text, "    transfer feed: nothing -> a.volume, at the rate pump.pumping, with the tolerance pump.feed.tolerance, "
-                      "watched for turns\n");
-            HAS(text, "    transfer give: nothing -> a.volume, at the rate tap.rate, with the tolerance tap.give.tolerance\n");
+                      "with the gain pump.feed.gain.sink_2\n"
+                      "    stock a.volume: the gain pump.feed.gain.sink.1, shared\n"
+                      "    stock a.volume: the gain pump.feed.gain.sink_2, with b.volume, shared\n"
+                      "    stock a.volume: the gain pump.feed.gain.sink.2, back from b.volume, shared\n");
+            /* the kernel of a moves a and b, and it has the gains of both, also those of the pump and of the leak of b */
+            HAS(text, "    stock a.volume: the gain a.pass.gain.source, shared\n"
+                      "    stock a.volume: the gain a.pass.gain.source.3, with b.volume, shared\n"
+                      "    stock a.volume: the gain a.pass.gain.sink_1, back from b.volume, shared\n"
+                      "    stock b.volume: the gain a.pass.gain.sink_1, with a.volume, shared\n"
+                      "    stock b.volume: the gain a.pass.gain.sink.1, shared\n"
+                      "    stock b.volume: the gain a.pass.gain.source.3, back from a.volume, shared\n");
+            /* The world gives a kernel only the cells of its phenomenon, so a gain of another phenomenon has a copy */
+            HAS(text, "a.pass.gain.source.3 = pump.feed.gain.sink_2\n"
+                      "    law a.pass.gain.source: the gain pump.feed.gain.sink_2, for the stock a.volume\n");
+            HAS(text, "    transfer give: nothing -> a.volume, at the rate tap.rate, with the tolerance tap.give.tolerance\n"
+                      "    stock a.volume: the gain tap.give.gain.sink.1, shared\n");
+            /* the bunker has one kernel, so its stock is not shared */
+            HAS(text, "    stock bunker.coal: the gain bunker.move.gain.source\n");
             HAS(text, "    transfer move: bunker.coal -> nothing, at the rate bunker.fed, with the tolerance bunker.move.tolerance, "
                       "with the gain bunker.move.gain.source\n");
             HAS(text, "with the tolerance a.pass.tolerance, with the gain a.pass.gain.source, with the gain a.pass.gain.sink_1\n");
             free(text);
             for (uint32_t k = 0; k < ir->nkernels; k++)
                 for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++)
-                    CHECK(ir->kernels[k].transfers[t].watched == !strcmp(ir->kernels[k].transfers[t].name, "feed"));
+                    CHECK(!ir->kernels[k].transfers[t].watched);
         }
         qi_free(ir);
+    }
+
+    /* Which rates the kernel watches for turns (ADR 0025 section 4): the compiler cannot tell what they follow.
+     * A heater follows the temperature of a room, and only the kernel of a wall in C moves the energy of that
+     * room with it: the gains do not show a loop through the wall. */
+    {
+        QIr *ir = compile("#Thermostat: #Phenomenon & { room: #ThermalPort, sees: #ThermalPort, target: %temperature,\n"
+                          "  gain: %conductance, power: %energy / %time,\n"
+                          "  law: .power == .gain * (.target - .sees.temperature),\n"
+                          "  heat: #Interaction & { sink: .room.energy, rate: .power, conserved: false } }\n"
+                          "hall: #LumpedRoom & { temperature: 283.15K, capacity: 10000000J/K }\n"
+                          "next: #LumpedRoom & { temperature: 283.15K, capacity: 10000000J/K }\n"
+                          "heater: #Thermostat & { room: hall.west, sees: next.west, target: 293.15K, gain: 20000W/K }\n"
+                          "wall: #ConductiveWall & { hot: hall.west, cold: next.west, conductance: 250W/K }\n", NULL);
+        if (ir) {
+            char *text = qi_text(ir);
+            HAS(text, "with the tolerance heater.heat.tolerance, watched for turns\n    stock hall.energy: no gain\n");
+            free(text);
+        }
+        qi_free(ir);
+    }
+    /* Two rates in one law, and no value says which one the law computes: the law has no direction. Each of
+     * the two flows is watched, and has no gain. */
+    {
+        QIr *ir = compile_alone(GAIN_KINDS "#Tank: #Phenomenon & { volume: %volume, a: %volume / %time, b: %volume / %time,\n"
+                                "  empties: %time, tie: .a + .b == .volume / .empties,\n"
+                                "  one: #Interaction & { source: .volume, rate: .a, conserved: false },\n"
+                                "  two: #Interaction & { source: .volume, rate: .b, conserved: false } }\n"
+                                "tank: #Tank & { volume: 2m^3, empties: 100s }\n");
+        if (ir) {
+            for (uint32_t t = 0; t < ir->kernels[0].ntransfers; t++)
+                CHECK(ir->kernels[0].transfers[t].watched && ir->kernels[0].transfers[t].gain[0] == QI_NONE);
+        }
+        qi_free(ir);
+    }
+    /* A field with no value in the law of a rate is an input (quad-vdp): the law computes the rate, and the
+     * flow has its gain. The same for a field with a range. */
+    {
+        const char *tank = GAIN_KINDS "#Tank: #Phenomenon & { volume: %volume, empties: %time, base: %volume / %time,\n"
+                           "  outflow: %volume / %time, speed: .outflow == .base + .volume / .empties,\n"
+                           "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n";
+        const char *values[] = { "tank: #Tank & { volume: 2m^3, base: 10m^3/s }\n",
+                                 "tank: #Tank & { volume: 2m^3, base: 10m^3/s, empties: >=90s & <=110s }\n" };
+        for (int v = 0; v < 2; v++) {
+            Buf src = { 0 };
+            qf_buf_printf(&src, "%s%s", tank, values[v]);
+            QIr *ir = compile_alone(src.s);
+            if (ir) CHECK(!ir->kernels[0].transfers[0].watched && ir->kernels[0].transfers[0].gain[0] != QI_NONE);
+            qi_free(ir);
+            qf_buf_free(&src);
+        }
     }
 
     /* an inequality computes nothing, so a rate that only an inequality bounds has no gain */
@@ -2554,7 +2624,9 @@ void test_gain_from_laws(void)
                             "tank: #Tank & { volume: 2m^3, empties: 100s }\n");
     if (ir) {
         char *text = qi_text(ir);
-        HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-12 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 1\n");
+        /* the size of the stock for the pass: the power of ten above the 2 m^3 of the start (ADR 0025 section 3) */
+        HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-12 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 10\n");
+        HAS(text, "    stock tank.volume: the gain tank.leak.gain.source\n");
         HAS(text, "    law tank.leak.gain.source: the gain of tank.leak and tank.volume\n");
         HAS(text, "    in leak.gain.source = tank.leak.gain.source\n");
         HAS(text, "  tank.leak.gain.source: narrowed by ");
