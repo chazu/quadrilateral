@@ -770,10 +770,11 @@ void test_rate_loops(void)
 
 /* The scales of the gains of a loop with the sizes of its stocks in them
  * (quad-b26). A gain on i for j has the scale -12 + e_j - e_i, and its value
- * is the gain times 10^(e_j - e_i). The kernel takes the exponents from the
- * scales, so each loop gives the same steps as with the sizes 1. Without
- * that, the large gain of a pair stops at 4 per tick and its partner rounds
- * up to one unit, so the bound is too large where the pair decides it. */
+ * is the gain times 10^(e_j - e_i). The kernel balances the gains by their
+ * values (quad-sab), so each loop gives the same steps as with the sizes 1.
+ * Without that, the large gain of a pair stops at 4 per tick and its partner
+ * rounds up to one unit, so the bound is too large where the pair decides
+ * it. */
 void test_rate_loop_scales(void)
 {
     int64_t v = 0;
@@ -811,6 +812,48 @@ void test_rate_loop_scales(void)
         uint64_t steps = loop_steps_at(e, 6, g, scales, 4, qi_point(litre), 1000, &v);
         CHECK(steps >= 1850 && steps <= 1880);
         CHECK_I64(v, 1000000000);
+    }
+}
+
+/* Scales of the gains that do not have the form c + e_j - e_i (quad-sab).
+ * The kernel balances the gains by their values, so the scales do not
+ * matter. A balance from the scales put one gain above 4 per tick, where it
+ * was cut, and its partner below one unit: a bound too small by 60 to 500
+ * times, and 34 steps where about 2000 are right. */
+void test_rate_loop_balance(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;
+    /* x' = -0.001 x - y and y' = -x - 0.001 y: the eigenvalues are about 1 and -1, and the bound of the sizes is
+     * 1.001 per second. The gains on 0 for 1 and on 1 for 0 have the scale 0, the gains on a stock for itself the
+     * scale -12. The limit is about 0.5 s: 2000 steps for 1000 s */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, true), LOOP(0, 1, 1, 6, true),
+                                 RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(1000000000), qi_point(1), qi_point(1), qi_point(1000000000) };
+        const int scales[] = { -12, 0, 0, -12 };
+        uint64_t steps = loop_steps_at(e, 6, g, scales, 4, qi_point(litre), 1000, &v);
+        CHECK(steps >= 1900 && steps <= 2200);
+        CHECK_I64(v, 1000000000);
+    }
+    /* a pair with no gain on its own stock, with the scales 3 and -27 and the values 10^12 and 10^-12 per second */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 1, 3, true), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(1000000000), qi_point(1000000000000000) };
+        const int scales[] = { 3, -27 };
+        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, qi_point(litre), 1000, &v);
+        CHECK(steps >= 1900 && steps <= 2200);
+    }
+    /* A damped swing with a gain of 9 × 10^6 per second and its partner of 1.1 × 10^-7 per second. Balanced, the
+     * two cross gains are about 1 per second each: the eigenvalues are -0.1 ± 0.995i, and the rule of the swing
+     * gives 0.1 s. A gain that is cut at 4 per tick makes D 2.25 times too small, and the swing grows. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                                 RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(1), qi_point(11), qi_point(9000000), qi_point(1) };
+        const int scales[] = { -1, -8, 0, -1 };
+        uint64_t steps = loop_steps_at(e, 6, g, scales, 4, qi_point(litre), 100, &v);
+        CHECK(steps >= 1000 && steps <= 1030);                             /* 100 s in steps of 0.1 s */
     }
 }
 

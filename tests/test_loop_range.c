@@ -251,3 +251,44 @@ void test_loop_range_of_a_ring(void)
     }
     qi_free(ir);
 }
+
+/* A damped swing of two stocks with a gain of 9 × 10^6 per second (quad-sab).
+ * x0' = -0.1 x0 - 1.1 × 10^-7 x1 and x1' = 9 × 10^6 x0 - 0.1 x1, with the
+ * eigenvalues -0.1 ± 0.995i. The kernel cut the large gain at 4 per tick, so
+ * D was 2.25 times too small, and x1 grew to -4.76 × 10^8 m^3 at 400 s. Now
+ * the swing dies: x1 is within 0.02 m^3 of 0 at 400 s. Explicit steps at the
+ * second limit damp the swing at about half of its true rate, so x1 is 27
+ * m^3 at 200 s, where the exact value is -0.025 m^3 (ADR 0025, open
+ * points). */
+void test_loop_range_of_a_cut_gain(void)
+{
+    QIr *ir = compile("%c0_0: { dimension: \"s^-1\", scale: -1 }\n%c0_1: { dimension: \"s^-1\", scale: -8 }\n"
+                      "%c1_0: { dimension: \"s^-1\", scale: 0 }\n%c1_1: { dimension: \"s^-1\", scale: -1 }\n"
+                      "%r0: { dimension: \"m^3 s^-1\", scale: -6 }\n%r1: { dimension: \"m^3 s^-1\", scale: -3 }\n"
+                      "%q0: { dimension: \"m^3\", scale: -6, conserved: true }\n"
+                      "%q1: { dimension: \"m^3\", scale: -3, conserved: true }\n"
+                      "#Sys: #Phenomenon & {\n"
+                      "    x0: %q0, a0_0: %c0_0, a0_1: %c0_1, r0: %r0, b0: %r0\n"
+                      "    g0: #Interaction & { source: .x0, rate: .b0, conserved: false }\n"
+                      "    law0: .r0 == .b0 + .a0_0 * .x0 + .a0_1 * .x1\n"
+                      "    f0: #Interaction & { sink: .x0, rate: .r0, conserved: false }\n"
+                      "    x1: %q1, a1_0: %c1_0, a1_1: %c1_1, r1: %r1, b1: %r1\n"
+                      "    g1: #Interaction & { source: .x1, rate: .b1, conserved: false }\n"
+                      "    law1: .r1 == .b1 + .a1_0 * .x0 + .a1_1 * .x1\n"
+                      "    f1: #Interaction & { sink: .x1, rate: .r1, conserved: false }\n"
+                      "}\n"
+                      "s: #Sys & { x0: 1m^3, b0: 1000m^3/s, a0_0: -0.1Hz, a0_1: -0.00000011Hz, x1: 9000000m^3,\n"
+                      "  b1: 1000000000000m^3/s, a1_0: 9000000Hz, a1_1: -0.1Hz }\n");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        for (int t = 25; t <= 400; t += 25) {
+            OK(qw_run(w, ticks(ir, t)));
+            if (t >= 350) CHECK(fabs(value(ir, w, "s.x1")) <= 0.1);
+        }
+        CHECK(fabs(value(ir, w, "s.x1")) <= 0.02);
+        CHECK(qw_boundaries(w) < 6000);                            /* about 4000: 400 s in steps of 0.1 s */
+        qw_free(w);
+    }
+    qi_free(ir);
+}

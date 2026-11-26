@@ -147,22 +147,22 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * the stock by at most a half of its size, or by one quantum for an empty
  * stock: the step is at most that amount divided by the size of the net
  * flow. The rule holds also while a gain of the loop has no bound. The
- * value and the net flow have the scales of their slots, and no exponent of
- * a stock: the exponents below are only for the gains.
+ * value and the net flow have the scales of their slots, and the balance
+ * below does not touch them: it is only for the gains.
  *
- * The scales of the gains of a loop can contain the sizes of its stocks: a
- * gain on the stock i for the stock j can have the scale c + e_j - e_i, for
- * a constant c and an exponent e for each stock. The compiler gives such
- * scales (the sizes of ADR 0025 section 5). The kernel takes the exponents
- * from the scales of the gains, and it removes them before it adds. That
- * does not change the eigenvalues, so the scales of the gains of a loop can
- * differ by any ratio of the sizes. c is the scale of a gain with row =
- * column, or the mean of the scales if the loop has none.
+ * Each gain slot can have its own scale, and the gains of a loop can differ
+ * by many powers of ten: the compiler puts the sizes of the stocks in them
+ * (ADR 0025 section 5). At each predict the kernel reads each gain with the
+ * scale of its slot, and it balances the gains of the loop by their values:
+ * it takes an exponent for each stock so that the gains of each stock for
+ * other stocks and of other stocks for it are of like size. That scales the
+ * matrix as D^-1 M D, so the bound, the trace and the determinant do not
+ * change.
  *
- * In the arithmetic of the kernel a gain is then in units of 10^-18 per tick,
- * and a sum stops at 4 per tick. The step is one tick then. A gain that is
- * too large or too small for these units makes the bound larger, and never
- * smaller. */
+ * Then the kernel adds in units of 10^-18 per tick. A gain below one unit
+ * counts as one unit. A gain that is above 4 per tick after the balance
+ * gives the loop a step of one tick. A sum stops at 4 per tick, and the step
+ * is one tick then. No path makes a gain smaller than it is. */
 enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET };
 
 typedef struct {
