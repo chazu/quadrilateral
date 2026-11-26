@@ -116,7 +116,8 @@ typedef enum {
 /* A propagator: cell[0] = cell[1] op cell[2]. For QI_EQUAL, cell[0] =
  * cell[1]: two quantities, or two set cells of one enumeration. For
  * QI_LESS_EQUAL and QI_LESS, cell[0] <= cell[1] or cell[0] < cell[1]. It
- * narrows every cell that it names, in every direction. One law can give
+ * narrows every cell that it names, in every direction, unless it is one way
+ * (see `oneway`). One law can give
  * several propagators, with derived cells between them. */
 /* A law of a model works only while the model is active (ADR 0021): `mphen`
  * and `model` name that model. A law that reads through a port of the active
@@ -133,6 +134,8 @@ typedef struct {
     int         line, col;
     QInterval   range;       /* QI_IN_RANGE */
     uint64_t    mask;        /* QI_IN_SET */
+    bool        oneway;      /* it computes cell[0] from cell[1] and cell[2], and never narrows cell[1] or cell[2].
+                              * Only QI_EQUAL and + - * /. A gain of a stock has such propagators (ADR 0025) */
 } QiProp;
 
 /* The cell of a slot. A slot can go through a port of the active model of a
@@ -233,7 +236,7 @@ typedef struct {
 /* One edge of the dependency graph: a propagator or a kernel uses a cell. */
 typedef enum {
     QI_NARROWS,              /* a propagator reads the cell and can narrow it */
-    QI_READS,                /* a kernel reads the cell */
+    QI_READS,                /* a kernel reads the cell, or a one-way propagator reads it and does not narrow it */
     QI_WRITES,               /* a kernel writes the cell at a boundary */
     QI_TRANSFERS,            /* a kernel moves a stock out of or into the cell */
 } QiUse;

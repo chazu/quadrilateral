@@ -1219,8 +1219,18 @@ static void emit(Law *l, QiOp op, uint32_t z, uint32_t a, uint32_t b)
 {
     Elab *e = l->e;
     QiProp p = { l->phen, l->own == QI_NONE ? QI_NONE : l->phen, l->own, op, { z, a, b }, keep(e, l->name), keep(e, l->law),
-                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0 };
+                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false };
     VEC_PUSH(e->props, p);
+}
+
+/* A one-way propagator: it computes z from a and b, and it never narrows a or
+ * b. The gain pass makes only such propagators. A gain is a value that the
+ * laws do not state, so it must not narrow a cell of the content, and it must
+ * not stop a run with a contradiction (quad-z4e). */
+static void emit_one_way(Law *l, QiOp op, uint32_t z, uint32_t a, uint32_t b)
+{
+    emit(l, op, z, a, b);
+    l->e->props.v[l->e->props.n - 1].oneway = true;
 }
 
 /* A copy of a cell that depends on the active model of the phenomenon
@@ -1242,7 +1252,7 @@ static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t m
             return QI_NONE;
         }
         QiProp p = { l->phen, mphen, m, QI_EQUAL, { z, mcells[m], QI_NONE }, keep(e, l->name), keep(e, l->law),
-                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0 };
+                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false };
         VEC_PUSH(e->props, p);
     }
     return z;
@@ -2617,7 +2627,14 @@ static void phen_maps(Elab *e, uint32_t phen)
  *     z = a / b      rel(z) = (rel(a) - z × rel(b)) / b
  *
  * A law is a relation, so the pass first finds which cell each propagator
- * computes, and it uses each rule in that direction. */
+ * computes, and it uses each rule in that direction.
+ *
+ * Each propagator that the pass makes is one way (emit_one_way): it computes
+ * its result from its inputs only. A relation z = x / y holds as x = z × y,
+ * and it cannot hold for a constant x that is not zero and a stock y at zero
+ * (quad-z4e). A relation could also narrow a cell of the content. A quotient
+ * by a range with zero in it gives a gain with no bound, and the kernel then
+ * watches the flows on that stock. */
 
 /* rel of a cell: nothing (the cell does not follow the stock), the value of
  * a cell, or unknown (the compiler cannot tell). */
@@ -2660,7 +2677,7 @@ static uint32_t gain_arith(Gain *g, QiOp op, uint32_t a, uint32_t b)
     inner_scale(e, op, &t);
     if (!fits(&t, &ta, &tb, op, &why)) return QI_NONE;
     uint32_t z = inner(&g->l, &t, qi_top());
-    if (z != QI_NONE) emit(&g->l, op, z, a, b);
+    if (z != QI_NONE) emit_one_way(&g->l, op, z, a, b);
     return z;
 }
 
@@ -3362,7 +3379,7 @@ static void gains(Elab *e)
                     VEC_PUSH(e->start, qi_top());
                     u64map_put(&e->paths, (uint64_t) (uintptr_t) path, e->cells.n);
                     uint32_t gain = (uint32_t) e->cells.n - 1;
-                    emit(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
+                    emit_one_way(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
                     if (at == j) own[i] = gain;
                     else more[nmore++] = gain;
                     GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain };
@@ -3463,7 +3480,7 @@ static void gains(Elab *e)
                     QType qt = e->ctypes.v[far];
                     copy = inner(&law, &qt, qi_top());
                     if (copy != QI_NONE) {
-                        emit(&law, QI_EQUAL, copy, far, QI_NONE);
+                        emit_one_way(&law, QI_EQUAL, copy, far, QI_NONE);
                         VEC_PUSH(copies, far);
                         VEC_PUSH(copies, copy);
                     }
@@ -3753,6 +3770,7 @@ static int cmp_prop(const void *a, const void *b)
         if (x->cell[i] != y->cell[i]) return x->cell[i] < y->cell[i] ? -1 : 1;
     if (x->mphen != y->mphen) return x->mphen < y->mphen ? -1 : 1;
     if (x->model != y->model) return x->model < y->model ? -1 : 1;
+    if (x->oneway != y->oneway) return x->oneway ? 1 : -1;
     return 0;
 }
 
@@ -3900,7 +3918,7 @@ static QIr *finish(Elab *e)
     /* the dependency graph */
     DepVec deps = { 0 };
     for (uint32_t i = 0; i < ir->nprops; i++)
-        for (int k = 0; k < 3; k++) add_dep(&deps, ir->props[i].cell[k], false, i, QI_NARROWS);
+        for (int k = 0; k < 3; k++) add_dep(&deps, ir->props[i].cell[k], false, i, k && ir->props[i].oneway ? QI_READS : QI_NARROWS);
     for (uint32_t i = 0; i < ir->nkernels; i++) {
         const QiKernelUse *ku = &ir->kernels[i];
         /* a slot behind a port of the active model uses the cell of each model */

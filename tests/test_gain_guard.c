@@ -1,0 +1,255 @@
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "quad/ir.h"
+#include "quad/network.h"
+#include "quad/world.h"
+#include "test.h"
+
+/* The guards of a flow (ADR 0025): the propagators of the gain pass are one
+ * way (quad-z4e), and a rate that only inequalities bound is watched
+ * (quad-phs). */
+
+#define OK(x) CHECK((x) == QW_OK)
+
+#define HAS(text, part)                                                                \
+    do {                                                                               \
+        const char *t_ = (text), *p_ = (part);                                         \
+        t_checks++;                                                                    \
+        if (!strstr(t_, p_)) {                                                         \
+            t_failures++;                                                              \
+            fprintf(stderr, "%s:%d:\n  got    %s\n  wanted a text with %s\n", __FILE__, __LINE__, t_, p_); \
+        }                                                                              \
+    } while (0)
+
+static QIr *compile(const char *text)
+{
+    const char *name = "guard.quad";
+    char *diag = NULL;
+    QIr *ir = qi_compile(&name, &text, 1, NULL, &diag);
+    CHECK(ir != NULL);
+    if (!ir) fprintf(stderr, "%s", diag);
+    free(diag);
+    return ir;
+}
+
+static QWorld *build(const QIr *ir)
+{
+    QWorld *w = NULL;
+    char *error = NULL;
+    QwStatus s = qi_instantiate(ir, 1, NULL, &w, &error);
+    CHECK(s == QW_OK && w != NULL);
+    if (error) fprintf(stderr, "  %s\n", error);
+    free(error);
+    return w;
+}
+
+/* Seconds in ticks of the world of `ir`. */
+static int64_t ticks(const QIr *ir, int64_t seconds)
+{
+    int64_t t = seconds;
+    for (int k = ir->tick_scale; k < 0; k++) t *= 10;
+    return t;
+}
+
+/* A value in quanta of 10^-9, as a number. */
+static double nano(QWorld *w, const char *path)
+{
+    QInterval v = qw_get(w, path);
+    return (double) v.lo * 1e-9;
+}
+
+/* True if got is within `part` of want. */
+static bool near(double got, double want, double part)
+{
+    bool ok = fabs(got - want) <= part * fabs(want);
+    if (!ok) fprintf(stderr, "  %.9g, and the exact value is %.9g\n", got, want);
+    return ok;
+}
+
+/* A tank with water and salt. Brine comes in, and the outflow takes salt at
+ * the strength of the tank. The strength is salt / water, so a gain of the
+ * wash divides by the water. */
+#define SALT(water, inflow)                                                                         \
+    "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"                                 \
+    "%mass:   { dimension: \"kg\", scale: -9, conserved: true }\n"                                  \
+    "%conc:   { dimension: \"kg/m^3\", scale: -9 }\n"                                               \
+    "#Tank: #Phenomenon & {\n"                                                                      \
+    "    water: %volume, salt: %mass\n"                                                             \
+    "    empties: %time\n"                                                                          \
+    "    inflow: %volume / %time, brine: %conc\n"                                                   \
+    "    saltin: %mass / %time\n"                                                                   \
+    "    feed: .saltin == .brine * .inflow\n"                                                       \
+    "    outflow: %volume / %time\n"                                                                \
+    "    speed: .outflow == .water / .empties\n"                                                    \
+    "    strength: %conc\n"                                                                         \
+    "    mix: .strength == .salt / .water\n"                                                        \
+    "    saltout: %mass / %time\n"                                                                  \
+    "    carry: .saltout == .strength * .outflow\n"                                                 \
+    "    tap:   #Interaction & { sink: .water, rate: .inflow, conserved: false }\n"                 \
+    "    leak:  #Interaction & { source: .water, rate: .outflow, conserved: false }\n"              \
+    "    dose:  #Interaction & { sink: .salt, rate: .saltin, conserved: false }\n"                  \
+    "    wash:  #Interaction & { source: .salt, rate: .saltout, conserved: false }\n"               \
+    "}\n"                                                                                           \
+    "tank: #Tank & { water: " water ", salt: 0kg, empties: 100s, inflow: " inflow ", brine: 30kg/m^3 }\n"
+
+/* quad-z4e. The tank is empty at the start, so the gain of the wash divides
+ * by a water of 0 m^3. As a relation, the quotient z = x / y is x = z × y,
+ * with a constant x that is not zero: it cannot hold, and the run stopped at
+ * 0 s. A one-way propagator gives a gain with no bound there, and the kernel
+ * watches the flows on the salt. The exact values: water = 0.2 (1 - e^(-t/100))
+ * and salt = 6 (1 - e^(-t/100)), so the strength is 30 kg/m^3. */
+void test_gain_divides_by_an_empty_stock(void)
+{
+    QIr *ir = compile(SALT("0m^3", "0.002m^3/s"));
+    if (!ir) return;
+    /* each propagator of the gain pass is one way, and the text of the IR shows it */
+    uint32_t oneway = 0;
+    for (uint32_t i = 0; i < ir->nprops; i++) {
+        const bool gain = strstr(ir->props[i].name, ".gain.") != NULL;
+        CHECK(ir->props[i].oneway == gain);
+        oneway += ir->props[i].oneway;
+    }
+    CHECK(oneway > 0);
+    char *text = qi_text(ir);
+    HAS(text, ", one way: tank.wash.gain.source.2 = tank.wash.gain.source.1 / tank.water\n");
+    HAS(text, "  tank.water: narrowed by P4, P5; read by P8, K0; transferred by K0\n");
+    free(text);
+    QWorld *w = build(ir);
+    if (w) {
+        /* at the start, the size of the salt divided by the water has no bound */
+        OK(qw_run(w, 0));
+        QInterval over = qw_get(w, "tank.wash.gain.source.2");
+        CHECK(over.lo == Q_NINF && over.hi == Q_INF);
+        QInterval gain;
+        for (int64_t t = 100; t <= 1000; t += 100) {
+            OK(qw_run(w, ticks(ir, t)));
+            const double part = 1 - exp(-(double) t / 100);
+            CHECK(near(nano(w, "tank.water"), 0.2 * part, 0.01));
+            CHECK(near(nano(w, "tank.salt"), 6 * part, 0.01));
+            QInterval s = qw_get(w, "tank.strength");
+            CHECK(s.lo > 29700000000 && s.hi < 30300000000);
+        }
+        /* with water in the tank, the gain of the wash has a bound: 1 / 100 s */
+        gain = qw_get(w, "tank.wash.gain.source");
+        CHECK(gain.lo > 9900000000 && gain.hi < 10100000000);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* quad-z4e, the second input. The tank drains, and the water comes to 0 m^3
+ * at about 2000 s. The run stopped there. Now it goes on, and the water stays
+ * at 0 m^3. The exact water is 0.1 e^(-t/100). */
+void test_gain_after_a_stock_runs_empty(void)
+{
+    QIr *ir = compile(SALT("0.1m^3", "0m^3/s"));
+    if (!ir) return;
+    QWorld *w = build(ir), *again = build(ir);
+    if (w && again) {
+        OK(qw_run(w, ticks(ir, 100)));
+        CHECK(near(nano(w, "tank.water"), 0.1 * exp(-1.0), 0.01));
+        OK(qw_run(again, ticks(ir, 100)));
+        for (int64_t t = 200; t <= 4000; t += 200) {
+            OK(qw_run(w, ticks(ir, t)));
+            OK(qw_run(again, ticks(ir, t)));
+            /* within 1 % of the water at the start */
+            CHECK(fabs(nano(w, "tank.water") - 0.1 * exp(-(double) t / 100)) < 0.001);
+            CHECK_I64(qw_get(w, "tank.salt").lo, 0);
+        }
+        CHECK_I64(qw_get(w, "tank.water").lo, 0);
+        /* two worlds with the same calls have the same hash */
+        CHECK(qw_hash(w) == qw_hash(again));
+    }
+    qw_free(w);
+    qw_free(again);
+    qi_free(ir);
+}
+
+/* `quad check` says ok for a content when the laws hold at the start. The
+ * gains are not laws of the content, and they cannot stop a run: so a
+ * content that compiles also starts. Each content here compiles, and its
+ * world runs its first epoch with no contradiction. */
+void test_gain_cannot_stop_the_start(void)
+{
+    static const char *const contents[] = {
+        SALT("0m^3", "0.002m^3/s"),
+        SALT("0m^3", "0m^3/s"),
+        SALT("0.1m^3", "0m^3/s"),
+        /* a stock below zero, in the denominator of a gain */
+        SALT("-0.1m^3", "0.002m^3/s"),
+    };
+    for (size_t i = 0; i < sizeof contents / sizeof *contents; i++) {
+        QIr *ir = compile(contents[i]);
+        if (!ir) continue;
+        QWorld *w = build(ir);
+        if (w) {
+            OK(qw_run(w, 0));
+            CHECK(!qn_contradicted(qw_net(w), NULL));
+            OK(qw_run(w, ticks(ir, 10)));
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* A gain must never narrow a cell of the content. Here the strength is
+ * k × salt / water, with a range for k. The gain of the wash is
+ * (k × size) / water. As relations, the quotient by a water of 0 m^3 made
+ * k × size zero, and that made k zero: the field lost its range. */
+void test_gain_keeps_a_range_of_the_content(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "%mass:   { dimension: \"kg\", scale: -9, conserved: true }\n"
+                      "%conc:   { dimension: \"kg/m^3\", scale: -9 }\n"
+                      "#Tank: #Phenomenon & {\n"
+                      "    water: %volume, salt: %mass, empties: %time, k: %ratio\n"
+                      "    inflow: %volume / %time, brine: %conc, saltin: %mass / %time\n"
+                      "    feed: .saltin == .brine * .inflow\n"
+                      "    outflow: %volume / %time, speed: .outflow == .water / .empties\n"
+                      "    strength: %conc, mix: .strength == .k * .salt / .water\n"
+                      "    saltout: %mass / %time, carry: .saltout == .strength * .outflow\n"
+                      "    tap:   #Interaction & { sink: .water, rate: .inflow, conserved: false }\n"
+                      "    leak:  #Interaction & { source: .water, rate: .outflow, conserved: false }\n"
+                      "    dose:  #Interaction & { sink: .salt, rate: .saltin, conserved: false }\n"
+                      "    wash:  #Interaction & { source: .salt, rate: .saltout, conserved: false }\n"
+                      "}\n"
+                      "tank: #Tank & { water: 0m^3, salt: 0kg, empties: 100s, k: >=0 & <=2, inflow: 0m^3/s, brine: 30kg/m^3 }\n");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        for (int64_t t = 0; t <= 20; t += 10) {
+            OK(qw_run(w, ticks(ir, t)));
+            QInterval k = qw_get(w, "tank.k");
+            CHECK(k.lo == 0 && k.hi == 2000000000);
+        }
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* A snapshot and its restore work with one-way propagators, and the world
+ * after the restore runs as the world that did not stop. */
+void test_gain_snapshot_with_one_way_propagators(void)
+{
+    QIr *ir = compile(SALT("0m^3", "0.002m^3/s"));
+    if (!ir) return;
+    QWorld *first = build(ir), *second = build(ir);
+    if (first && second) {
+        OK(qw_run(first, ticks(ir, 300)));
+        void *snap = NULL;
+        size_t len = 0;
+        OK(qw_snapshot(first, &snap, &len));
+        OK(qw_restore(second, snap, len));
+        CHECK(qw_hash(second) == qw_hash(first));
+        OK(qw_run(first, ticks(ir, 600)));
+        OK(qw_run(second, ticks(ir, 600)));
+        CHECK(qw_hash(second) == qw_hash(first));
+        CHECK_I64(qw_get(second, "tank.salt").lo, qw_get(first, "tank.salt").lo);
+        free(snap);
+    }
+    qw_free(first);
+    qw_free(second);
+    qi_free(ir);
+}

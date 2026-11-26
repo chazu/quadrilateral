@@ -2492,8 +2492,8 @@ void test_gain_from_laws(void)
         QIr *ir = compile_alone(two);
         if (ir) {
             char *text = qi_text(ir);
-            HAS(text, ", in the model t.fast: t.fast.leak.gain.source = ");
-            HAS(text, ", in the model t.slow: t.slow.leak.gain.source = ");
+            HAS(text, ", in the model t.fast, one way: t.fast.leak.gain.source = ");
+            HAS(text, ", in the model t.slow, one way: t.slow.leak.gain.source = ");
             free(text);
         }
         qi_free(ir);

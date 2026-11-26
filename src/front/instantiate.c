@@ -99,6 +99,17 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
 /* Adds the propagator of the IR to a network. set: cell[0] is a set cell. */
 QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QStatus *q)
 {
+    if (p->oneway) {
+        /* it computes z only (ADR 0025): never a relation, and never a contradiction */
+        switch (p->op) {
+        case QI_EQUAL:      return set ? QN_EDOMAIN : qn_compute(net, QN_COPY, z, x, x, q);
+        case QI_SUM:        return qn_compute(net, QN_ADD, z, x, y, q);
+        case QI_DIFFERENCE: return qn_compute(net, QN_SUBTRACT, z, x, y, q);
+        case QI_PRODUCT:    return qn_compute(net, QN_MULTIPLY, z, x, y, q);
+        case QI_QUOTIENT:   return qn_compute(net, QN_DIVIDE, z, x, y, q);
+        default:            return QN_EVALUE;
+        }
+    }
     switch (p->op) {
     case QI_EQUAL:      return set ? qn_set_equal(net, z, x) : qn_equal(net, z, x, q);
     case QI_SUM:        return qn_sum(net, z, x, y, q);
