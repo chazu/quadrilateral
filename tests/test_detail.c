@@ -3533,3 +3533,39 @@ void test_size_rule_snapshot_in_the_stall(void)
     }
     qi_free(ir);
 }
+
+/* quad-39y: only inequalities bound the rate of the leak, and the upper bound follows the volume:
+ * 0 <= outflow <= most * volume / (volume + half). The rate has no gain, so the stock had no size rule, and
+ * the tank went to -2.0 m^3 with stops of 50 s and 600 s. The walk back from the bounds of the rate meets the
+ * volume: the flow gets a gain with no bound, it is still watched, and the owner keeps the size rule for the
+ * volume. Never below 0 at stops of 7 s, 50 s and 600 s. */
+void test_size_rule_for_a_rate_from_bounds(void)
+{
+    static const char *const content =
+        VOLUME "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time, z: %volume / %time,\n"
+        "  outflow: %volume / %time, lo: .outflow >= .z, hi: .outflow <= .most * .volume / (.volume + .half),\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s, z: 0m^3/s }\n";
+    QIr *ir = compile(content);
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance tank.leak.tolerance, "
+              "watched for turns\n"
+              "    loop 0: row tank.volume, column tank.volume, the gain tank.leak.gain.source, minus\n");
+    HAS(text, "    loop 0: the value of tank.volume, tank.volume\n"
+              "    loop 0: the net flow on tank.volume, tank.outflow\n");
+    HAS(text, "  inner tank.leak.gain.source: ");
+    CHECK(!strstr(text, ": tank.leak.gain.source ="));                 /* no propagator computes the gain */
+    free(text);
+    static const int every[3] = { 7, 50, 600 };
+    for (int c = 0; c < 3; c++) {
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = every[c]; t <= 600; t += every[c]) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= 0);
+            }
+        qw_free(w);
+    }
+    qi_free(ir);
+}
