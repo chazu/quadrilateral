@@ -3339,6 +3339,38 @@ void test_rate_range_around_zero(void)
     }
 }
 
+/* quad-eso: a real range with zero at one end. Two inequalities give the leak the range [0, V / 100 s], and
+ * the tap gives 0.01 m^3/s: the balance is 2 m^3. The rule of the rounding took each change of that range as
+ * no change, so the step doubled, and with stops of 500 s the tank was between 1.817 and 2.122 m^3. With no
+ * tap the tank empties: 2.09e-7 m^3 after 3000 s on 92b9d7f, never below 0. */
+void test_rate_range_with_zero_at_one_end(void)
+{
+    static const char *const content =
+        "#Tank: #Phenomenon & { volume: %volume, empties: %time, inflow: %volume / %time, outflow: %volume / %time,\n"
+        "  z: %volume / %time, lo: .outflow >= .z, hi: .outflow <= .volume / .empties,\n"
+        "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+        "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 1m^3, empties: 100s, z: 0m^3/s, inflow: ";
+    static const char *const inflow[2] = { "0.01m^3/s", "0m^3/s" };
+    for (int c = 0; c < 2; c++) {
+        char text[2000];
+        snprintf(text, sizeof text, "%s%s%s }\n", VOLUME, content, inflow[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = 500; t <= 3000; t += 500) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                const int64_t v = stock(w, "tank.volume");
+                if (c == 0 && t >= 2000) CHECK(v >= 1999000000 && v <= 2001000000);     /* 2 m^3 within 1e-3 */
+                if (c == 1) CHECK(v >= 0);
+                if (c == 1 && t == 3000) CHECK(v <= 1209);                              /* 2.09e-7 m^3 within 1e-6 */
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
 /* quad-1lf: two reactions with one ratio cell. The rates of a loop had one entry for each ratio cell, so the
  * second reaction had none, and with a rate of 0 for the first one the loop did not move for the kernel. The
  * wood went to -2.0 kg. Now each pair of a rate and a ratio has an entry. Never below 0 at stops of 7 s, 50 s

@@ -38,8 +38,8 @@ typedef struct {
     LoopGain       *lgains;     /* the gains of the loops, in the order of the loops */
     uint32_t        nlgains;
     uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
-    Size           *sizes;
-    Mine           *mines;      /* the transfers of the kernel on the stocks of the size rules, in their order */      /* the size rules of the loops, in the order of the loops */
+    Size           *sizes;      /* the size rules of the loops, in the order of the loops */
+    Mine           *mines;      /* the transfers of the kernel on the stocks of the size rules, in their order */
     uint32_t       *ltols;      /* the tolerance slots of the loops, in the order of the loops */
     uint32_t        most;       /* the largest count of stocks of a loop */
     uint32_t       *at0, *at;   /* the gains of each stock of each loop (see Loop) */
@@ -165,13 +165,6 @@ static QkResult too_large(QkInstance *inst, QkCall *call, uint32_t t)
 
 static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
-/* True if the rate of the transfer t is `r` now and the kernel saw `old`, and
- * the change is only the rounding of the rate around zero: the range of the
- * rate has zero in it, and the change is not larger than the width of that
- * range. Near an empty tank the rounding of an inner value can give the rate
- * of a leak the range [-10^-9, 0] m^3/s on one side of zero and [0, 10^-9]
- * on the other. Its middle then turns its sign at each step. As a real
- * change, that turn made each step one tick, with no end (quad-nlg). */
 /* True if one tick at a flow of m × 10^e quanta of the stock for each tick
  * moves one quantum of the stock at least */
 static bool tick_moves(km_i128 m, int e)
@@ -202,15 +195,29 @@ static bool stall_state(km_i128 lo, km_i128 hi, int e)
     return tick_moves(km_abs(lo) > km_abs(hi) ? km_abs(lo) : km_abs(hi), e);
 }
 
+static int sign_of(km_i128 v) { return v > 0 ? 1 : v < 0 ? -1 : 0; }
+
+/* True if the middle of a range turned its sign from `old` to `now`. Zero has
+ * no sign. In the stall the stock jumps over zero, so the middle of its flows
+ * turns at each look. In a real range with zero at one end the middle keeps
+ * its sign while the stock keeps its sign (quad-eso). */
+static bool turned(km_i128 now, km_i128 old) { return sign_of(now) * sign_of(old) < 0; }
+
 /* True if the change from `old` to `r` of the flow of the transfer t is no
- * change: in the state of the stall (see stall_state), a change that is not
- * wider than the range is the turn of its middle around zero. As a real
- * change, that turn made each step one tick, with no end (quad-nlg). In each
- * other state each change counts. The kernel needs only the scale of the
- * stock for this, so a kernel with a LINK stock has it also. */
+ * change: in the state of the stall (see stall_state), a change that turns
+ * the sign of the middle (see turned) and that is not wider than the range is
+ * the turn of its middle around zero. As a real change, that turn made each
+ * step one tick, with no end (quad-nlg). In each other state each change
+ * counts: hunt7/oneside.quad has the real range [0, V / 100 s] from two
+ * inequalities, and without the turn each of its changes was no change and
+ * the step doubled (quad-eso). The reference `old` is the flow that the kernel
+ * kept, and a change that is no change does not replace it. The kernel needs
+ * only the scale of the stock for this, so a kernel with a LINK stock has it
+ * also. */
 static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int64_t old, int shift)
 {
     const Gen *g = inst->g;
+    if (!turned(r, old)) return false;
     const QInterval v = inst->host->read(call, g->uses[t].rate);
     if (v.lo == Q_NINF || v.hi == Q_INF) return false;
     km_i128 lo = v.lo, hi = v.hi;
