@@ -3073,6 +3073,7 @@ static void gain_rank(GPass *g)
             uint32_t c = QI_NONE;
             for (int k = 0; k < 3; k++)
                 if (p->cell[k] != QI_NONE && !have[p->cell[k]]) c = p->cell[k];
+            if (c == QI_NONE) continue;                      /* no open cell: the count of open places is wrong */
             g->comp[c] = i;
             g->rank[c] = next++;
             have[c] = 1;
@@ -3090,7 +3091,11 @@ static void gain_rank(GPass *g)
                 if (c == QI_NONE || have[c] || use0[c + 1] - use0[c] != 1 || g->fixed[c]) continue;
                 g->known[c] = have[c] = 1;
                 again = true;
-                if (--open[i] == 1) heap_push(&ready, (pass << 32) | (uint64_t) i);
+                /* each place of the cell is no longer open: here one place, in the propagator i. The loop over
+                 * the places keeps the counts right also for a rule that takes a cell of more laws (E13 of a
+                 * hunt crashed with a count that was one too large) */
+                for (uint32_t u = use0[c]; u < use0[c + 1]; u++)
+                    if (--open[uses[u]] == 1) heap_push(&ready, (pass << 32) | (uint64_t) uses[u]);
             }
         }
     }

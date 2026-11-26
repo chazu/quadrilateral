@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "quad/ir.h"
+#include "quad/kernels.h"
 #include "quad/network.h"
 #include "quad/world.h"
 #include "test.h"
@@ -516,4 +517,151 @@ void test_gain_size_of_a_stock_below_zero(void)
         free(text);
         qi_free(ir);
     }
+}
+
+/* --- defects that a third hunt planted, and that no test found (quad-tdz) ------------------------------- */
+
+/* Two planted defects have no test, because no content reaches their code:
+ *
+ * - E3: gain_reads gives 2 for a reader with no model and an owner of a model
+ *   of the same phenomenon. A phenomenon with models has no kernel of its
+ *   own (the errors "a phenomenon with models has no kernel of its own" in
+ *   elab.c), so that reader does not exist.
+ * - E17: the owner watches its flows when it cannot make a copy. The copy
+ *   needs the name of a transfer of the owner on the loop, and each transfer
+ *   of native.rate has one (elab.c, the transfers of interactions with a
+ *   rate). The other cause, a field with the path of the copy, is an error
+ *   of the compile, so no IR comes out. */
+
+/* A tank with a leak of volume / empties and a law `limit` of the caller. */
+#define LIMITED(fields, limit, values)                                                                     \
+    "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"                                         \
+    "#Tank: #Phenomenon & {\n"                                                                              \
+    "    volume: %volume, empties: %time, inflow: %volume / %time, most: %volume / %time, outflow: %volume / %time\n" \
+    "    " fields "\n"                                                                                      \
+    "    speed: .outflow == .volume / .empties\n"                                                           \
+    "    " limit "\n"                                                                                       \
+    "    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }\n"                         \
+    "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"                      \
+    "}\n"                                                                                                   \
+    "tank: #Tank & { volume: 0.1m^3, empties: 100s, inflow: 0.002m^3/s, most: 1m^3/s" values " }\n"
+
+static void leak_is_watched(const char *content)
+{
+    QIr *ir = compile(content);
+    if (!ir) return;
+    const QiTransfer *leak = transfer(ir, "leak");
+    CHECK(leak && leak->watched);
+    qi_free(ir);
+}
+
+/* E10. A condition that tests two cells that are not constants bounds the
+ * one by the other: with `||`, the outflow must be below `most` when the
+ * level is below `least`. So the outflow can follow the level, and the flow
+ * is watched. The pass marks each tested cell, the first one also. */
+void test_gain_condition_of_two_cells(void)
+{
+    leak_is_watched(LIMITED("least: %time, level: %time, ok: bool", "limit: .ok == (.outflow <= .most || .level >= .least)",
+                            ", least: 5s, ok: true"));
+    leak_is_watched(LIMITED("least: %time, level: %time, ok: bool", "limit: .ok == (.level >= .least || .outflow <= .most)",
+                            ", least: 5s, ok: true"));
+}
+
+/* E11. A condition with a field of atoms that has no value: the application
+ * gives `ok`, so the condition can bound the outflow or not. The compiler
+ * cannot tell what the outflow follows, and the flow is watched. With `ok:
+ * true` the same condition bounds against a constant only (see
+ * test_gain_bound_by_a_constant). */
+void test_gain_condition_with_a_loose_field(void)
+{
+    leak_is_watched(LIMITED("ok: bool", "limit: .ok == (.outflow <= .most)", ""));
+}
+
+/* E29. A bound on a cell also bounds each cell from which a propagator
+ * computes it. The inequality bounds `total`, and the law `sum` computes the
+ * total from the outflow. The walk from the outflow does not meet the total,
+ * so only the spread of the bound to the outflow makes the flow watched. */
+void test_gain_bound_spreads_to_the_cells_before_it(void)
+{
+    leak_is_watched(LIMITED("b: %time, base: %volume / %time, total: %volume / %time",
+                            "sum: .total == .outflow + .base, cap: .total <= .volume / .b", ", b: 50s, base: 0.001m^3/s"));
+}
+
+/* E16. The size of a stock is the smallest power of ten that is larger than
+ * the start: 10 for 1 m^3 and 100 for 10 m^3, and not the start itself. */
+void test_gain_size_of_a_power_of_ten(void)
+{
+    static const char *const starts[] = { "1m^3", "10m^3", "0m^3", "999m^3" };
+    static const char *const sizes[] = { "= 10\n", "= 100\n", "= 1\n", "= 1000\n" };
+    for (size_t i = 0; i < sizeof starts / sizeof *starts; i++) {
+        char content[1024];
+        snprintf(content, sizeof content,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "#Tank: #Phenomenon & { volume: %%volume, empties: %%time, outflow: %%volume / %%time,\n"
+                 "  speed: .outflow == .volume / .empties,\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "tank: #Tank & { volume: %s, empties: 100s }\n",
+                 starts[i]);
+        QIr *ir = compile(content);
+        if (!ir) continue;
+        char *text = qi_text(ir), want[128];
+        snprintf(want, sizeof want, "  inner tank.leak.gain.source.1: dim[m^3]@0 %s", sizes[i]);
+        HAS(text, want);
+        free(text);
+        qi_free(ir);
+    }
+}
+
+/* E19. A ratio that is the number 1 changes nothing: the gain of the fuel is
+ * the gain of the rate, and no propagator of the gain reads the ratio. */
+void test_gain_ratio_of_one(void)
+{
+    QIr *ir = compile("%mass:   { dimension: \"kg\", scale: -6, conserved: true }\n"
+                      "%energy: { dimension: \"J\", scale: -3, conserved: true }\n"
+                      "#Burn: #Reaction & { fuel: #Interaction & { conserved: false }, heat: #Interaction & { conserved: false } }\n"
+                      "#Fire: #Phenomenon & { wood: %mass, heat: %energy, life: %time, burning: %mass / %time,\n"
+                      "  heating: %energy / %mass, speed: .burning == .wood / .life,\n"
+                      "  burn: #Burn & { rate: .burning, fuel: { source: .wood, ratio: 1 }, heat: { sink: .heat, ratio: .heating } } }\n"
+                      "fire: #Fire & { wood: 5kg, heat: 0J, life: 40min, heating: 15MJ/kg }\n");
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "  fire.burn.fuel.ratio: read by K0\n");
+    HAS(text, "  propagator P0, in an epoch, one way: fire.burn.fuel.gain.source = fire.burn.fuel.gain.source.2 / "
+              "fire.burn.fuel.gain.source.1\n");
+    free(text);
+    qi_free(ir);
+}
+
+/* E23. A rate follows a cell that a kernel in C writes. The compiler cannot
+ * see what the kernel does, so the flow is watched, also when the cell has a
+ * value at the start. */
+void test_gain_cell_that_a_kernel_writes(void)
+{
+    static const QkSlot slots[1] = { { "shown", QK_OUT, "m^3", -9, { Q_NINF, Q_INF } } };
+    QkKernel writer = *qk_conduction();
+    writer.name = "test.gauge";
+    writer.slots = slots;
+    writer.nslots = 1;
+    writer.ntransfers = 0;
+    const QkKernel *list[1] = { &writer };
+    QiOptions opt = { list, 1 };
+    const char *name = "gauge.quad";
+    const char *text = "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                       "%level: { dimension: \"m^3\", scale: -9 }\n"
+                       "#Gauge: #Port & { shown: %level }\n"
+                       "#Sensor: #Phenomenon & { shown: %level, evaluator: \"test.gauge\", out: #Gauge & { shown: .shown } }\n"
+                       "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time, sees: #Gauge,\n"
+                       "  speed: .outflow == .sees.shown / .empties,\n"
+                       "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                       "s: #Sensor & { shown: 1m^3 }\n"
+                       "tank: #Tank & { volume: 1m^3, empties: 100s, sees: s.out }\n";
+    char *diag = NULL;
+    QIr *ir = qi_compile(&name, &text, 1, &opt, &diag);
+    CHECK(ir != NULL);
+    if (!ir) fprintf(stderr, "%s", diag);
+    free(diag);
+    if (!ir) return;
+    const QiTransfer *leak = transfer(ir, "leak");
+    CHECK(leak && leak->watched);
+    qi_free(ir);
 }
