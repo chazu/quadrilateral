@@ -17,7 +17,7 @@ In the first input the gain is 10^-5 per second at 1 m^3 and 10 per second at 0 
 
 The defect is older than the gains. The kernel before them does the same.
 
-The project owner said on 2026-11-26 to work the tickets of the hunts. This ADR is the repair of `quad-lp5`. Each part of it is a detail that the owner did not decide. One part changes a rule of ADR 0009, and it needs a decision of its own (section 4).
+The project owner said on 2026-11-26 to work the tickets of the hunts. This ADR is the repair of `quad-lp5`. Each part of it is a detail that the owner did not decide. One part changes a rule of ADR 0009, and the owner decided it on the same day (section 4).
 
 ## Decision
 
@@ -58,7 +58,9 @@ ADR 0009 section 2 says that a kernel can transfer from or to a linked stock, an
 
 The world does not change, and the kernel does not read a `LINK` slot. But the kernel now sees the value of a stock of another phenomenon. A law of the same phenomenon can read that value through the port already (`.tank.volume / .empties`), so the phenomenon learns nothing new. The kernel does.
 
-**This needs a decision of the project owner.** Without the copy, a marked stock behind a port has no rule, and the first input through a port gives -2.0 m^3 again.
+The project owner allowed the copy on 2026-11-26. Without the copy, a marked stock behind a port has no rule, and the first input through a port gives -2.0 m^3 again.
+
+So the rule of ADR 0009 section 2 becomes: a kernel cannot read a linked stock through its slot. The compiler can give a kernel a copy of the value of a linked stock, as an `IN` slot, where a rule of the kernel needs it. When the project owner accepts this ADR, ADR 0009 section 2 gets a note that points here.
 
 ### 5. The contract
 
@@ -76,7 +78,7 @@ The short form is "work the ticket". Each point is an added detail:
 - The mark, and that a linear law has no rule (section 2).
 - The owner keeps the rule for all kernels (section 3).
 - The net flow of all kernels as cells (section 3).
-- The copy of the value of a linked stock (section 4). This changes what ADR 0009 section 2 allows.
+- The copy of the value of a linked stock (section 4). This changes what ADR 0009 section 2 allows. The project owner allowed it. The other points are not decided.
 - Two kinds of entry in the contract of the rate kernel (section 5).
 
 ## Acceptance tests
