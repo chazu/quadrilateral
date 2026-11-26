@@ -2810,7 +2810,8 @@ typedef struct {
     uint8_t  *moves;     /* a stock that a transfer of a kernel moves */
     uint8_t  *opaque;    /* a cell that a kernel writes: the compiler cannot tell what it follows */
     uint8_t  *fixed;     /* the rate or the ratio of a flow: never an input for the pass */
-    uint8_t  *stuck;     /* a cell of a law with no direction */
+    uint8_t  *stuck;     /* the compiler cannot tell what the cell follows: a cell of a law with no direction, or
+                          * a cell that an inequality or a condition bounds (see gain_bounds) */
     uint32_t *stamp, gen;
 } GPass;
 
@@ -2855,6 +2856,158 @@ static uint64_t heap_pop(U64Heap *h)
         i = m;
     }
     return top;
+}
+
+/* The other propagators: an inequality, and the propagators of a condition
+ * (ADR 0022). None of them computes a cell, but each can bound one: an
+ * inequality bounds each side by the other side, and a condition that the
+ * laws make true or false bounds the cell that it tests. A bound against a
+ * stock can carry the stock into a rate, as in `.outflow <= .base +
+ * .volume / .empties + 1m^3/s` (quad-phs). The kernel takes the middle of
+ * the range of such a rate, and no gain shows it.
+ *
+ * So a cell that such a propagator bounds against a cell that is not a
+ * constant of the content is stuck: the compiler cannot tell what it
+ * follows, and a flow whose walk meets it is watched. A bound against a
+ * constant, as `.outflow <= .most` with a value for `most`, follows nothing.
+ *
+ * A constant of the content: a field with one value or one atom that no
+ * kernel writes, a number of a law, a stock that no transfer moves, or a
+ * cell that a propagator of + - * / or = computes from constants only. A
+ * condition is a network of cells of atoms. It bounds the cell x that it
+ * tests against each other cell that it tests, and against each field of
+ * atoms in it that is not a constant. A bound on a cell also bounds each
+ * cell from which a propagator computes it, so those cells are stuck too. */
+static uint32_t gain_find(uint32_t *up, uint32_t c);
+
+static void gain_bounds(GPass *g)
+{
+    Elab *e = g->e;
+    const uint32_t n = g->n;
+    uint8_t *konst = qf_xcalloc(n + 1, 1);
+    uint32_t *byrank = qf_xcalloc(n + 1, sizeof *byrank), *up = qf_xcalloc(n + 1, sizeof *up);
+    for (uint32_t c = 0; c < n; c++) {
+        const QiCell *cell = &e->cells.v[c];
+        const bool point = cell->base.lo == cell->base.hi && cell->base.lo != Q_NINF && cell->base.lo != Q_INF;
+        if (g->opaque[c]) konst[c] = 0;
+        else if (cell->domain == QI_SET) konst[c] = cell->mask && !(cell->mask & (cell->mask - 1)) && (cell->inner || !cell->derived);
+        else konst[c] = cell->stock ? !g->moves[c] : point && (cell->inner || !cell->derived);
+        byrank[c] = QI_NONE;
+        up[c] = c;
+    }
+    for (uint32_t c = 0; c < n; c++)
+        if (g->comp[c] != QI_NONE && g->rank[c] < n) byrank[g->rank[c]] = c;
+    for (uint32_t r = 0; r < n; r++) {
+        const uint32_t c = byrank[r];
+        if (c == QI_NONE || konst[c] || g->opaque[c]) continue;
+        const QiProp *p = &e->props.v[g->comp[c]];
+        bool all = true;
+        for (int k = 0; k < 3; k++)
+            if (p->cell[k] != QI_NONE && p->cell[k] != c) all &= p->cell[k] < n && konst[p->cell[k]];
+        konst[c] = all;
+    }
+    /* the networks of the conditions: cells of atoms that a propagator of a condition joins */
+    for (size_t i = 0; i < e->props.n; i++) {
+        const QiProp *p = &e->props.v[i];
+        const bool joins = p->op == QI_AND || p->op == QI_OR || p->op == QI_NOT || p->op == QI_IN_SET ||
+                           (p->op == QI_EQUAL && p->cell[0] < n && e->cells.v[p->cell[0]].domain == QI_SET);
+        if (!joins) continue;
+        for (int k = 1; k < 3; k++)
+            if (p->cell[k] != QI_NONE && p->cell[k] < n && p->cell[0] < n) up[gain_find(up, p->cell[k])] = gain_find(up, p->cell[0]);
+    }
+    /* For each network: is a field of atoms in it not a constant, and which cells that are not constants does
+     * it test. A cell that a propagator computes from one cell and constants is the same cell for this: in
+     * `.outflow <= .most && .outflow >= 0m^3/s`, the condition tests outflow - most and outflow, and both
+     * are the outflow. tested[root] is the first such cell, and many[root] says that it tests two or more. A
+     * range of a difference of two cells that are not constants bounds the one by the other, as an
+     * inequality does: such a cell is mixed. */
+    uint8_t *loose = qf_xcalloc(n + 1, 1), *many = qf_xcalloc(n + 1, 1);
+    uint32_t *tested = qf_xcalloc(n + 1, sizeof *tested), *key = qf_xcalloc(n + 1, sizeof *key);
+    uint8_t *mixed = qf_xcalloc(n + 1, 1);   /* a propagator computes the cell from two cells that are not constants */
+    for (uint32_t c = 0; c < n; c++) {
+        tested[c] = QI_NONE;
+        const QiCell *cell = &e->cells.v[c];
+        if (cell->domain == QI_SET && !konst[c] && (g->opaque[c] || (!cell->inner && !cell->derived))) loose[gain_find(up, c)] = 1;
+        key[c] = c;
+    }
+    /* in the order of the ranks, so the key of an operand is done */
+    for (uint32_t r = 0; r < n; r++) {
+        const uint32_t x = byrank[r];
+        if (x == QI_NONE) continue;
+        const QiProp *p = &e->props.v[g->comp[x]];
+        uint32_t one = QI_NONE, free_ = 0;
+        for (int k = 0; k < 3; k++)
+            if (p->cell[k] != QI_NONE && p->cell[k] != x && !konst[p->cell[k]]) {
+                one = p->cell[k];
+                free_++;
+            }
+        key[x] = free_ == 1 && one < n ? key[one] : x;
+        mixed[x] = free_ > 1;
+    }
+    /* An inner value of a condition that no propagator computes: gain_rank took it as an input, but a law
+     * joins it to two cells that are not constants. Its range bounds the one by the other also. */
+    for (size_t i = 0; i < e->props.n; i++) {
+        const QiProp *p = &e->props.v[i];
+        if (!gain_op(p->op)) continue;
+        uint32_t free_ = 0;
+        for (int k = 0; k < 3; k++) free_ += p->cell[k] != QI_NONE && p->cell[k] < n && !konst[p->cell[k]];
+        for (int k = 0; k < 3 && free_ > 2; k++) {
+            const uint32_t x = p->cell[k];
+            if (x < n && !konst[x] && e->cells.v[x].inner && g->comp[x] == QI_NONE) mixed[x] = 1;
+        }
+    }
+    for (size_t i = 0; i < e->props.n; i++) {
+        const QiProp *p = &e->props.v[i];
+        if (p->op != QI_IN_RANGE || p->cell[0] >= n || p->cell[1] >= n || konst[p->cell[1]]) continue;
+        const uint32_t root = gain_find(up, p->cell[0]), k = key[p->cell[1]];
+        if (tested[root] == QI_NONE) tested[root] = k;
+        else if (tested[root] != k) many[root] = 1;
+    }
+    /* A bound narrows the cell, and through the laws each cell from which a propagator computes it. A flow
+     * whose rate one of them computes is watched, so each of them is stuck. done: the cells whose cells
+     * before them are stuck. */
+    uint8_t *done = qf_xcalloc(n + 1, 1);
+    U32Vec stack = { 0 };
+    for (size_t i = 0; i < e->props.n; i++) {
+        const QiProp *p = &e->props.v[i];
+        const uint32_t a = p->cell[0], b = p->cell[1];
+        if (a >= n || b == QI_NONE || b >= n) continue;
+        stack.n = 0;
+        if (p->op == QI_LESS_EQUAL || p->op == QI_LESS) {
+            if (konst[a] || konst[b]) continue;
+            VEC_PUSH(stack, a);
+            VEC_PUSH(stack, b);
+        } else if (p->op == QI_IN_RANGE && !konst[b]) {
+            const uint32_t root = gain_find(up, a);
+            if (loose[root] || many[root] || tested[root] != key[b] || mixed[key[b]]) VEC_PUSH(stack, b);
+        }
+        while (stack.n) {
+            const uint32_t c = stack.v[--stack.n];
+            if (c >= n || done[c] || konst[c] || e->cells.v[c].stock) continue;
+            done[c] = g->stuck[c] = 1;
+            for (int k = 0; g->comp[c] != QI_NONE && k < 3; k++) {
+                const uint32_t o = e->props.v[g->comp[c]].cell[k];
+                if (o != QI_NONE && o != c && g->comp[o] != QI_NONE) VEC_PUSH(stack, o);
+            }
+            /* a mixed inner value that gain_rank took as an input: the law that joins it bounds its other cells */
+            for (size_t j = 0; g->comp[c] == QI_NONE && mixed[c] && j < e->props.n; j++) {
+                const QiProp *q = &e->props.v[j];
+                if (!gain_op(q->op) || (q->cell[0] != c && q->cell[1] != c && q->cell[2] != c)) continue;
+                for (int k = 0; k < 3; k++)
+                    if (q->cell[k] != QI_NONE && q->cell[k] != c) VEC_PUSH(stack, q->cell[k]);
+            }
+        }
+    }
+    VEC_FREE(stack);
+    free(done);
+    free(key);
+    free(mixed);
+    free(konst);
+    free(byrank);
+    free(up);
+    free(loose);
+    free(many);
+    free(tested);
 }
 
 static void gain_rank(GPass *g)
@@ -2929,6 +3082,7 @@ static void gain_rank(GPass *g)
     for (size_t i = 0; i < np; i++)
         for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++)
             if (e->props.v[i].cell[k] != QI_NONE && !have[e->props.v[i].cell[k]]) g->stuck[e->props.v[i].cell[k]] = 1;
+    gain_bounds(g);
     VEC_FREE(ready);
     free(have);
     free(use0);

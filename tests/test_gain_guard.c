@@ -253,3 +253,135 @@ void test_gain_snapshot_with_one_way_propagators(void)
     qw_free(second);
     qi_free(ir);
 }
+
+/* The transfer `name` of a kernel. */
+static const QiTransfer *transfer(const QIr *ir, const char *name)
+{
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++)
+            if (!strcmp(ir->kernels[k].transfers[t].name, name)) return &ir->kernels[k].transfers[t];
+    CHECK(!"no such transfer");
+    return NULL;
+}
+
+/* Runs the world of `ir` in steps of one second to `until`, and checks that
+ * `path` stays within `part` of `balance` from `from` seconds. */
+static void holds(const QIr *ir, const char *path, double balance, double part, int64_t from, int64_t until)
+{
+    QWorld *w = build(ir);
+    if (!w) return;
+    for (int64_t t = 1; t <= until; t++) {
+        OK(qw_run(w, ticks(ir, t)));
+        if (t >= from) CHECK(near(nano(w, path), balance, part));
+    }
+    qw_free(w);
+}
+
+/* quad-phs. Only inequalities bound the rate: outflow >= base + volume /
+ * empties - 1 m^3/s, and outflow <= base + volume / empties + 1 m^3/s. The
+ * kernel takes the middle of the range, so the rate follows the volume with
+ * the gain 1 / 0.005 s. No propagator of + - * / or = computes the rate, so
+ * the flow had no gain and no watch: the volume swung between -0.47 and
+ * 0.71 m^3. The balance is 0.0005 m^3. */
+void test_gain_rate_that_inequalities_bound(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "#Tank: #Phenomenon & {\n"
+                      "    volume: %volume, empties: %time, inflow: %volume / %time, base: %volume / %time, outflow: %volume / %time\n"
+                      "    lo: .outflow >= .base + .volume / .empties - 1m^3/s\n"
+                      "    hi: .outflow <= .base + .volume / .empties + 1m^3/s\n"
+                      "    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }\n"
+                      "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                      "}\n"
+                      "tank: #Tank & { volume: 1m^3, inflow: 1000.1m^3/s, base: 1000m^3/s, empties: 0.005s }\n");
+    if (!ir) return;
+    const QiTransfer *leak = transfer(ir, "leak"), *tap = transfer(ir, "tap");
+    CHECK(leak && leak->watched);
+    CHECK(tap && !tap->watched);                     /* the rate of the tap follows nothing */
+    holds(ir, "tank.volume", 0.0005, 0.001, 1, 200);
+    qi_free(ir);
+}
+
+/* A condition can carry a stock into a rate also (ADR 0022). The laws make
+ * `near` true, so the rate is between volume / a and volume / b, and the
+ * kernel takes the middle: the gain is (1/a + 1/b) / 2, about 50 per second.
+ * The pass took the rate as volume / a plus a difference that it took as an
+ * input: a gain of 0.01 per second. The volume swung between 0.0175 and
+ * 0.0232 m^3. The flow is now watched, and the volume stays at its balance
+ * of 2 / (1/a + 1/b) = 0.019998 m^3. */
+void test_gain_rate_that_a_condition_bounds(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "#Tank: #Phenomenon & {\n"
+                      "    volume: %volume, a: %time, b: %time, inflow: %volume / %time, outflow: %volume / %time, near: bool\n"
+                      "    band: .near == (.outflow >= .volume / .a && .outflow <= .volume / .b)\n"
+                      "    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }\n"
+                      "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                      "}\n"
+                      "tank: #Tank & { volume: 1m^3, inflow: 1m^3/s, a: 100s, b: 0.01s, near: true }\n");
+    if (!ir) return;
+    const QiTransfer *leak = transfer(ir, "leak");
+    CHECK(leak && leak->watched);
+    holds(ir, "tank.volume", 2 / (1.0 / 100 + 1 / 0.01), 0.001, 10, 200);
+    qi_free(ir);
+    /* a law computes the rate, and a condition bounds it against the volume: the walk from the rate does not
+     * meet the cell that the condition tests, and the flow is watched all the same */
+    ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "#Tank: #Phenomenon & {\n"
+                 "    volume: %volume, empties: %time, b: %time, outflow: %volume / %time, ok: bool\n"
+                 "    speed: .outflow == .volume / .empties, cap: .ok == (.outflow <= .volume / .b)\n"
+                 "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                 "}\n"
+                 "tank: #Tank & { volume: 1m^3, empties: >=90s & <=110s, b: 100s, ok: true }\n");
+    if (ir) {
+        const QiTransfer *t = transfer(ir, "leak");
+        CHECK(t && t->watched);
+    }
+    qi_free(ir);
+}
+
+/* A bound against a constant follows nothing, so it does not make a flow
+ * watched: an inequality with a field that has a value, and a condition
+ * that compares the rate with a number or such a field. */
+void test_gain_bound_by_a_constant(void)
+{
+    static const char *const laws[] = {
+        "limit: .outflow <= .most",
+        "limit: .most >= .outflow",
+        "limit: .ok == (.outflow <= 1m^3/s)",
+        "limit: .ok == (.outflow <= .most && .outflow >= 0m^3/s)",
+    };
+    for (size_t i = 0; i < sizeof laws / sizeof *laws; i++) {
+        char text[2048];
+        snprintf(text, sizeof text,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "#Tank: #Phenomenon & {\n"
+                 "    volume: %%volume, empties: %%time, inflow: %%volume / %%time, most: %%volume / %%time\n"
+                 "    outflow: %%volume / %%time, ok: bool\n"
+                 "    speed: .outflow == .volume / .empties\n"
+                 "    %s\n"
+                 "    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }\n"
+                 "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                 "}\n"
+                 "tank: #Tank & { volume: 0.1m^3, empties: 100s, inflow: 0.002m^3/s, most: 1m^3/s, ok: true }\n",
+                 laws[i]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        const QiTransfer *leak = transfer(ir, "leak");
+        CHECK(leak && !leak->watched && leak->gain[0] != QI_NONE);
+        qi_free(ir);
+    }
+    /* a field with no value is not a constant: the application can give it any value */
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "#Tank: #Phenomenon & {\n"
+                      "    volume: %volume, empties: %time, outflow: %volume / %time, most: %volume / %time\n"
+                      "    speed: .outflow == .volume / .empties, limit: .most >= .outflow\n"
+                      "    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }\n"
+                      "}\n"
+                      "tank: #Tank & { volume: 0.1m^3, empties: 100s }\n");
+    if (ir) {
+        const QiTransfer *leak = transfer(ir, "leak");
+        CHECK(leak && leak->watched);
+    }
+    qi_free(ir);
+}
