@@ -1160,8 +1160,10 @@ void test_reaction_fire(void)
               "with the tolerance fire.burn.tolerance, with the gain fire.burn.fuel.gain.source\n"
               "    transfer burn.heat: nothing -> r.energy, at the rate fire.burning times the ratio fire.heating, with "
               "the tolerance fire.burn.tolerance\n"
-              "    stock fire.wood: the gain fire.burn.fuel.gain.source\n"
-              "    stock r.energy: no gain\n");
+              "    loop 0: row fire.wood, column fire.wood, the gain fire.burn.fuel.gain.source, minus\n"
+              "    loop 0: the rate fire.burning\n"
+              "    transfer burn.fuel: its gain fire.burn.fuel.gain.source\n"
+              "    transfer burn.heat: no gain\n");
     /* The heat follows the wood, and the wood does not follow the energy of the room. So the wood is an input
      * for the room and they make no loop: the heat has no gain, and no cell for one (ADR 0025 section 2). */
     CHECK(!strstr(text, "fire.burn.heat.gain"));
@@ -2357,8 +2359,9 @@ void test_gain_of_a_stock_with_many_kernels(void)
              "basin: #Basin & { volume: 0.1m^3, empties: >=90s & <=110s, base: 10m^3/s, inflow: 10.002m^3/s }\n",
              "basin.volume", 198000000, 600, 10, 2400);
     /* Test 3 (quad-ysx): the tap is in another kernel than the leak. The tank is empty and at rest for
-     * 100000 s. Then the pump gives 1 m^3/s. The kernel of the pump has the gain of the leak, so its first
-     * step is at most 2.5 s, and the volume after 500 s is the balance of 5 m^3. Before, it was 500 m^3. */
+     * 100000 s. Then the pump gives 1 m^3/s. The kernel of the tank owns the loop of the tank, and it reads
+     * the rate of the pump. So its next step is at most 2.5 s, and the world stops the pump then also. The
+     * volume after 500 s is the balance of 5 m^3. Before, it was 500 m^3. */
     QIr *ir = compile(VOLUME "#TankPort: #Port & { volume: %volume }\n"
                       "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
                       "  speed: .outflow == .volume / .empties, side: #TankPort & { volume: .volume },\n"
@@ -2400,7 +2403,7 @@ void test_gain_of_a_stock_with_many_kernels(void)
 
 /* ADR 0025, acceptance test 5: a loop through three kernels. A pump fills
  * the tank a, and its rate follows the level of the tank b. The tank a runs
- * into b, and b runs out. The two tanks are a pair, and no flow is watched.
+ * into b, and b runs out. The two tanks are a loop, and no flow is watched.
  * The balance is a = 1/3 m^3 and b = 2/3 m^3. */
 void test_gain_of_a_pair_of_stocks(void)
 {
@@ -2430,10 +2433,11 @@ void test_gain_of_a_pair_of_stocks(void)
             CHECK(a > 333000000 && a < 333700000 && b > 666300000 && b < 667000000);
             CHECK(qw_hash(w) == qw_hash(again));           /* two runs with the same stops are the same */
         }
-        /* The answer rate of a is 1/100 s and the root of (0.01 × 0.01) per second: a step of 25 s at most.
-         * The three kernels stop at the same times, on a grid of 2^24 ticks: about 12000 steps, and not
-         * the 36000 of three kernels that each count from their own time. */
-        CHECK(qw_boundaries(w) < 16000);
+        /* The kernel of a owns the loop of a and b (ADR 0025). The largest eigenvalue of the sizes of the
+         * gains is 0.0178 per second: a step of 28 s at most, and about 7100 steps for 200000 s. The world
+         * stops each kernel at the earliest horizon, so the two other kernels need no limit of their own.
+         * The run needs about 9700 steps. A limit in each kernel, from its own time, needed 36000. */
+        CHECK(qw_boundaries(w) < 10500);
     }
     qw_free(w);
     qw_free(again);

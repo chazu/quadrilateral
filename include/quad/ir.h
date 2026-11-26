@@ -177,15 +177,24 @@ typedef struct {
                                 that it follows */
 } QiTransfer;
 
-/* One gain of a stock that a kernel native.rate moves (ADR 0025). The kernel
- * adds the gains of a stock to its answer rate (quad/kernels.h, QkRateGain). */
+/* One entry of the gains of a kernel native.rate (ADR 0025, quad/kernels.h
+ * QkRateGain). One kernel owns each loop of stocks, and it gets the gains
+ * and the rates of the loop. Each kernel gets the gains of its own flows. */
+typedef enum {
+    QI_GAIN_LOOP,            /* a gain of a loop that the kernel owns */
+    QI_GAIN_RATE,            /* a rate of a flow on a stock of a loop that the kernel owns */
+    QI_GAIN_FLOW,            /* a gain of a flow of the kernel */
+} QiGainKind;
+
 typedef struct {
-    uint32_t    stock;       /* index into cells: a stock that a transfer of the kernel moves */
-    uint32_t    gain;        /* index into cells, in 1/s. QI_NONE: the stock has no gain */
-    uint32_t    pair;        /* the other stock of a pair: index into cells. QI_NONE: the gain counts alone */
-    bool        back;        /* for a pair: the gain of a flow on the other stock, for this stock */
-    bool        shared;      /* a flow of another kernel moves the stock, or a stock in a loop with it: the
-                                kernels on the stock stop at the same times */
+    QiGainKind  kind;
+    uint32_t    loop;        /* QI_GAIN_LOOP and QI_GAIN_RATE: the number of the loop in this kernel, from 0. Else QI_NONE */
+    uint32_t    row, column; /* QI_GAIN_LOOP: the gain is of a flow on the stock `row`, for the stock `column`:
+                                indices into cells. Else QI_NONE */
+    uint32_t    cell;        /* the gain or the rate: index into cells. QI_GAIN_FLOW: QI_NONE if the flow follows no
+                                stock of a loop */
+    uint32_t    transfer;    /* QI_GAIN_FLOW: index into the transfers of the kernel use. Else QI_NONE */
+    bool        minus;       /* QI_GAIN_LOOP: the flow takes from the stock `row` */
 } QiGain;
 
 /* A kernel of a phenomenon, or of one model of it, with the cell that each
@@ -199,7 +208,7 @@ typedef struct {
     uint32_t    nbinds;
     QiTransfer *transfers;
     uint32_t    ntransfers;
-    QiGain     *gains;       /* a kernel native.rate: the gains of the stocks that it moves (ADR 0025) */
+    QiGain     *gains;       /* a kernel native.rate: the gains of its loops and of its flows (ADR 0025) */
     uint32_t    ngains;
 } QiKernelUse;
 
