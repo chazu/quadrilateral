@@ -1,0 +1,253 @@
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "quad/ir.h"
+#include "quad/world.h"
+#include "test.h"
+
+/* A loop of stocks with a large ratio of sizes (quad-b26). The gain of a flow
+ * on the stock i for the stock j has the ratio of the sizes Sj / Si in it.
+ * With a ratio of 10^12 the cell of one gain held at most 9.2 × 10^6 per
+ * second and the value was 10^8, so the gain had no bound. The owner then
+ * gave the loop no limit, and a fast drain in another kernel had no guard. */
+
+#define OK(x) CHECK((x) == QW_OK)
+
+#define HAS(text, part)                                                                \
+    do {                                                                               \
+        const char *t_ = (text), *p_ = (part);                                         \
+        t_checks++;                                                                    \
+        if (!strstr(t_, p_)) {                                                         \
+            t_failures++;                                                              \
+            fprintf(stderr, "%s:%d:\n  got    %s\n  wanted a text with %s\n", __FILE__, __LINE__, t_, p_); \
+        }                                                                              \
+    } while (0)
+
+static QIr *compile(const char *text)
+{
+    const char *name = "range.quad";
+    char *diag = NULL;
+    QIr *ir = qi_compile(&name, &text, 1, NULL, &diag);
+    CHECK(ir != NULL);
+    if (!ir) fprintf(stderr, "%s", diag);
+    free(diag);
+    return ir;
+}
+
+static QWorld *build(const QIr *ir)
+{
+    QWorld *w = NULL;
+    char *error = NULL;
+    QwStatus s = qi_instantiate(ir, 1, NULL, &w, &error);
+    CHECK(s == QW_OK && w != NULL);
+    if (error) fprintf(stderr, "  %s\n", error);
+    free(error);
+    return w;
+}
+
+static int64_t ticks(const QIr *ir, double seconds)
+{
+    double t = seconds;
+    for (int k = ir->tick_scale; k < 0; k++) t *= 10;
+    return (int64_t) llround(t);
+}
+
+/* The value of a cell, as a number in the units of its kind. */
+static double value(const QIr *ir, QWorld *w, const char *path)
+{
+    int scale = 0;
+    for (uint32_t c = 0; c < ir->ncells; c++)
+        if (!strcmp(ir->cells[c].path, path)) scale = ir->kinds[ir->cells[c].kind].scale;
+    QInterval v = qw_get(w, path);
+    return ((double) v.lo + (double) v.hi) / 2 * pow(10, scale);
+}
+
+static bool near(double got, double want, double part)
+{
+    bool ok = fabs(got - want) <= part * fabs(want);
+    if (!ok) fprintf(stderr, "  %.9g, and the exact value is %.9g\n", got, want);
+    return ok;
+}
+
+static const QiTransfer *transfer(const QIr *ir, const char *name)
+{
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++)
+            if (!strcmp(ir->kernels[k].transfers[t].name, name)) return &ir->kernels[k].transfers[t];
+    CHECK(!"no such transfer");
+    return NULL;
+}
+
+/* A tank a, a tank b, a pipe from a to b with k = 10^-4 per second, and a
+ * drain on b with a time of 0.01 s in another kernel. The scales of the
+ * volume and of k are parameters, so that a tank of 10^18 m^3 fits. */
+static char *pond(const char *a, const char *b, int volume, int per)
+{
+    static const char form[] =
+        "%%volume: { dimension: \"m^3\", scale: %d, conserved: true }\n"
+        "%%flow: { dimension: \"m^3 s^-1\", scale: -3 }\n"
+        "%%per: { dimension: \"s^-1\", scale: %d }\n"
+        "#Wet: { volume: %%volume }\n"
+        "#WetPort: #Port & #Wet\n"
+        "#Tank: #Phenomenon & #Wet & { side: #WetPort & { volume: .volume } }\n"
+        "#Pipe: #Phenomenon & {\n"
+        "    hi: #WetPort, lo: #WetPort, k: %%per\n"
+        "    flow: %%flow\n"
+        "    law: .flow == .k * (.hi.volume - .lo.volume)\n"
+        "    move: #Interaction & { source: .hi.volume, sink: .lo.volume, rate: .flow }\n"
+        "}\n"
+        "#Drain: #Phenomenon & {\n"
+        "    tank: #WetPort\n"
+        "    empties: %%time\n"
+        "    outflow: %%flow\n"
+        "    speed: .outflow == .tank.volume / .empties\n"
+        "    leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false }\n"
+        "}\n"
+        "a: #Tank & { volume: %s }\n"
+        "b: #Tank & { volume: %s }\n"
+        "ab: #Pipe & { hi: a.side, lo: b.side, k: 0.0001Hz }\n"
+        "d: #Drain & { tank: b.side, empties: 0.01s }\n";
+    size_t n = sizeof form + strlen(a) + strlen(b) + 16;
+    char *s = malloc(n);
+    if (s) snprintf(s, n, form, volume, per, a, b);
+    return s;
+}
+
+/* Runs the pond with stops of `every` seconds, and checks b at 70, 80 and
+ * 100 s against the exact values times `factor`. The exact values are those
+ * of a tank a of 10^12 m^3: b follows a at about 10^-6 a, and a falls with
+ * the time constant 10^4 s. */
+static void pond_holds(const QIr *ir, double every, double factor)
+{
+    static const double at[] = { 70, 80, 100 }, exact[] = { 993024.45, 992031.92, 990049.84 };
+    QWorld *w = build(ir);
+    if (!w) return;
+    size_t next = 0;
+    for (double t = every; t <= 100 + every / 2; t += every) {
+        OK(qw_run(w, ticks(ir, t)));
+        if (next < 3 && fabs(t - at[next]) < every / 2) CHECK(near(value(ir, w, "b.volume"), exact[next++] * factor, 0.001));
+    }
+    CHECK(next == 3);
+    /* the drain needs steps of 5 ms at most: about 20000 steps for 100 s */
+    CHECK(qw_boundaries(w) > 19000 && qw_boundaries(w) < 23000);
+    qw_free(w);
+}
+
+/* A ratio of 10^12 of the sizes. Each gain of the pair has a scale with the
+ * ratio of the sizes in it, so it holds the same digits as a gain on its own
+ * stock. The kernel removes the ratio again. b swung from 885058 to 1053248
+ * m^3. */
+void test_loop_range_of_two_tanks(void)
+{
+    char *content = pond("1000000000000m^3", "1m^3", -3, -6);
+    QIr *ir = content ? compile(content) : NULL;
+    free(content);
+    if (!ir) return;
+    char *text = qi_text(ir);
+    /* the sizes are 10^13 and 10 m^3: the gain on b for a has the scale -12 + 12, on a for b -12 - 12 */
+    HAS(text, "  inner ab.move.gain.sink_1: dim[s^-1]@0 = any\n");
+    HAS(text, "  inner ab.move.gain.source_2: dim[s^-1]@-24 = any\n");
+    HAS(text, "  inner ab.move.gain.sink: dim[s^-1]@-12 = any\n");
+    free(text);
+    const QiTransfer *move = transfer(ir, "move"), *leak = transfer(ir, "leak");
+    CHECK(move && !move->watched);
+    CHECK(leak && !leak->watched);
+    QWorld *w = build(ir);
+    if (w) {
+        /* each gain has a bound, and the gain on b for a is k S_a / S_b = 10^8 per second */
+        OK(qw_run(w, 0));
+        CHECK(near(value(ir, w, "ab.move.gain.sink_1"), 1e8, 1e-9));
+        CHECK(near(value(ir, w, "ab.move.gain.source_2"), -1e-16, 1e-9));
+        qw_free(w);
+    }
+    pond_holds(ir, 1, 1);
+    pond_holds(ir, 10, 1);
+    qi_free(ir);
+}
+
+/* Ratios of 10^15 and 10^18. The size of a stock is at most 10^18 units, so
+ * the ratio 10^18 is the largest one. */
+void test_loop_range_of_the_largest_ratios(void)
+{
+    static const struct { const char *a; int volume, per; double factor; } cases[] = {
+        { "1000000000000000m^3", -3, -4, 1e3 },
+        { "1000000000000000000m^3", 0, -4, 1e6 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        char *content = pond(cases[i].a, "1m^3", cases[i].volume, cases[i].per);
+        QIr *ir = content ? compile(content) : NULL;
+        free(content);
+        if (!ir) continue;
+        pond_holds(ir, 1, cases[i].factor);
+        qi_free(ir);
+    }
+}
+
+/* A gain that still has no bound. With a of 1.5 × 10^17 m^3 and k in
+ * 10^-5 per second, the change k S_a = 10^14 m^3/s of the rate does not fit
+ * its inner value, so the gain on b for a has no bound. The loop keeps the
+ * limit of its other gains: the drain still has steps of 5 ms. The kernel of
+ * the pipe watches the pipe while that gain has no bound. */
+void test_loop_range_gain_with_no_bound(void)
+{
+    char *content = pond("150000000000000000m^3", "1m^3", 0, -5);
+    QIr *ir = content ? compile(content) : NULL;
+    free(content);
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, 0));
+        QInterval g = qw_get(w, "ab.move.gain.sink_1");
+        CHECK(g.hi == Q_INF);
+        QInterval leak = qw_get(w, "d.leak.gain.source");
+        CHECK(leak.lo != Q_NINF && leak.hi != Q_INF);
+        qw_free(w);
+    }
+    pond_holds(ir, 1, 1.5e5);
+    qi_free(ir);
+}
+
+/* A ring of three stocks in one kernel, with start sizes of 1, 31623 and
+ * 10^9. Each rate is at rest at the start: the inflow and the outflow of
+ * each stock are equal. The gains on 0 for 2 and on 2 for 0 have the ratio
+ * 10^9 of the sizes. The loop had no limit, and it took 28 steps for 100 s.
+ * The largest eigenvalue is 3 per second: a limit of 1/6 s, and about 800
+ * steps. The stocks stay at rest. */
+void test_loop_range_of_a_ring(void)
+{
+    QIr *ir = compile("%coef: { dimension: \"s^-1\", scale: -3 }\n"
+                      "%q: { dimension: \"m^3\", scale: -3, conserved: true }\n"
+                      "#Sys: #Phenomenon & {\n"
+                      "    x0: %q, x1: %q, x2: %q\n"
+                      "    a0_0: %coef, a0_1: %coef, a0_2: %coef, a1_0: %coef, a1_1: %coef, a1_2: %coef\n"
+                      "    a2_0: %coef, a2_1: %coef, a2_2: %coef\n"
+                      "    r0: %q / %time, b0: %q / %time, o0: %q / %time\n"
+                      "    r1: %q / %time, b1: %q / %time, o1: %q / %time\n"
+                      "    r2: %q / %time, b2: %q / %time, o2: %q / %time\n"
+                      "    law0: .r0 == .b0 + .a0_0 * .x0 + .a0_1 * .x1 + .a0_2 * .x2\n"
+                      "    law1: .r1 == .b1 + .a1_0 * .x0 + .a1_1 * .x1 + .a1_2 * .x2\n"
+                      "    law2: .r2 == .b2 + .a2_0 * .x0 + .a2_1 * .x1 + .a2_2 * .x2\n"
+                      "    g0: #Interaction & { source: .x0, rate: .o0, conserved: false }\n"
+                      "    f0: #Interaction & { sink: .x0, rate: .r0, conserved: false }\n"
+                      "    g1: #Interaction & { source: .x1, rate: .o1, conserved: false }\n"
+                      "    f1: #Interaction & { sink: .x1, rate: .r1, conserved: false }\n"
+                      "    g2: #Interaction & { source: .x2, rate: .o2, conserved: false }\n"
+                      "    f2: #Interaction & { sink: .x2, rate: .r2, conserved: false }\n"
+                      "}\n"
+                      "s: #Sys & { x0: 1m^3, b0: 1000000m^3/s, o0: 1001031621m^3/s, a0_0: -2Hz, a0_1: 1Hz, a0_2: 1Hz,\n"
+                      "  x1: 31623m^3, b1: 1000000m^3/s, o1: 1000936755m^3/s, a1_0: 1Hz, a1_1: -2Hz, a1_2: 1Hz,\n"
+                      "  x2: 1000000000m^3, b2: 1000000m^3/s, o2: -1998968376m^3/s, a2_0: 1Hz, a2_1: 1Hz, a2_2: -2Hz }\n");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, ticks(ir, 100)));
+        CHECK(near(value(ir, w, "s.x0"), 1, 1e-9));
+        CHECK(near(value(ir, w, "s.x1"), 31623, 1e-9));
+        CHECK(near(value(ir, w, "s.x2"), 1e9, 1e-9));
+        CHECK(qw_boundaries(w) >= 600 && qw_boundaries(w) <= 2000);
+        qw_free(w);
+    }
+    qi_free(ir);
+}

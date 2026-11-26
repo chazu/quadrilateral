@@ -2738,6 +2738,21 @@ static int64_t gain_units(const Elab *e, const uint32_t *cells, uint32_t ncells)
     return p;
 }
 
+/* The scale of the gain of a flow on the stock i for the stock j, with the
+ * sizes Sj and Si in whole units. The gain is the change of the rate for one
+ * unit of j, times Sj / Si. So it has the size of that change times the ratio
+ * of the sizes. Its scale is -12 times that ratio: then each gain holds the
+ * same digits as a gain with i = j, and a ratio of 10^12 of the sizes does
+ * not make one gain too large for its cell and its partner too small
+ * (quad-b26). The kernel removes the ratio again (see quad/kernels.h). */
+static int8_t gain_scale(int64_t sj, int64_t si)
+{
+    int s = -12;
+    for (; sj > 1; sj /= 10) s++;
+    for (; si > 1; si /= 10) s--;
+    return (int8_t) s;
+}
+
 /* The cell with the size of the stock: a number of whole units. */
 static uint32_t gain_size(Gain *g)
 {
@@ -3284,7 +3299,8 @@ static int cmp_u32(const void *x, const void *y)
  *
  * For i = j this is the change of the flow for one unit of its own stock.
  * For i != j the sizes make it a number in 1/s also. A gain is a derived
- * cell in 1/s with 12 decimals. Its path is the path of the interaction and
+ * cell in 1/s with 12 decimals, and for i != j the scale also has the ratio
+ * Sj / Si (see gain_scale). Its path is the path of the interaction and
  * `gain.source` or `gain.sink` for i = j, and the same with `_N` for another
  * stock j.
  *
@@ -3493,7 +3509,7 @@ static void gains(Elab *e)
                                 g.known, seen->v[at].memo, seen->v[at].state };
                     uint32_t size = u64map_get(&e->paths, (uint64_t) (uintptr_t) path, NULL) ? QI_NONE : gain_size(&gi);
                     seen->v[at].size = gi.size;
-                    QType qt = qtype_make(0, per_second, -12);
+                    QType qt = qtype_make(0, per_second, gain_scale(sj->units, si->units));
                     QStatus why;
                     if (size == QI_NONE || !fits(&qt, &e->ctypes.v[rel.cell], &e->ctypes.v[size], QI_QUOTIENT, &why)) {
                         watched = true;                          /* no gain here: a field has the path, or the units do not fit */

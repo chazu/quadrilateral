@@ -2305,11 +2305,16 @@ static double gain_value(const char *content, const char *cell, bool *has, QIr *
     if (w) {
         OK(qw_run(w, 0));
         bool there = false;
-        for (uint32_t i = 0; i < ir->ncells; i++) there |= !strcmp(ir->cells[i].path, cell);
+        int scale = 0;
+        for (uint32_t i = 0; i < ir->ncells; i++)
+            if (!strcmp(ir->cells[i].path, cell)) {
+                there = true;
+                scale = ir->kinds[ir->cells[i].kind].scale;   /* -12, and for a gain on i for j also the ratio of the sizes */
+            }
         QInterval v = there ? qw_get(w, cell) : qi_top();
         if (there && v.lo != Q_NINF && v.hi != Q_INF) {
             *has = true;
-            value = ((double) v.lo + (double) v.hi) / 2 * 1e-12;
+            value = ((double) v.lo + (double) v.hi) / 2 * pow(10, scale);
         }
     }
     if (keep_ir && keep_w) {

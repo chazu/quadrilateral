@@ -116,8 +116,9 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  *   `column` are QK_NONE, and `minus` is false.
  *
  * The limit of a loop. While each rate of the loop is zero, the loop gives no
- * limit, so a world at rest takes long steps. While a gain of the loop has no
- * bound, the loop gives no limit also. Else the step is at most half of the
+ * limit, so a world at rest takes long steps. A gain with no bound counts as
+ * zero, and the kernel of its flow watches that flow while the gain has no
+ * bound. The step is at most half of the
  * time constant: 1 / (2 × bound), where bound is an upper limit for the
  * largest size of an eigenvalue of the matrix of the loop. That matrix has
  * the sum of the sizes of the gains of each row and column. The size of a
@@ -127,8 +128,19 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * above that step. The limit holds for each step, also the first step after
  * a jump of a rate.
  *
- * In the arithmetic of the kernel a gain is in units of 10^-18 per tick, and
- * a sum stops at 4 per tick. The step is one tick then. */
+ * The scales of the gains of a loop can contain the sizes of its stocks: a
+ * gain on the stock i for the stock j can have the scale c + e_j - e_i, for
+ * a constant c and an exponent e for each stock. The compiler gives such
+ * scales (the sizes of ADR 0025 section 5). The kernel takes the exponents
+ * from the scales of the gains, and it removes them before it adds. That
+ * does not change the eigenvalues, so the scales of the gains of a loop can
+ * differ by any ratio of the sizes. c is the scale of a gain with row =
+ * column, or the mean of the scales if the loop has none.
+ *
+ * In the arithmetic of the kernel a gain is then in units of 10^-18 per tick,
+ * and a sum stops at 4 per tick. The step is one tick then. A gain that is
+ * too large or too small for these units makes the bound larger, and never
+ * smaller. */
 enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW };
 
 typedef struct {

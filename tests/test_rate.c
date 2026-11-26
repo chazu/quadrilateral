@@ -626,12 +626,13 @@ void test_rate_gain_entries(void)
  * second). The slots: 0 the rate, 1 the tolerance, 2 the stock, and 3 + i
  * the gain i. The loop of the entries need not be the stock that the tap
  * fills: the kernel does not look at the stocks of a loop. Returns the count
- * of steps for `seconds`, and the volume in *volume. */
-static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterval *values, uint32_t ngain, int64_t rate,
-                           int64_t seconds, int64_t *volume)
+ * of steps for `seconds`, and the volume in *volume. scales: the scale of
+ * each gain slot, or NULL for -12 each. */
+static uint64_t loop_steps_at(const QkRateGain *entries, uint32_t n, const QInterval *values, const int *scales, uint32_t ngain,
+                              int64_t rate, int64_t seconds, int64_t *volume)
 {
     QWorld *w = qw_new(1, -6);
-    QwKind kv, kf, kr, kp;
+    QwKind kv, kf, kr, kp, kg[9];
     QwPhen p;
     OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
     OK(qw_kind(w, "flow", "m^3/s", -15, false, &kf));
@@ -648,10 +649,13 @@ static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterva
     };
     static const char *const names[] = { "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8" };
     for (uint32_t i = 0; i < ngain; i++) {
-        char path[32];
+        char path[32], kind[32];
         snprintf(path, sizeof path, "loop.%s", names[i]);
-        OK(qw_cell(w, path, kp, values[i], NULL));
-        slots[3 + i] = (QkSlot) { names[i], QK_IN, "s^-1", -12, ANY };
+        snprintf(kind, sizeof kind, "per%u", i);
+        kg[i] = kp;
+        if (scales) OK(qw_kind(w, kind, "s^-1", (int8_t) scales[i], false, &kg[i]));
+        OK(qw_cell(w, path, kg[i], values[i], NULL));
+        slots[3 + i] = (QkSlot) { names[i], QK_IN, "s^-1", (int8_t) (scales ? scales[i] : -12), ANY };
     }
     const QkRateTransfer tap = { "tap", 0, 1, QK_NONE, 2, QK_NONE };
     const bool guarded[] = { true };
@@ -667,6 +671,12 @@ static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterva
     }
     qw_free(w);
     return steps;
+}
+
+static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterval *values, uint32_t ngain, int64_t rate,
+                           int64_t seconds, int64_t *volume)
+{
+    return loop_steps_at(entries, n, values, NULL, ngain, rate, seconds, volume);
 }
 
 #define PER(x) qi_point((int64_t) ((x) * 1e12))
@@ -747,10 +757,58 @@ void test_rate_loops(void)
         steps = loop_steps(e, 11, g, 9, 0, 1000, &v);
         CHECK(steps < 40);
         CHECK_I64(v, 0);
-        /* a gain with no bound: the loop gives no limit, and the run is right */
+        /* A gain with no bound counts as zero, and the other gains still limit the step (quad-b26). Without the
+         * gain on 1 for 1 the eigenvalue is 0.356 per second, a limit of 1.40 s and 713 steps. The run is
+         * right. */
         g[4] = qi_top();
         steps = loop_steps(e, 11, g, 9, litre, 1000, &v);
-        CHECK(steps < 40);
+        CHECK(steps >= 713 && steps <= 740);
+        CHECK_I64(v, 1000000000);
+    }
+}
+
+/* The scales of the gains of a loop with the sizes of its stocks in them
+ * (quad-b26). A gain on i for j has the scale -12 + e_j - e_i, and its value
+ * is the gain times 10^(e_j - e_i). The kernel takes the exponents from the
+ * scales, so each loop gives the same steps as with the sizes 1. Without
+ * that, the large gain of a pair stops at 4 per tick and its partner rounds
+ * up to one unit, so the bound is too large where the pair decides it. */
+void test_rate_loop_scales(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;
+    /* A tank a of 10^12 m^3 and a tank b of 1 m^3: sizes 10^13 and 10. A pipe of 10^-4 per second between
+     * them and a drain of 100 per second on b. The gains are all 10^8 units of their scales, and the drain
+     * 10^14. The eigenvalue is 100.0002 per second: a limit of 5 ms, about 200 steps for 1 s. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, false),
+                                 LOOP(0, 1, 1, 7, true), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(100000000), qi_point(100000000), qi_point(100000000), qi_point(100000000),
+                                qi_point(100000000000000) };
+        const int scales[] = { -12, -24, 0, -12, -12 };
+        uint64_t steps = loop_steps_at(e, 7, g, scales, 5, litre, 1, &v);
+        CHECK(steps >= 200 && steps <= 230);
+        CHECK_I64(v, 1000000);
+    }
+    /* A pair with no gain on its own stock, as in test_rate_loops: 0.04 and 0.01 per second, with the ratio
+     * 10^9 of the sizes. The scale c is the mean of the scales, -12. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(40000000000), qi_point(10000000000) };
+        const int scales[] = { -3, -21 };
+        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, litre, 1000, &v);
+        CHECK(steps >= 60 && steps <= 70);
+        CHECK_I64(v, 1000000000);
+    }
+    /* The damped swing of test_rate_loops with the ratio 10^12 of the sizes. The trace and the determinant do
+     * not change, so the rule of the swing gives 0.54 s and 1850 steps. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                                 RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { PER(0.05), qi_point(300000000000), qi_point(300000000000), PER(0.05) };
+        const int scales[] = { -12, 0, -24, -12 };
+        uint64_t steps = loop_steps_at(e, 6, g, scales, 4, litre, 1000, &v);
+        CHECK(steps >= 1850 && steps <= 1880);
         CHECK_I64(v, 1000000000);
     }
 }
