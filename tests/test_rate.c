@@ -579,24 +579,25 @@ void test_rate_gain_entries(void)
     };
     const QkRateTransfer moves[] = { { "tap", 0, 2, QK_NONE, 3, QK_NONE }, { "leak", 1, 2, 3, QK_NONE, QK_NONE } };
     const bool guarded[] = { true, true }, leak_watched[] = { true, false };
-    static const struct { QkRateGain e[4]; uint32_t n; } bad[] = {
-        { { LOOP(0, 0, 0, 3, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a gain that is a stock */
-        { { LOOP(0, 0, 0, 0, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a gain in m^3/s */
-        { { LOOP(0, 0, 0, 9, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a slot that does not exist */
-        { { LOOP(0, 0, 0, QK_NONE, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },    /* a gain of a loop with no slot */
-        { { LOOP(1, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* the loop 1 with no loop 0 */
-        { { LOOP(0, 0, 2, 4, true), LOOP(0, 2, 0, 5, false), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },   /* no stock 1 */
-        { { LOOP(0, 0, 0, 4, true), RATE(1, 0), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },  /* a rate of a loop with no gain */
+    static const struct { QkRateGain e[5]; uint32_t n; } bad[] = {
+        { { LOOP(0, 0, 0, 3, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 4 },          /* a gain that is a stock */
+        { { LOOP(0, 0, 0, 0, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 4 },          /* a gain in m^3/s */
+        { { LOOP(0, 0, 0, 9, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 4 },          /* a slot that does not exist */
+        { { LOOP(0, 0, 0, QK_NONE, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 4 },    /* a gain of a loop with no slot */
+        { { LOOP(1, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(1, 0) }, 4 },          /* the loop 1 with no loop 0 */
+        { { LOOP(0, 0, 2, 4, true), LOOP(0, 2, 0, 5, false), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 5 },   /* no stock 1 */
+        { { LOOP(0, 0, 0, 4, true), RATE(1, 0), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 5 },  /* a rate of a loop with no gain */
         { { LOOP(0, 0, 0, 4, true), RATE(0, 9), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },  /* a rate slot that does not exist */
-        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(5, 4) }, 3 },          /* a transfer that does not exist */
-        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4), FLOW(1, QK_NONE) }, 4 },   /* a gain and no gain */
-        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE) }, 2 },                       /* the guarded leak has no entry */
-        { { LOOP(0, 0, 0, 4, true), LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },   /* two equal entries */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(5, 4), RATE(0, 0) }, 4 },          /* a transfer that does not exist */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4), FLOW(1, QK_NONE), RATE(0, 0) }, 5 },   /* a gain and no gain */
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), RATE(0, 0) }, 3 },                       /* the guarded leak has no entry */
+        { { LOOP(0, 0, 0, 4, true), LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 5 },   /* two equal entries */
         { { { 7, QK_NONE, QK_NONE, QK_NONE, 4, QK_NONE, false }, FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },   /* no such kind */
         { { { QK_GAIN_RATE, 0, QK_NONE, QK_NONE, 0, QK_NONE, true }, LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },
-        { { { QK_GAIN_LOOP, 0, 0, 0, 4, 1, true }, FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },   /* a gain of a loop with a transfer */
+        { { { QK_GAIN_LOOP, 0, 0, 0, 4, 1, true }, FLOW(0, QK_NONE), FLOW(1, 4), RATE(0, 0) }, 4 },   /* a gain of a loop with a transfer */
         { { { QK_GAIN_FLOW, 0, QK_NONE, QK_NONE, 4, 1, false }, FLOW(0, QK_NONE) }, 2 },  /* a gain of a flow with a loop */
         { { { QK_GAIN_RATE, 0, 0, QK_NONE, 0, QK_NONE, false }, LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 4 },
+        { { LOOP(0, 0, 0, 4, true), FLOW(0, QK_NONE), FLOW(1, 4) }, 3 },          /* a loop with no rate (quad-2pl) */
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, bad[i].e, bad[i].n, guarded);

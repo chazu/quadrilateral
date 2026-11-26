@@ -168,9 +168,14 @@ typedef struct {
  * with another dimension than "s^-1", a transfer that does not exist, a field
  * that is not QK_NONE where the kind has no use for it, a mark `minus` on
  * another kind than QK_GAIN_LOOP, two equal entries, numbers of loops or of
- * stocks that leave gaps, a loop with no gain, a rate of a loop with no gain,
- * a transfer with an entry with no slot and an entry with a slot, and a
- * guarded transfer with no entry of its own. */
+ * stocks that leave gaps, a loop with no gain, a loop with no rate, a rate of
+ * a loop with no gain, a transfer with an entry with no slot and an entry
+ * with a slot, and a guarded transfer with no entry of its own.
+ *
+ * The kernel cannot see that the list of the rates of a loop is not
+ * complete. A loop gives no limit while each rate in its list is zero, so a
+ * rate that is not in the list can move the loop with no limit. The caller
+ * gives the rate of each flow on each stock of the loop. */
 QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
                             const QkRateGain *gains, uint32_t ngains, const bool *guarded);
 void      qk_rate_free(QkKernel *k);

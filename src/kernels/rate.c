@@ -579,8 +579,9 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
 
 /* The loops, their gains and rates, and the gains of each flow, from the
  * entries in the order of cmp_gain. False for entries with no meaning
- * together: gaps in the numbers, a loop with no gain or with too many, and a
- * transfer with an entry with no slot and one with a slot. */
+ * together: gaps in the numbers, a loop with no gain or with too many, a loop
+ * with no rate, and a transfer with an entry with no slot and one with a
+ * slot. */
 static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntransfers)
 {
     uint32_t nloops = 0, nl = 0, nr = 0, no = 0;
@@ -628,7 +629,7 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
     for (uint32_t l = 0; ok && l < nloops; l++) {
         Loop *lp = &g->loops[l];
         const LoopGain *lg = &g->lgains[lp->gain0];
-        ok = lp->ngain <= LOOP_GAINS_MOST;
+        ok = lp->ngain <= LOOP_GAINS_MOST && lp->nrate > 0;       /* a loop with no rate never moves, so it never limits */
         for (uint32_t i = 0; ok && i < lp->ngain; i++) {
             ok = lg[i].row < 2 * lp->ngain && lg[i].column < 2 * lp->ngain;
             if (ok && lg[i].row >= lp->n) lp->n = lg[i].row + 1;
