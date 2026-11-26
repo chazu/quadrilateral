@@ -121,6 +121,20 @@ static void report(const QIr *ir, QWorld *w, int64_t ticks)
         format_value(ir, w, c, text, sizeof text);
         fprintf(stderr, "  %s%s = %s %s\n", c->path, c->inner ? " (an inner value of the law)" : "", text, cell_unit(ir, c));
     }
+    /* A flow can take a stock to exactly zero, because a stock has whole
+     * quanta and the last quantum moves. A law that divides by the stock, or
+     * that needs a part of it, cannot hold then. That is a defect of the
+     * content: a law must hold for an empty stock also (quad-svw). */
+    for (int i = 0; i < 3; i++) {
+        if (p->cell[i] == QI_NONE) continue;
+        const QiCell *c = &ir->cells[p->cell[i]];
+        if (!c->stock) continue;
+        QInterval v = qw_get(w, c->path);
+        if (v.lo != 0 || v.hi != 0) continue;
+        fprintf(stderr, "  hint: the stock %s is empty. A flow can take a stock to exactly zero, and this law cannot hold then.\n"
+                        "  Write the law so that it holds for an empty stock also.\n", c->path);
+        return;
+    }
     /* A transfer changed a stock of the law, and each other field of the law
      * keeps one value at every time. Then the type has no @derived for the
      * field that the laws compute (ADR 0019). */

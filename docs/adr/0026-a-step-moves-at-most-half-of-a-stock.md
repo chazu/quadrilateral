@@ -125,7 +125,7 @@ Branch `size-rule-3` (5e2e375) against `stock-limit` (92b9d7f), same inputs.
 - **The cost of the second input.** About 2000 of its 2710 steps are in the first second. That is the tolerance rule on a rate that grows from zero (`quad-a43`).
 - **Not covered:** a stock behind a port of a model that the owner does not bind as a stock, the flows of a kernel in C in the net flow, and content in C with `qk_rate_new`.
 - **A range of the stock** (`>= 0`, ADR 0023, proposed) would stop the first input at zero also. It does not help a stock with no range, and it does not help the second input.
-- **A stock that a drain takes to exactly zero** (`quad-svw`). A law of the content that divides by that stock then cannot hold, and the run stops. A linear drain does the same without this rule. It needs a decision.
+- **A stock that a drain takes to exactly zero** (`quad-svw`). A law of the content that divides by that stock then cannot hold, and the run stops. A linear drain does the same without this rule. The project owner decided on 2026-11-26 that this is a defect of the content: a law must hold for an empty stock also. The message of `quad run` says that the stock is empty. A rate with no bound at an empty stock still has the older message of the kernel, with no word on the stock.
 - **The middle of a range with zero in it still moves.** `advance` moves the middle of the range of each rate. In the inputs of the hunt that walk has a limit. For a range that comes from an input it has none. That is older than this rule.
 - **One hunt** found five defects in the first form. No hunt was on the repairs yet.
 
