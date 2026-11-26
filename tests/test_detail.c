@@ -3461,3 +3461,75 @@ void test_gain_balance_of_a_long_chain(void)
         qi_free(ir);
     }
 }
+
+/* quad-eso: the size rule in a real net range with zero at one end. A seep of one quantum gives the tank a
+ * gain that follows the stock, so the stock has a size rule. Two inequalities give the leak the range
+ * [0, 0.01 m^3/s × V / (V + 0.001 m^3)], and the net flow has zero at one end. The rule gave no limit in that
+ * state, the gains of the seep are small, and the tank went to -1.999 m^3 with stops of 600 s. The state of
+ * the stall now needs a turn of the sign of the middle of the net flow against its sign at the start of the
+ * step before. Never below 0 at stops of 7 s, 50 s and 600 s. */
+static const char *const SEEP =
+    VOLUME "%flow: { dimension: \"m^3/s\", scale: -9 }\n"
+    "#Tank: #Phenomenon & { volume: %volume, tiny: %flow, half: %volume, most: %flow, z: %flow, seep: %flow,\n"
+    "  outflow: %flow, law: .seep == .tiny * .volume / (.volume + .half),\n"
+    "  lo: .outflow >= .z, hi: .outflow <= .most * .volume / (.volume + .half),\n"
+    "  s:    #Interaction & { source: .volume, rate: .seep, conserved: false },\n"
+    "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+    "tank: #Tank & { volume: 1m^3, tiny: 0.000000001m^3/s, half: 0.001m^3, most: 0.01m^3/s, z: 0m^3/s }\n";
+
+void test_size_rule_turn_of_the_net_flow(void)
+{
+    static const int every[3] = { 7, 50, 600 };
+    for (int c = 0; c < 3; c++) {
+        QIr *ir = compile(SEEP);
+        if (!ir) continue;
+        QWorld *w = build_watched(ir, 1);
+        if (w)
+            for (int t = every[c]; t <= 600; t += every[c]) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "tank.volume") >= 0);
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* The kernel keeps the sign of each net flow in its saved state (quad-eso). A snapshot in the approach to the
+ * stall and in the stall, and its restore in a new world: the two worlds then run the same steps. The leak
+ * that saturates of hunt5/sat18.quad enters the stall at about 102.3 s. */
+void test_size_rule_snapshot_in_the_stall(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -18, conserved: true }\n"
+                      "#Tank: #Phenomenon & { volume: %volume, half: %volume, most: %volume / %time,\n"
+                      "  inflow: %volume / %time, outflow: %volume / %time,\n"
+                      "  speed: .outflow == .most * .volume / (.volume + .half),\n"
+                      "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s, inflow: 0m^3/s }\n");
+    if (!ir) return;
+    static const int64_t at[6] = { 100000000, 102000000, 102300000, 102340000, 150000000, 250000000 };   /* in µs */
+    for (int c = 0; c < 6; c++) {
+        QWorld *first = build_watched(ir, 1), *second = build_watched(ir, 1);
+        if (first && second) {
+            OK(qw_run(first, at[c] * (SEC / 1000000)));
+            void *snap = NULL;
+            size_t len = 0;
+            OK(qw_snapshot(first, &snap, &len));
+            OK(qw_restore(second, snap, len));
+            CHECK(qw_hash(second) == qw_hash(first));
+            const uint64_t b1 = qw_boundaries(first), b2 = qw_boundaries(second);
+            for (int s = 1; s <= 20; s++) {
+                const int64_t t = at[c] * (SEC / 1000000) + (int64_t) s * SEC / 4;
+                OK(qw_run(first, t));
+                OK(qw_run(second, t));
+                CHECK_I64(stock(second, "tank.volume"), stock(first, "tank.volume"));
+                CHECK(qw_hash(second) == qw_hash(first));
+            }
+            CHECK_I64((int64_t) (qw_boundaries(second) - b2), (int64_t) (qw_boundaries(first) - b1));
+            free(snap);
+        }
+        qw_free(first);
+        qw_free(second);
+    }
+    qi_free(ir);
+}

@@ -39,6 +39,7 @@ typedef struct {
     uint32_t        nlgains;
     uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
     Size           *sizes;      /* the size rules of the loops, in the order of the loops */
+    uint32_t        nsizes;
     Mine           *mines;      /* the transfers of the kernel on the stocks of the size rules, in their order */
     uint32_t       *ltols;      /* the tolerance slots of the loops, in the order of the loops */
     uint32_t        most;       /* the largest count of stocks of a loop */
@@ -78,7 +79,10 @@ typedef struct { uint64_t size; int64_t mid; int scale, lg; } Raw;
 enum { LG_NONE = -100000 };
 
 /* x, y, size, mid, raw and p are scratch for the limit of a loop. They are
- * not state: predict writes them before it reads them. */
+ * not state: predict writes them before it reads them. net is state: for
+ * each size rule, the sign of the middle of the net flow on its stock at the
+ * start of the last step (see size_step). Advance writes it, and the snapshot
+ * keeps it after the flows. */
 struct QkInstance {
     const QkHost *host;
     const Gen    *g;
@@ -86,6 +90,7 @@ struct QkInstance {
     km_i128      *size, *mid;   /* for each gain of a loop: its size and its signed value, in the unit of the sums */
     Raw          *raw;          /* for each gain of a loop: its value as the kernel reads it */
     int          *p;            /* the exponent of each stock of the largest loop (see balance) */
+    int8_t       *net;          /* for each size rule: -1, 0 or 1 */
     Flow          flow[];
 };
 
@@ -105,6 +110,7 @@ static void destroy(QkInstance *inst)
     free(inst->mid);
     free(inst->raw);
     free(inst->p);
+    free(inst->net);
     free(inst);
 }
 
@@ -120,7 +126,8 @@ static QkResult create(const QkKernel *self, const QkHost *host, QkCall *call, Q
     inst->mid = calloc(g->nlgains ? g->nlgains : 1, sizeof *inst->mid);
     inst->raw = calloc(g->nlgains ? g->nlgains : 1, sizeof *inst->raw);
     inst->p = calloc(g->most ? g->most : 1, sizeof *inst->p);
-    if (!inst->x || !inst->y || !inst->size || !inst->mid || !inst->raw || !inst->p) {
+    inst->net = calloc(g->nsizes ? g->nsizes : 1, sizeof *inst->net);
+    if (!inst->x || !inst->y || !inst->size || !inst->mid || !inst->raw || !inst->p || !inst->net) {
         destroy(inst);
         return QK_ERROR;
     }
@@ -731,6 +738,7 @@ static bool mine_flow(QkInstance *inst, QkCall *call, const Size *sz, km_i128 *x
 
 static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
 {
+    const int8_t was = inst->net[sz - inst->g->sizes];
     const QkHost *h = inst->host;
     const Gen *g = inst->g;
     QInterval v = h->read(call, sz->level), nv = h->read(call, sz->net);
@@ -756,8 +764,11 @@ static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
         x = km_abs((km_i128) km_mid(nv));
         e = g->slots[sz->net].scale + h->tick_scale(call) - g->slots[sz->level].scale;
         /* In the state of the stall (see stall_state) the rule gives no limit: it would make each step one
-         * tick with no end, and the stock is in the rounding of its rates. The gains still limit the step */
-        if (stall_state(nv.lo, nv.hi, e)) return QK_NO_TIME;
+         * tick with no end, and the stock is in the rounding of its rates. The gains still limit the step.
+         * The stall needs the turn of the middle (see turned) against its sign at the start of the step
+         * before also: a real net range with zero at one end keeps its sign, and the rule holds for it
+         * (quad-eso) */
+        if (stall_state(nv.lo, nv.hi, e) && turned(km_mid(nv), was)) return QK_NO_TIME;
     }
     if (x == 0) return QK_NO_TIME;
     /* the step is part / (x × 10^e) */
@@ -971,21 +982,34 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
         if (q > Q_FMAX || q < Q_FMIN) return too_large(inst, call, t);
         if (q && h->transfer(call, t, (int64_t) q) != QK_HOST_OK) return QK_ERROR;
     }
+    /* the sign of the middle of each net flow at the start of this step, for the size rule (see size_step) */
+    for (uint32_t i = 0; i < g->nsizes; i++) {
+        const QInterval nv = h->read(call, g->sizes[i].net);
+        inst->net[i] = (int8_t) (nv.lo == Q_NINF || nv.hi == Q_INF ? 0 : sign_of(km_mid(nv)));
+    }
     return QK_OK;
 }
 
+/* The saved state: the flows, then the sign of each net flow (see QkInstance) */
 static size_t save(QkInstance *inst, void *buf, size_t len)
 {
-    size_t need = inst->g->k.ntransfers * sizeof(Flow);
-    if (buf && len >= need) memcpy(buf, inst->flow, need);
+    const size_t flows = inst->g->k.ntransfers * sizeof(Flow), need = flows + inst->g->nsizes;
+    if (buf && len >= need) {
+        memcpy(buf, inst->flow, flows);
+        memcpy((char *) buf + flows, inst->net, inst->g->nsizes);
+    }
     return need;
 }
 
 static QkResult restore(QkInstance *inst, const void *buf, size_t len)
 {
-    size_t need = inst->g->k.ntransfers * sizeof(Flow);
+    const size_t flows = inst->g->k.ntransfers * sizeof(Flow), need = flows + inst->g->nsizes;
     if (len != need) return QK_ERROR;
-    memcpy(inst->flow, buf, need);
+    const int8_t *net = (const int8_t *) ((const char *) buf + flows);
+    for (uint32_t i = 0; i < inst->g->nsizes; i++)
+        if (net[i] < -1 || net[i] > 1) return QK_ERROR;
+    memcpy(inst->flow, buf, flows);
+    memcpy(inst->net, net, inst->g->nsizes);
     return QK_OK;
 }
 
@@ -1107,6 +1131,7 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
     bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->ltols && g->mines && g->own0 && g->own && seen && empty;
     g->nloops = nloops;
     g->nlgains = nl;
+    g->nsizes = nlevel;
     nl = nr = nt = 0;
     for (uint32_t i = 0; ok && i < n; i++) {
         if (e[i].kind == QK_GAIN_LOOP) {
