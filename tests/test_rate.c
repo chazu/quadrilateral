@@ -1401,8 +1401,8 @@ void test_rate_size_rule(void)
 
 /* The size rule and the parts of the limit of a loop that came after it
  * (quad-b26, quad-k77). The value and the net flow have the scales of their
- * slots: the shifts of loop_shifts are for the gains only, so gains with
- * scales of -6 and -18 in a loop of two stocks do not change the steps of
+ * slots: the balance of the gains (quad-sab) is for the gains only, so gains
+ * with scales of -6 and -18 in a loop of two stocks do not change the steps of
  * the size rule. A gain with no bound counts as zero in the bound of the
  * loop, and the size rule still holds. The drain is as in
  * test_rate_size_rule: 0.01 m^3/s on 1 m^3, constant. */
