@@ -3913,6 +3913,7 @@ static void gains(Elab *e)
         VEC(QiGain) rows = { 0 };
         VEC(QiBind) binds = { 0 };
         U32Vec mine = { 0 }, done = { 0 }, copies = { 0 };       /* copies: a cell of another phenomenon, and its copy here */
+        U32Vec flows = { 0 };                                    /* pairs of a rate and a ratio (or QI_NONE): the flows of a loop */
         /* the loops with gains that the kernel moves, in the order of their numbers */
         for (uint32_t t = 0; t < ku->ntransfers; t++)
             for (int end = 0; end < 2; end++) {
@@ -3944,7 +3945,7 @@ static void gains(Elab *e)
                 }
             bool watch = false;
             const size_t before = rows.n;
-            done.n = 0;
+            done.n = flows.n = 0;
             /* pass 0: the gains, 1: the rates, 2: the tolerances, for the floor of the second limit (quad-x50) */
             for (int pass = 0; pass < 3 && (!pass || rows.n > before); pass++) {
                 const uint32_t n0 = pass ? r0[l] : l0[l], n1 = pass ? r0[l + 1] : l0[l + 1];
@@ -3961,14 +3962,17 @@ static void gains(Elab *e)
                          * times the rate, in a cell of the exact scale. A loop is at rest while each flow is zero,
                          * and a ratio of zero moves nothing (quad-hqx). A flow of a model that the owner cannot tell
                          * gets a copy that is zero in each other model, so that the loop moves while that flow
-                         * moves (quad-kux). The flows of a reaction with no ratio have one rate */
+                         * moves (quad-kux). One entry for each pair of a rate and a ratio: the flows of a reaction
+                         * with a constant ratio have one rate, and two reactions can share one ratio cell with two
+                         * rates (quad-1lf) */
                         /* a ratio that is a value of the content never turns zero: the rate alone shows the rest */
                         const uint32_t rq = by_rloop[x]->ratio;
-                        const uint32_t ratio = rq != QI_NONE && !(rq < n && g.known[rq]) ? rq : QI_NONE, key = ratio != QI_NONE ? ratio : far;
+                        const uint32_t ratio = rq != QI_NONE && !(rq < n && g.known[rq]) ? rq : QI_NONE;
                         bool again = false;
-                        for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == key;
+                        for (size_t q = 0; q + 1 < flows.n && !again; q += 2) again = flows.v[q] == far && flows.v[q + 1] == ratio;
                         if (again) continue;
-                        VEC_PUSH(done, key);
+                        VEC_PUSH(flows, far);
+                        VEC_PUSH(flows, ratio);
                         Buf name = { 0 }, text = { 0 };
                         qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
                         qf_buf_printf(&text, "the %s %s%s, for the loop of %s", ratio != QI_NONE ? "flow of the rate" : "rate",
@@ -4109,6 +4113,7 @@ static void gains(Elab *e)
         VEC_FREE(binds);
         VEC_FREE(mine);
         VEC_FREE(done);
+        VEC_FREE(flows);
         VEC_FREE(copies);
     }
     free(l0);

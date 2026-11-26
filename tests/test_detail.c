@@ -3322,3 +3322,36 @@ void test_rate_range_around_zero(void)
         qi_free(ir);
     }
 }
+
+/* quad-1lf: two reactions with one ratio cell. The rates of a loop had one entry for each ratio cell, so the
+ * second reaction had none, and with a rate of 0 for the first one the loop did not move for the kernel. The
+ * wood went to -2.0 kg. Now each pair of a rate and a ratio has an entry. Never below 0 at stops of 7 s, 50 s
+ * and 300 s. */
+void test_reaction_two_with_one_ratio(void)
+{
+    static const int every[3] = { 7, 50, 300 };
+    for (int c = 0; c < 3; c++) {
+        QIr *ir = compile("%mass: { dimension: \"kg\", scale: -9, conserved: true }\n"
+                          "#BurnA: #Reaction & { fuel: #Interaction & { conserved: false } }\n"
+                          "#BurnB: #Reaction & { fuel: #Interaction & { conserved: false } }\n"
+                          "#Stove: #Phenomenon & { wood: %mass, half: %mass, ca: %mass / %time, cb: %mass / %time, part: %ratio,\n"
+                          "  share: .part == .wood / (.wood + .half),\n"
+                          "  a: #BurnA & { rate: .ca, fuel: { source: .wood, ratio: .part } },\n"
+                          "  b: #BurnB & { rate: .cb, fuel: { source: .wood, ratio: .part } } }\n"
+                          "stove: #Stove & { wood: 1kg, half: 0.001kg, ca: 0kg/s, cb: 0.01kg/s }\n");
+        if (!ir) continue;
+        uint32_t rates = 0;
+        for (uint32_t k = 0; k < ir->nkernels; k++)
+            for (uint32_t r = 0; r < ir->kernels[k].ngains; r++) rates += ir->kernels[k].gains[r].kind == QI_GAIN_RATE;
+        CHECK_I64(rates, 2);                             /* the flow of each reaction */
+        QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "stove.wood", "kg", -9, 100000));   /* a stall fails at once */
+        if (w)
+            for (int t = every[c]; t <= 300; t += every[c]) {
+                OK(qw_run(w, (int64_t) t * SEC));
+                CHECK(stock(w, "stove.wood") >= 0);
+            }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
