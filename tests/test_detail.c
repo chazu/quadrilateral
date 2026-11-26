@@ -1143,8 +1143,8 @@ void test_reaction_fire(void)
     QIr *ir = compile(FIRE(FLOWS));
     if (!ir) return;
     char *text = qi_text(ir);
-    HAS(text, "  cell fire.burn.fuel.ratio: dim[1]@-9 = 1\n"
-              "  cell fire.burn.tolerance: %ratio = 0.01\n"
+    HAS(text, "  cell fire.burn.fuel.ratio: dim[1]@-9 = 1\n");
+    HAS(text, "  cell fire.burn.tolerance: %ratio = 0.01\n"
               "  cell fire.burning: dim[kg s^-1]@-12 = any\n"
               "  cell fire.heating: dim[m^2 s^-2]@-9 = 15000000\n");
     HAS(text, "  alias fire.burn.heat.ratio = fire.heating\n  alias fire.burn.rate = fire.burning\n");
@@ -1155,10 +1155,14 @@ void test_reaction_fire(void)
               "    stock wood = fire.wood\n"
               "    in heating = fire.heating\n"
               "    link room.energy = r.energy\n"
+              "    in burn.fuel.gain.source = fire.burn.fuel.gain.source\n"
+              "    in burn.heat.gain.sink_1 = fire.burn.heat.gain.sink_1\n"
               "    transfer burn.fuel: fire.wood -> nothing, at the rate fire.burning times the ratio fire.burn.fuel.ratio, "
-              "with the tolerance fire.burn.tolerance\n"
+              "with the tolerance fire.burn.tolerance, with the gain fire.burn.fuel.gain.source\n"
               "    transfer burn.heat: nothing -> r.energy, at the rate fire.burning times the ratio fire.heating, with "
-              "the tolerance fire.burn.tolerance\n");
+              "the tolerance fire.burn.tolerance, with the gain fire.burn.heat.gain.sink_1\n");
+    /* the heat follows the wood, and not the energy of the room: its gain at the room is for the wood (ADR 0024) */
+    HAS(text, "    law fire.burn.heat.gain.sink_1: the gain of fire.burn.heat at r.energy for fire.wood\n");
     /* the flows have no tolerance of their own, and the reaction has one */
     CHECK(!strstr(text, "fire.burn.fuel.tolerance") && !strstr(text, "fire.burn.heat.tolerance"));
     free(text);
@@ -2248,6 +2252,165 @@ void test_rate_balance_of_a_small_stock(void)
             CHECK(v >= 998 && v <= 1002);                           /* the balance is 1000.03 quanta */
         }
         CHECK(qw_boundaries(w) < 10000);                            /* about 1100 steps */
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* --- the kernel keeps its step at half of the time constant (ADR 0024 section 3) ----------------------------- */
+
+/* The volume of basin.volume or tank.volume stays within 1 % of `balance`
+ * (in mm^3) at each stop from `from` on. The stops are far apart. */
+static void stays_at(const char *content, const char *cell, int64_t balance, int every, int stops, int from)
+{
+    QIr *ir = compile(content);
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        for (int i = 1; i <= stops; i++) {
+            OK(qw_run(w, (int64_t) i * every * SEC));
+            int64_t v = stock(w, cell);
+            if (i * every >= from) CHECK(v > balance - balance / 100 && v < balance + balance / 100);
+        }
+        CHECK(qw_boundaries(w) < 100000);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* ADR 0024, acceptance tests 3 and 4. The cases where a guess of the kernel
+ * failed: a reaction with a flow that moves less than two quanta in a step
+ * (quad-kb8), and a stock that the kernel reaches only through a port. The
+ * compiler gives the gain, and the kernel does not guess. */
+void test_gain_keeps_a_balance(void)
+{
+    /* the leak is a reaction with a trace flow: ratio 10^-9 */
+    stays_at(VOLUME
+             "#Leak: #Reaction & { water: #Interaction & { ratio: 1, conserved: false }, trace: #Interaction & { conserved: false } }\n"
+             "#Basin: #Phenomenon & { volume: %volume, trace: %volume, empties: %time, base: %volume / %time,\n"
+             "  inflow: %volume / %time, outflow: %volume / %time, speed: .outflow == .base + .volume / .empties,\n"
+             "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+             "  leak: #Leak & { rate: .outflow, water: { source: .volume }, trace: { sink: .trace, ratio: 0.000000001 } } }\n"
+             "basin: #Basin & { volume: 0.1m^3, trace: 0m^3, empties: 100s, base: 10m^3/s, inflow: 10.002m^3/s }\n",
+             "basin.volume", 200000000, 600, 10, 2400);
+    /* the leak also makes whole pieces: less than two in a step */
+    stays_at(VOLUME "%pieces: { dimension: \"mol\", scale: 0, conserved: true }\n"
+             "#Leak: #Reaction & { water: #Interaction & { ratio: 1, conserved: false }, made: #Interaction & { conserved: false } }\n"
+             "#Basin: #Phenomenon & { volume: %volume, pieces: %pieces, each: %pieces / %volume, empties: %time,\n"
+             "  base: %volume / %time, inflow: %volume / %time, outflow: %volume / %time,\n"
+             "  speed: .outflow == .base + .volume / .empties,\n"
+             "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+             "  leak: #Leak & { rate: .outflow, water: { source: .volume }, made: { sink: .pieces, ratio: .each } } }\n"
+             "basin: #Basin & { volume: 0.1m^3, pieces: 0mol, each: 0.001mol/m^3, empties: 100s, base: 10m^3/s, inflow: 10.002m^3/s }\n",
+             "basin.volume", 200000000, 600, 10, 2400);
+    /* the leak is in another phenomenon, and it takes from the tank through a port: with a base of 10 and of 1000 m^3/s */
+    static const char *const link[2] = {
+        VOLUME "#TankPort: #Port & { volume: %volume }\n"
+        "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, in: #TankPort & { volume: .volume },\n"
+        "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+        "#Drain: #Phenomenon & { tank: #TankPort, empties: %time, base: %volume / %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .base + .tank.volume / .empties,\n"
+        "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 0.1m^3, inflow: 10.002m^3/s }\n"
+        "drain: #Drain & { tank: tank.in, empties: 100s, base: 10m^3/s }\n",
+        VOLUME "#TankPort: #Port & { volume: %volume }\n"
+        "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, in: #TankPort & { volume: .volume },\n"
+        "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+        "#Drain: #Phenomenon & { tank: #TankPort, empties: %time, base: %volume / %time, outflow: %volume / %time,\n"
+        "  speed: .outflow == .base + .tank.volume / .empties,\n"
+        "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+        "tank: #Tank & { volume: 0.1m^3, inflow: 1000.002m^3/s }\n"
+        "drain: #Drain & { tank: tank.in, empties: 100s, base: 1000m^3/s }\n",
+    };
+    stays_at(link[0], "tank.volume", 200000000, 600, 10, 2400);
+    stays_at(link[1], "tank.volume", 200000000, 10000, 20, 20000);
+}
+
+/* ADR 0024, acceptance test 5 (quad-ysx): the time constant limits the first
+ * step after a jump of a rate. A tank at rest for 100000 s, with no water
+ * and no inflow, and then an inflow of 0.002 m^3/s. Before, the kernel took
+ * the whole rest as the span of the change, and the volume was 1 m^3 after
+ * 500 s. The exact value is 0.2 × (1 - e^-5) = 0.19865 m^3. */
+/* Inputs turn a rate up, down and up in a short time (quad-4v9). The rate follows no stock, so the compiler
+ * says that the kernel does not watch it. Then the turns leave no cap on the step, and a long run after
+ * them needs few steps. */
+void test_gain_inputs_that_turn_a_rate(void)
+{
+    QIr *ir = compile("#Store: #Phenomenon & { energy: %energy, power: %energy / %time,\n"
+                      "  heat: #Interaction & { sink: .energy, rate: .power, conserved: false } }\n"
+                      "store: #Store & { energy: 0J, power: 0W }\n");
+    if (!ir) return;
+    CHECK(ir->nkernels == 1 && ir->kernels[0].ntransfers == 1 && !ir->kernels[0].transfers[0].watched);
+    QWorld *w = build(ir, 1);
+    if (w) {
+        OK(qw_run(w, 10 * SEC));
+        OK(qw_input(w, "store.power", qi_point(1500000000000)));    /* 1500 W, in quanta of 10^-9 W */
+        OK(qw_run(w, 10 * SEC + SEC / 1000));
+        OK(qw_input(w, "store.power", qi_point(0)));
+        OK(qw_run(w, 10 * SEC + 2 * (SEC / 1000)));
+        OK(qw_input(w, "store.power", qi_point(1500000000000)));
+        uint64_t before = qw_boundaries(w);
+        OK(qw_run(w, 36000 * SEC));
+        CHECK(qw_boundaries(w) - before < 100);
+        /* 1500 W for 0.001 s, and then from 10.002 s to 36000 s */
+        CHECK_I64(stock(w, "store.energy"), 1500 + 1500 * (int64_t) 35989998);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* A wall with a rate, at a room with two models. The law of a model of the room is on the way from the energy
+ * of a room to the power, and the pass does not follow a law of a model of another phenomenon (ADR 0024
+ * section 5). So the flow has no gain, and the kernel watches its rate as before. */
+void test_gain_at_a_room_with_models(void)
+{
+    QIr *ir = compile(
+        "#RateWall: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %conductance,\n"
+        "  power: %energy / %time, law: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
+        "  heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power } }\n"
+        "roomA: #LumpedRoom & { temperature: 303.15K, capacity: 10000J/K }\n"
+        "roomB: #DetailRoom & { coarse: { temperature: 293.15K, capacity: 10000J/K },\n"
+        "  fine: { c0: { capacity: 2500J/K }, c1: { capacity: 2500J/K }, c2: { capacity: 2500J/K },\n"
+        "          c3: { capacity: 2500J/K }, conductance: 100W/K, tolerance: 5pct }, spread: 0K }\n"
+        "wall: #RateWall & { hot: roomA.west, cold: roomB.west, conductance: 10W/K }\n");
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "    transfer heat: roomA.energy -> roomB.coarse.energy, conserved, at the rate wall.power, with the tolerance "
+              "wall.heat.tolerance, watched for turns\n");
+    CHECK(!strstr(text, "with the gain"));
+    free(text);
+    /* the run is right with the old rule: the two rooms come to 298.15 K */
+    QWorld *w = build(ir, 1);
+    if (w) {
+        OK(qw_run(w, 20000 * SEC));
+        QInterval t = qw_get(w, "roomA.temperature");
+        CHECK(t.lo > 298140000 && t.hi < 298160000);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+void test_gain_after_a_long_rest(void)
+{
+    QIr *ir = compile(VOLUME
+                      "#Tank: #Phenomenon & { volume: %volume, empties: %time, inflow: %volume / %time,\n"
+                      "  outflow: %volume / %time, speed: .outflow == .volume / .empties,\n"
+                      "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "tank: #Tank & { volume: 0m^3, empties: 100s, inflow: 0m^3/s }\n");
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        OK(qw_run(w, 100000 * SEC));
+        CHECK_I64(stock(w, "tank.volume"), 0);
+        CHECK(qw_boundaries(w) < 200);                              /* a tank at rest needs few steps */
+        OK(qw_input(w, "tank.inflow", qi_point(2000000000000)));    /* 0.002 m^3/s, in quanta of 10^-15 m^3/s */
+        OK(qw_run(w, 100500 * SEC));
+        int64_t v = stock(w, "tank.volume");
+        CHECK(v > 196600000 && v < 200700000);                      /* 0.19865 m^3, within 1 % */
+        /* the gain is 1 / 100 s, also for the empty tank, and the step is at most half of 100 s */
+        QInterval gain = qw_get(w, "tank.leak.gain.source");
+        CHECK(gain.lo > 9990000000 && gain.hi < 10010000000);
     }
     qw_free(w);
     qi_free(ir);

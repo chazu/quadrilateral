@@ -12,6 +12,9 @@ typedef struct {
     QkSlot         *slots;
     QkTransfer     *transfers;
     QkRateTransfer *uses;
+    uint32_t       *gains;      /* the slots with the gains of the kernel (ADR 0024) */
+    uint32_t        ngains;
+    bool           *watched;    /* for each transfer: the kernel watches its rate for turns. NULL: each one */
     char           *names;
 } Gen;
 
@@ -147,6 +150,43 @@ static bool moves_stock(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff
     return true;
 }
 
+/* --- the gains (ADR 0024) --- */
+
+/* True if the kernel watches the rate of the transfer t for turns (ADR 0020
+ * section 5). With gains from the compiler, only a rate that can follow a
+ * stock in a way that the gains do not show. With no gains, each rate. */
+static bool watched(const Gen *g, uint32_t t)
+{
+    return !g->watched || g->watched[t];
+}
+
+/* The longest step that the gains allow, in ticks, or QK_NO_TIME. A flow and
+ * a stock that it follows are a loop with the time constant 1 / gain. A step
+ * of more than two time constants makes the stock swing with a growing size.
+ * The loops of a kernel act together, so the kernel adds the sizes of all
+ * its gains, and its step is at most 1 / (2 × the sum). A gain with no value
+ * gives no limit: the stock is zero then. */
+static int64_t gain_limit(QkInstance *inst, QkCall *call)
+{
+    const QkHost *h = inst->host;
+    const Gen *g = inst->g;
+    /* the sum in units of 10^-18 per tick: a gain of 10^-12 per second at a tick of 10^-6 s */
+    km_i128 sum = 0;
+    for (uint32_t i = 0; i < g->ngains; i++) {
+        QInterval v = h->read(call, g->gains[i]);
+        if (v.lo == Q_NINF || v.hi == Q_INF) continue;
+        km_i128 size = km_abs((km_i128) v.lo) > km_abs((km_i128) v.hi) ? km_abs((km_i128) v.lo) : km_abs((km_i128) v.hi);
+        /* to 1/tick with 18 decimals: the scale of the slot and of the tick */
+        int e = g->slots[g->gains[i]].scale + h->tick_scale(call) + 18;
+        if (e >= 0) size = e > 20 ? KM_I128_MAX / 4 : size * km_pow10(e);
+        else size = -e > 36 ? 0 : size / km_pow10(-e);
+        if (sum < KM_I128_MAX / 4) sum += size;
+    }
+    if (sum <= 0) return QK_NO_TIME;
+    km_i128 limit = km_pow10(18) / (2 * sum);
+    return limit < 1 ? 1 : limit >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) limit;
+}
+
 /* The step keeps the change of each rate at about `tolerance` of the rate.
  * The kernel knows how much the rate changed in the time since its last
  * change, and assumes the same slope. With no change in that time, the step
@@ -166,6 +206,18 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
     const Gen *g = inst->g;
     int64_t now = h->now(call);
     out->horizon = out->event_lo = out->event_hi = QK_NO_TIME;
+    /* The time constant limits a step in which the kernel moves something. A
+     * kernel whose rates are all zero moves nothing, so a long step is exact:
+     * a tank at rest needs no steps. A change of a rate ends the prediction,
+     * and the limit holds for the step after it. */
+    int64_t limit = gain_limit(inst, call);
+    bool moving = false;
+    for (uint32_t t = 0; t < g->k.ntransfers && !moving; t++) {
+        int64_t r;
+        if (!rate_now(inst, call, t, &r)) return QK_ERROR;
+        moving = r != 0;
+    }
+    if (!moving) limit = QK_NO_TIME;
     for (uint32_t t = 0; t < g->k.ntransfers; t++) {
         const Flow *f = &inst->flow[t];
         int64_t r, step = 1;
@@ -184,11 +236,15 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
                 step = part >= (km_i128) 2000000000 ? twice : (int64_t) ((km_i128) span * part / 1000000000);
             }
             if (step > twice) step = twice;
-            km_i128 diff = (km_i128) r - f->rate;
-            bool turn = f->sign && moves_stock(inst, call, t, diff, span) && (diff > 0 ? 1 : -1) != f->sign;
-            if ((turn || f->turns) && step > span) step = span;
-            if (f->cap && step > f->cap) step = f->cap;
+            if (watched(g, t)) {
+                km_i128 diff = (km_i128) r - f->rate;
+                bool turn = f->sign && moves_stock(inst, call, t, diff, span) && (diff > 0 ? 1 : -1) != f->sign;
+                if ((turn || f->turns) && step > span) step = span;
+                if (f->cap && step > f->cap) step = f->cap;
+            }
         }
+        /* half of the time constant, for each step, also the first one and the one after a jump of a rate */
+        if (limit != QK_NO_TIME && step > limit) step = limit;
         int64_t until = km_horizon(now, step);
         if (until < out->horizon) out->horizon = until;
     }
@@ -210,7 +266,7 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
             f->since = now;
         } else if (r != f->rate) {
             km_i128 diff = (km_i128) r - f->rate;
-            if (moves_stock(inst, call, t, diff, now - f->since)) {
+            if (watched(g, t) && moves_stock(inst, call, t, diff, now - f->since)) {
                 int8_t sign = diff > 0 ? 1 : -1;
                 f->turns = f->sign && sign != f->sign ? (uint8_t) (f->turns + 1) : 0;
                 f->sign = sign;
@@ -278,12 +334,23 @@ void qk_rate_free(QkKernel *k)
     free(g->slots);
     free(g->transfers);
     free(g->uses);
+    free(g->gains);
+    free(g->watched);
     free(g->names);
     free(g);
 }
 
 QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers)
 {
+    return qk_rate_new_gains(slots, nslots, transfers, ntransfers, NULL, 0, NULL);
+}
+
+QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
+                            const uint32_t *gains, uint32_t ngains, const bool *watched)
+{
+    /* a gain is a slot that the kernel reads */
+    for (uint32_t i = 0; i < ngains; i++)
+        if (!gains || gains[i] >= nslots || slots[gains[i]].role != QK_IN) return NULL;
     if (!nslots || !ntransfers) return NULL;
     size_t text = 0;
     for (uint32_t i = 0; i < nslots; i++) text += strlen(slots[i].name) + strlen(slots[i].dimension) + 2;
@@ -294,10 +361,15 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
     g->transfers = calloc(ntransfers, sizeof *g->transfers);
     g->uses = calloc(ntransfers, sizeof *g->uses);
     g->names = malloc(text);
-    if (!g->slots || !g->transfers || !g->uses || !g->names) {
+    if (ngains) g->gains = malloc(ngains * sizeof *g->gains);
+    if (watched) g->watched = malloc(ntransfers * sizeof *g->watched);
+    if (!g->slots || !g->transfers || !g->uses || !g->names || (ngains && !g->gains) || (watched && !g->watched)) {
         qk_rate_free(&g->k);
         return NULL;
     }
+    if (ngains) memcpy(g->gains, gains, ngains * sizeof *g->gains);
+    if (watched) memcpy(g->watched, watched, ntransfers * sizeof *g->watched);
+    g->ngains = ngains;
     char *p = g->names;
     for (uint32_t i = 0; i < nslots; i++) {
         g->slots[i] = slots[i];

@@ -136,6 +136,14 @@ char *qi_text(const QIr *ir)
                     qf_buf_printf(&b, ", at the rate %s, with the tolerance %s", cell_path(ir, k->transfers[t].rate),
                                   cell_path(ir, k->transfers[t].tolerance));
                 else if (k->transfers[t].stated) qf_buf_printf(&b, ", stated by %s", k->transfers[t].stated);
+                /* the gains (ADR 0024) */
+                if (k->transfers[t].gain[0] != QI_NONE)
+                    qf_buf_printf(&b, ", with the gain %s", cell_path(ir, k->transfers[t].gain[0]));
+                if (k->transfers[t].gain[1] != QI_NONE)
+                    qf_buf_printf(&b, ", with the gain %s", cell_path(ir, k->transfers[t].gain[1]));
+                for (uint32_t m = 0; m < k->transfers[t].nmore; m++)
+                    qf_buf_printf(&b, ", with the gain %s", cell_path(ir, k->transfers[t].more[m]));
+                if (k->transfers[t].watched) qf_buf_puts(&b, ", watched for turns");
                 qf_buf_putc(&b, '\n');
             }
         }

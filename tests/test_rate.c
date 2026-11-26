@@ -471,3 +471,99 @@ void test_rate_reaction_exact(void)
     qw_free(w);
     qk_rate_free(k);
 }
+
+/* --- gains (docs/adr/0024) ----------------------------------------------------------------------------- */
+
+/* A tank with a tap and a leak, as in test_rate_balance, and a gain of the
+ * leak that the caller gives: 0.01 per second, for a time constant of 100 s.
+ * In a world from source the compiler makes the gain from the laws. */
+void test_rate_gains(void)
+{
+    QWorld *w = qw_new(1, -6);
+    QwKind volume, flow, time, ratio, per;
+    QwPhen p;
+    QnCell v, f, e;
+    OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+    OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+    OK(qw_kind(w, "time", "s", -6, false, &time));
+    OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+    OK(qw_kind(w, "per", "s^-1", -12, false, &per));
+    OK(qw_phenomenon(w, "tank", &p));
+    OK(qw_cell(w, "tank.volume", volume, qi_point(0), &v));
+    OK(qw_cell(w, "tank.empties", time, qi_point(TICKS(100)), &e));
+    OK(qw_cell(w, "tank.inflow", flow, qi_point(0), NULL));
+    OK(qw_derived_cell(w, "tank.outflow", flow, qi_top(), &f));
+    OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+    OK(qw_cell(w, "tank.gain", per, qi_point(10000000000), NULL));            /* 0.01 per second */
+    OK(qw_cell(w, "tank.other", per, qi_point(0), NULL));                     /* a second gain, 0 at first */
+    CHECK(qn_quotient(qw_net(w), f, v, e, NULL) == QN_OK);
+    const QkSlot slots[] = {
+        { "inflow", QK_IN, "m^3/s", -15, ANY },
+        { "outflow", QK_IN, "m^3/s", -15, ANY },
+        { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },
+        { "gain", QK_IN, "s^-1", -12, ANY },
+        { "other", QK_IN, "s^-1", -12, ANY },
+    };
+    const QkRateTransfer moves[] = { { "tap", 0, 2, QK_NONE, 3, QK_NONE }, { "leak", 1, 2, 3, QK_NONE, QK_NONE } };
+    const uint32_t gains[] = { 4, 5 };
+    const bool watched[] = { false, false };
+
+    /* a gain is a slot that the kernel reads */
+    const uint32_t stock_gain[] = { 3 }, far_gain[] = { 9 };
+    CHECK(qk_rate_new_gains(slots, 6, moves, 2, stock_gain, 1, watched) == NULL);
+    CHECK(qk_rate_new_gains(slots, 6, moves, 2, far_gain, 1, watched) == NULL);
+
+    QkKernel *k = qk_rate_new_gains(slots, 6, moves, 2, gains, 2, watched);
+    CHECK(k != NULL);
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        /* a tank at rest: all rates are zero, and a long run needs few steps */
+        OK(qw_run(w, TICKS(100000)));
+        CHECK_I64(qw_get(w, "tank.volume").lo, 0);
+        CHECK(qw_boundaries(w) < 100);
+        /* An inflow of 0.002 m^3/s starts. The step after the jump is at most half of the time constant, so
+         * the volume after 500 s is near the exact 0.19865 m^3, and not far above the balance (quad-ysx). */
+        uint64_t before = qw_boundaries(w);
+        OK(qw_input(w, "tank.inflow", qi_point(2000000000000)));
+        OK(qw_run(w, TICKS(100500)));
+        int64_t at500 = qw_get(w, "tank.volume").lo;
+        CHECK(at500 > 196600000 && at500 < 200700000);
+        CHECK(qw_boundaries(w) - before >= 10);                                /* 500 s in steps of 50 s at most */
+        /* the volume comes to the balance of 0.2 m^3 from below, and it does not pass it */
+        int64_t top = at500;
+        for (int t = 100600; t <= 110000; t += 100) {
+            OK(qw_run(w, TICKS(t)));
+            int64_t now = qw_get(w, "tank.volume").lo;
+            CHECK(now >= top - 2 && now <= 200000002);
+            if (now > top) top = now;
+        }
+        CHECK(top > 199999000);
+        /* at the balance, one long run takes steps of half the time constant: about 2 for each 100 s */
+        before = qw_boundaries(w);
+        OK(qw_run(w, TICKS(210000)));
+        uint64_t steps = qw_boundaries(w) - before;
+        CHECK(steps >= 1900 && steps <= 2200);
+        CHECK(llabs(qw_get(w, "tank.volume").lo - 200000000) <= 2);
+        /* a larger gain gives shorter steps: 0.1 per second is a limit of 5 s */
+        OK(qw_input(w, "tank.gain", qi_point(100000000000)));
+        before = qw_boundaries(w);
+        OK(qw_run(w, TICKS(211000)));
+        steps = qw_boundaries(w) - before;
+        CHECK(steps >= 195 && steps <= 220);
+        /* The sizes of all gains add, and a gain below zero counts with its size: 0.01 and -0.03 per second
+         * are a limit of 12.5 s, so 80 steps for each 1000 s. The largest alone gives 60, and the first 20. */
+        OK(qw_input(w, "tank.gain", qi_point(10000000000)));
+        OK(qw_input(w, "tank.other", qi_point(-30000000000)));
+        before = qw_boundaries(w);
+        OK(qw_run(w, TICKS(212000)));
+        steps = qw_boundaries(w) - before;
+        CHECK(steps >= 78 && steps <= 90);
+        OK(qw_input(w, "tank.other", qi_point(0)));
+        /* a gain with no value gives no limit, and the kernel does not fail */
+        OK(qw_input(w, "tank.gain", qi_top()));
+        OK(qw_run(w, TICKS(213000)));
+    }
+    qw_free(w);
+}

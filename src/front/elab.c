@@ -1255,6 +1255,16 @@ static uint32_t cell_of(Law *l, const X *x);
 #define DERIVED_FINEST (-12)
 #define DERIVED_DIGITS 6
 
+static void inner_scale(Elab *e, QiOp op, QType *t)
+{
+    if (op == QI_PRODUCT && t->scale < DERIVED_FINEST) t->scale = DERIVED_FINEST;
+    if (op == QI_QUOTIENT) {
+        int fine = qdim_default_scale(&t->dim, e->f->tick_scale) - DERIVED_DIGITS;
+        if (t->scale > fine) t->scale = (int8_t) fine;
+        if (t->scale < DERIVED_FINEST) t->scale = DERIVED_FINEST;
+    }
+}
+
 /* z = a op b for an expression. z is the cell of the result, or QI_NONE:
  * then a new inner value is the result. The result, or QI_NONE with a diagnostic. */
 static uint32_t lower_arith(Law *l, const X *x, uint32_t z)
@@ -1276,12 +1286,7 @@ static uint32_t lower_arith(Law *l, const X *x, uint32_t z)
          * product gets a scale so fine that no value fits. The exact scale of
          * a quotient is the difference, which can be coarse. So the scale has
          * limits, and the propagator rounds outward. */
-        if (op == QI_PRODUCT && t.scale < DERIVED_FINEST) t.scale = DERIVED_FINEST;
-        if (op == QI_QUOTIENT) {
-            int fine = qdim_default_scale(&t.dim, e->f->tick_scale) - DERIVED_DIGITS;
-            if (t.scale > fine) t.scale = (int8_t) fine;
-            if (t.scale < DERIVED_FINEST) t.scale = DERIVED_FINEST;
-        }
+        inner_scale(e, op, &t);
         z = inner(l, &t, qi_top());
         if (z == QI_NONE) return QI_NONE;
     } else {
@@ -1563,7 +1568,7 @@ static void kernel_use(Elab *e, uint32_t phen, uint32_t model)
         const QkTransfer *kt = &k->transfers[t];
         ku.transfers[t] = (QiTransfer) { keep(e, kt->name), kt->from == QK_NONE ? QI_NONE : ku.binds[kt->from].cell,
                                          kt->to == QK_NONE ? QI_NONE : ku.binds[kt->to].cell, kt->conserved, QI_NONE,
-                                         QI_NONE, NULL, QI_NONE };
+                                         QI_NONE, NULL, QI_NONE, { QI_NONE, QI_NONE }, NULL, 0, false };
     }
     if (ok) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&who);
@@ -1717,7 +1722,7 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
     if (e->fevaluator != QF_BOTTOM) text_value(e, node_arc(mr ? mr->node : ii->node, e->fevaluator), &evname);
     const char *evaluator = evname.s;
 
-    QiKernelUse ku = { phen, owner, "native.rate", 0, qf_alloc(e->mem, (inters->n ? inters->n : 1) * 5 * sizeof(QiBind)), 0,
+    QiKernelUse ku = { phen, owner, "native.rate", 0, qf_alloc(e->mem, (inters->n ? inters->n : 1) * 7 * sizeof(QiBind)), 0,
                        qf_alloc(e->mem, (inters->n ? inters->n : 1) * sizeof(QiTransfer)), 0 };
     bool ok = true;
     for (size_t i = 0; i < inters->n; i++) {
@@ -1893,7 +1898,7 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
             ok = false;
             continue;
         }
-        size_t cap = inters->n * 5;
+        size_t cap = inters->n * 7;                  /* the pass of the gains adds two binds for each transfer */
         End rate_end = { rate, keep(e, e->cells.v[rate].path + strlen(ii->name) + 1), QI_NONE, NULL };
         End tol_end = { tol, keep(e, e->cells.v[tol].path + strlen(ii->name) + 1), QI_NONE, NULL };
         inter_bind(&ku, cap, QK_IN, rate_end);
@@ -1908,7 +1913,7 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
             inter_bind(&ku, cap, e->cells.v[to.cell].phen == phen && to.mphen == QI_NONE ? QK_STOCK : QK_LINK, to);
         ku.transfers[ku.ntransfers++] =
             (QiTransfer) { keep(e, name), from.cell, to.cell, from.cell != QI_NONE && to.cell != QI_NONE, rate, tol,
-                           keep(e, in->text), ratio };
+                           keep(e, in->text), ratio, { QI_NONE, QI_NONE }, NULL, 0, true };
     }
     if (ok && ku.ntransfers) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&evname);
@@ -2589,6 +2594,425 @@ static void phen_maps(Elab *e, uint32_t phen)
     if (e->maps.n > first) qsort(e->maps.v + first, e->maps.n - first, sizeof(QiMap), cmp_map);
 }
 
+/* --- the gain of a flow and a stock (ADR 0024) ---------------------------------------------- */
+
+/* The rate of a flow can follow the stock that the flow moves. The gain is
+ * the change of the flow for one unit of the stock, in 1/s. The compiler
+ * makes it from the laws, as cells and propagators of the content, and the
+ * kernel native.rate keeps its step at half of 1 / gain.
+ *
+ * The pass works in a relative form. For a stock s, the change of a cell c
+ * is rel(c) = (s + 1) × dc/ds: the change of c for a change of s by the size
+ * of s and one unit more. rel(c) has the dimension of c and about its size,
+ * so the scales of an inner value fit (ADR 0018 section 3). rel(s) is s + 1.
+ * The gain is then rel(rate) / (s + 1), which is exact for each value of the
+ * unit. The one unit is there for a stock that is zero: a tank that is empty
+ * still has a gain. The rules are those of a derivative, because rel is a
+ * derivative times one factor:
+ *
+ *     z = a + b      rel(z) = rel(a) + rel(b)
+ *     z = a - b      rel(z) = rel(a) - rel(b)
+ *     z = a * b      rel(z) = a × rel(b) + b × rel(a)
+ *     z = a / b      rel(z) = (rel(a) - z × rel(b)) / b
+ *
+ * A law is a relation, so the pass first finds which cell each propagator
+ * computes, and it uses each rule in that direction. */
+
+/* rel of a cell: nothing (the cell does not follow the stock), the value of
+ * a cell, or unknown (the compiler cannot tell). */
+typedef enum { G_ZERO, G_CELL, G_FAIL } GKind;
+typedef struct { GKind k; uint32_t cell; } GVal;
+
+typedef struct {
+    Elab           *e;
+    Law             l;           /* the law of this gain: its name gives the paths of its cells */
+    uint32_t        phen, model; /* the kernel use that has the flow */
+    const uint32_t *seeds;       /* the stock, or for a stock behind a port of a model, the stock of each model */
+    uint32_t        nseeds;
+    uint32_t        stock;       /* the stock while the model of the start is active */
+    const QiBind   *bind;        /* its bind: the stock of each model, if a model decides */
+    uint32_t        size;        /* the cell with the stock and one unit more, or QI_NONE while no law needs it */
+    uint32_t        n;           /* the cells of the content: the pass looks only at these */
+    const uint32_t *comp;        /* for each cell: the propagator that computes it, or QI_NONE */
+    const uint8_t  *known;       /* for each cell: state, a value of the content, or a number */
+    GVal           *memo;
+    uint8_t        *state;       /* for each cell: 0 new, 1 in work, 2 done */
+} Gain;
+
+static const GVal G_NOTHING = { G_ZERO, QI_NONE }, G_UNKNOWN = { G_FAIL, QI_NONE };
+
+static bool gain_seed(const Gain *g, uint32_t c)
+{
+    for (uint32_t i = 0; i < g->nseeds; i++)
+        if (g->seeds[i] == c) return true;
+    return false;
+}
+
+/* A new inner value with the value of a op b, as a law makes one, with no
+ * diagnostic: QI_NONE if the quantities do not fit. The value has no kind. */
+static uint32_t gain_arith(Gain *g, QiOp op, uint32_t a, uint32_t b)
+{
+    Elab *e = g->e;
+    QType ta = e->ctypes.v[a], tb = e->ctypes.v[b], xa = ta, xb = tb, t;
+    xa.kind = xb.kind = 0;
+    QStatus why = op == QI_PRODUCT ? qtype_mul(&xa, &xb, &t) : op == QI_QUOTIENT ? qtype_div(&xa, &xb, &t) : qtype_sum(&xa, &xb, &t);
+    if (why) return QI_NONE;
+    inner_scale(e, op, &t);
+    if (!fits(&t, &ta, &tb, op, &why)) return QI_NONE;
+    uint32_t z = inner(&g->l, &t, qi_top());
+    if (z != QI_NONE) emit(&g->l, op, z, a, b);
+    return z;
+}
+
+static GVal gain_cell_value(uint32_t c) { return c == QI_NONE ? G_UNKNOWN : (GVal) { G_CELL, c }; }
+
+static GVal gain_add(Gain *g, GVal x, GVal y)
+{
+    if (x.k == G_FAIL || y.k == G_FAIL) return G_UNKNOWN;
+    if (x.k == G_ZERO) return y;
+    if (y.k == G_ZERO) return x;
+    return gain_cell_value(gain_arith(g, QI_SUM, x.cell, y.cell));
+}
+
+static GVal gain_sub(Gain *g, GVal x, GVal y)
+{
+    if (x.k == G_FAIL || y.k == G_FAIL) return G_UNKNOWN;
+    if (y.k == G_ZERO) return x;
+    if (x.k == G_ZERO) {
+        /* 0 - y: a number 0 with the type of y */
+        QType t = g->e->ctypes.v[y.cell];
+        t.kind = 0;
+        uint32_t zero = inner(&g->l, &t, qi_point(0));
+        return zero == QI_NONE ? G_UNKNOWN : gain_cell_value(gain_arith(g, QI_DIFFERENCE, zero, y.cell));
+    }
+    return gain_cell_value(gain_arith(g, QI_DIFFERENCE, x.cell, y.cell));
+}
+
+/* c × x, and x / c, for a cell c of the content */
+static GVal gain_times(Gain *g, uint32_t c, GVal x)
+{
+    return x.k != G_CELL ? x : gain_cell_value(gain_arith(g, QI_PRODUCT, c, x.cell));
+}
+
+static GVal gain_over(Gain *g, GVal x, uint32_t c)
+{
+    return x.k != G_CELL ? x : gain_cell_value(gain_arith(g, QI_QUOTIENT, x.cell, c));
+}
+
+static GVal gain_add(Gain *g, GVal x, GVal y);
+
+/* The cell with the stock and one unit more. For a stock behind a port of a
+ * model, the stock is a copy that follows a switch. */
+static uint32_t gain_size(Gain *g)
+{
+    Elab *e = g->e;
+    if (g->size != QI_NONE) return g->size;
+    uint32_t now = g->bind->mphen == QI_NONE ? g->stock : mirror(&g->l, g->stock, g->bind->mcells, g->bind->mphen);
+    if (now == QI_NONE) return QI_NONE;
+    /* one coherent unit of the stock: a number with the scale 0 */
+    QType unit = qtype_make(0, e->ctypes.v[g->stock].dim, 0);
+    uint32_t one = inner(&g->l, &unit, qi_point(1));
+    if (one == QI_NONE) return QI_NONE;
+    g->size = gain_arith(g, QI_SUM, now, one);
+    return g->size;
+}
+
+static GVal gain_rel(Gain *g, uint32_t c)
+{
+    Elab *e = g->e;
+    if (gain_seed(g, c)) return gain_cell_value(gain_size(g));
+    if (c >= g->n || g->known[c] || g->comp[c] == QI_NONE || e->cells.v[c].domain == QI_SET) return G_NOTHING;
+    if (g->state[c] == 2) return g->memo[c];
+    if (g->state[c] == 1) return G_UNKNOWN;                 /* a loop of laws */
+    g->state[c] = 1;
+    const QiProp p = e->props.v[g->comp[c]];                /* a copy: the pass adds propagators */
+    const uint32_t z = p.cell[0], a = p.cell[1], b = p.cell[2];
+    GVal r = G_UNKNOWN;
+    /* A law of a model works only while that model is active. The pass uses
+     * a law of the model of this flow, and the copy that follows a port of a
+     * model (an equation for each model). Each other law of a model gives
+     * no gain. */
+    bool usable = p.model == QI_NONE || (p.mphen == g->phen && p.model == g->model) || p.op == QI_EQUAL;
+    if (usable) switch (p.op) {
+    case QI_EQUAL:
+        r = gain_rel(g, c == z ? a : z);
+        break;
+    case QI_SUM:
+        r = c == z ? gain_add(g, gain_rel(g, a), gain_rel(g, b))
+                   : gain_sub(g, gain_rel(g, z), gain_rel(g, c == a ? b : a));
+        break;
+    case QI_DIFFERENCE:
+        r = c == z ? gain_sub(g, gain_rel(g, a), gain_rel(g, b))
+            : c == a ? gain_add(g, gain_rel(g, z), gain_rel(g, b))
+                     : gain_sub(g, gain_rel(g, a), gain_rel(g, z));
+        break;
+    case QI_PRODUCT:
+        if (c == z) r = gain_add(g, gain_times(g, a, gain_rel(g, b)), gain_times(g, b, gain_rel(g, a)));
+        else {
+            /* c = z / o, for the other factor o: rel(c) = (rel(z) - c × rel(o)) / o */
+            uint32_t o = c == a ? b : a;
+            r = gain_over(g, gain_sub(g, gain_rel(g, z), gain_times(g, c, gain_rel(g, o))), o);
+        }
+        break;
+    case QI_QUOTIENT:
+        if (c == z) r = gain_over(g, gain_sub(g, gain_rel(g, a), gain_times(g, z, gain_rel(g, b))), b);
+        else if (c == a) r = gain_add(g, gain_times(g, z, gain_rel(g, b)), gain_times(g, b, gain_rel(g, z)));   /* a = z * b */
+        else r = gain_over(g, gain_sub(g, gain_rel(g, a), gain_times(g, b, gain_rel(g, z))), z);                /* b = a / z */
+        break;
+    default: break;                                         /* an inequality or a truth value computes nothing */
+    }
+    g->memo[c] = r;
+    g->state[c] = 2;
+    return r;
+}
+
+/* Which cell each propagator computes. A stock, a field with a value, and a
+ * number of a law are known. A propagator of + - * / or of an equation with
+ * one cell that is not known computes that cell, and the cell is known for
+ * the next propagators. */
+static void gain_directions(Elab *e, uint32_t *comp, uint8_t *known)
+{
+    uint8_t *have = calloc(e->cells.n ? e->cells.n : 1, 1);
+    for (size_t c = 0; c < e->cells.n; c++) {
+        const QiCell *cell = &e->cells.v[c];
+        comp[c] = QI_NONE;
+        known[c] = cell->domain == QI_SET || cell->stock ||
+                   (!cell->derived && cell->base.lo == cell->base.hi && cell->base.lo != Q_NINF && cell->base.lo != Q_INF) ||
+                   (cell->inner && cell->base.lo == cell->base.hi);
+        have[c] = known[c];
+    }
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < e->props.n; i++) {
+            const QiProp *p = &e->props.v[i];
+            if (p->op != QI_EQUAL && p->op != QI_SUM && p->op != QI_DIFFERENCE && p->op != QI_PRODUCT && p->op != QI_QUOTIENT) continue;
+            uint32_t open = QI_NONE, count = 0;
+            for (int k = 0; k < 3; k++)
+                if (p->cell[k] != QI_NONE && !have[p->cell[k]]) {
+                    open = p->cell[k];
+                    count++;
+                }
+            if (count != 1) continue;
+            comp[open] = (uint32_t) i;
+            have[open] = 1;
+            more = true;
+        }
+    }
+    free(have);
+}
+
+/* True if the cell c follows a stock that is not in `ends`, or if the pass
+ * cannot tell: a law of a model that is not the model of the flow is on the
+ * way. `seen` has one mark for each cell of the content. */
+static bool gain_follows_other(Elab *e, const uint32_t *comp, const uint8_t *known, const uint8_t *moves, uint8_t *seen,
+                               uint32_t n, uint32_t c, const uint32_t *ends, uint32_t nends, uint32_t phen, uint32_t model)
+{
+    if (c >= n || seen[c]) return false;
+    seen[c] = 1;
+    if (e->cells.v[c].stock) {
+        /* a cell of a conserved kind that no transfer moves is a value of the content, as a reserve is */
+        if (!moves[c]) return false;
+        for (uint32_t i = 0; i < nends; i++)
+            if (ends[i] == c) return false;
+        return true;
+    }
+    if (known[c] || comp[c] == QI_NONE) return false;
+    const QiProp *p = &e->props.v[comp[c]];
+    if (p->model != QI_NONE && !(p->mphen == phen && p->model == model) && p->op != QI_EQUAL) return true;
+    for (int k = 0; k < 3; k++)
+        if (p->cell[k] != QI_NONE && p->cell[k] != c &&
+            gain_follows_other(e, comp, known, moves, seen, n, p->cell[k], ends, nends, phen, model))
+            return true;
+    return false;
+}
+
+/* Makes the gains of each kernel native.rate (ADR 0024).
+ *
+ * A kernel moves some stocks, and its flows can follow those stocks. For a
+ * flow, a stock i that the flow moves, and a stock j that a flow of the
+ * kernel moves, the gain is
+ *
+ *     the change of the flow for a change of j by the size of j,
+ *     divided by the size of i,
+ *
+ * where the size of a stock is the stock and one unit more. For i = j this
+ * is the change of the flow for one unit of its own stock. For i != j the
+ * sizes make it a number in 1/s also: a change of a mass flow for one joule
+ * has another unit, and it could not add to the others. The sum of the
+ * sizes of the gains of a kernel is a limit for how fast its stocks can
+ * answer to each other, so 1 / sum is a time constant.
+ *
+ * A gain is a derived cell in 1/s with 12 decimals. Its path is the path of
+ * the interaction and `gain.source` or `gain.sink` for i = j, and the same
+ * with `_N` for the stock j of another interaction. */
+static void gains(Elab *e)
+{
+    const uint32_t n = (uint32_t) e->cells.n;
+    uint32_t *comp = calloc(n ? n : 1, sizeof *comp);
+    uint8_t *known = calloc(n ? n : 1, 1), *mark = calloc(n ? n : 1, 1), *moves = calloc(n ? n : 1, 1);
+    gain_directions(e, comp, known);
+    /* the stocks that a transfer of a kernel of the world moves, also of a kernel in C */
+    for (size_t k = 0; k < e->kernels.n; k++) {
+        const QiKernelUse *ku = &e->kernels.v[k];
+        for (uint32_t t = 0; t < ku->ntransfers; t++) {
+            if (ku->transfers[t].from != QI_NONE) moves[ku->transfers[t].from] = 1;
+            if (ku->transfers[t].to != QI_NONE) moves[ku->transfers[t].to] = 1;
+        }
+        for (uint32_t i = 0; i < ku->nbinds; i++)
+            for (uint32_t m = 0; ku->binds[i].mphen != QI_NONE && m < nmodels(e, ku->binds[i].mphen); m++)
+                if (ku->binds[i].role == QK_STOCK || ku->binds[i].role == QK_LINK) moves[ku->binds[i].mcells[m]] = 1;
+    }
+    QDim none = qdim_none(), second = qdim_base(Q_BASE_TIME), per_second;
+    qdim_div(&none, &second, &per_second);
+    /* The changes for one stock are the same for each flow of a kernel, so
+     * the pass keeps its results for each stock, and a second flow uses the
+     * cells of the first. */
+    typedef struct { uint32_t stock; QiBind bind; GVal *memo; uint8_t *state; uint32_t size; } Seen;
+    for (size_t k = 0; k < e->kernels.n; k++) {
+        if (strcmp(e->kernels.v[k].kernel, "native.rate")) continue;
+        const uint32_t phen = e->kernels.v[k].phen, model = e->kernels.v[k].model, nt = e->kernels.v[k].ntransfers;
+        const InstInfo *ii = &e->f->insts.v[e->insts.v[phen]];
+        /* the stocks that the transfers of this kernel move, and each cell that such a stock can be */
+        VEC(Seen) seen = { 0 };
+        U32Vec moved = { 0 };
+        for (uint32_t t = 0; t < nt; t++)
+            for (int end = 0; end < 2; end++) {
+                const QiKernelUse *ku = &e->kernels.v[k];
+                uint32_t stock = end ? ku->transfers[t].to : ku->transfers[t].from;
+                size_t at = 0;
+                while (at < seen.n && seen.v[at].stock != stock) at++;
+                if (stock == QI_NONE || at < seen.n) continue;
+                for (uint32_t i = 0; i < ku->nbinds; i++) {
+                    if (ku->binds[i].cell != stock) continue;
+                    Seen fresh = { stock, ku->binds[i], calloc(n ? n : 1, sizeof(GVal)), calloc(n ? n : 1, 1), QI_NONE };
+                    VEC_PUSH(seen, fresh);
+                    VEC_PUSH(moved, stock);
+                    for (uint32_t m = 0; fresh.bind.mphen != QI_NONE && m < nmodels(e, fresh.bind.mphen); m++)
+                        VEC_PUSH(moved, fresh.bind.mcells[m]);
+                    break;
+                }
+            }
+        /* room for the binds of the gains: a transfer has at most two for each stock */
+        {
+            QiKernelUse *ku = &e->kernels.v[k];
+            QiBind *binds = qf_alloc(e->mem, (ku->nbinds + 2 * (size_t) nt * seen.n + 1) * sizeof(QiBind));
+            memcpy(binds, ku->binds, ku->nbinds * sizeof(QiBind));
+            ku->binds = binds;
+        }
+        for (uint32_t t = 0; t < nt; t++) {
+            if (e->kernels.v[k].transfers[t].rate == QI_NONE || !e->kernels.v[k].transfers[t].stated) continue;
+            const uint32_t rate = e->kernels.v[k].transfers[t].rate, ratio = e->kernels.v[k].transfers[t].ratio;
+            const uint32_t ends[2] = { e->kernels.v[k].transfers[t].from, e->kernels.v[k].transfers[t].to };
+            const char *stated = e->kernels.v[k].transfers[t].stated;
+            /* Does the rate, or the ratio, follow a stock that a transfer of
+             * another kernel moves, and no transfer of this kernel? Then a
+             * loop can go through the flow of the other kernel. The gains do
+             * not show it, and the kernel watches the rate. */
+            memset(mark, 0, n);
+            bool watched = gain_follows_other(e, comp, known, moves, mark, n, rate, moved.v, (uint32_t) moved.n, phen, model);
+            if (!watched && ratio != QI_NONE) {
+                memset(mark, 0, n);
+                watched = gain_follows_other(e, comp, known, moves, mark, n, ratio, moved.v, (uint32_t) moved.n, phen, model);
+            }
+            /* a ratio that is the number 1 changes nothing */
+            bool one = false;
+            if (ratio != QI_NONE) {
+                const QiCell *rc = &e->cells.v[ratio];
+                const QiKind *rk = &e->kinds.v[rc->kind];
+                QDim nodim = qdim_none();
+                int64_t unit = 1;
+                for (int d = rk->scale; d < 0 && unit < INT64_MAX / 10; d++) unit *= 10;
+                one = known[ratio] && rk->scale <= 0 && rk->scale >= -18 && qdim_eq(&e->ctypes.v[ratio].dim, &nodim) &&
+                      rc->base.lo == rc->base.hi && rc->base.lo == unit;
+            }
+            uint32_t *more = qf_alloc(e->mem, (2 * seen.n + 1) * sizeof *more), nmore = 0;
+            uint32_t own[2] = { QI_NONE, QI_NONE };
+            for (size_t j = 0; j < seen.n; j++) {
+                /* the change of the flow for a change of the stock j by its size */
+                Buf name = { 0 }, text = { 0 };
+                const int jend = seen.v[j].stock == ends[0] ? 0 : seen.v[j].stock == ends[1] ? 1 : -1;
+                if (jend >= 0) qf_buf_printf(&name, "%s.gain.%s", stated, jend ? "sink" : "source");
+                else qf_buf_printf(&name, "%s.gain.%s_%zu", stated, ends[0] != QI_NONE ? "source" : "sink", j + 1);
+                /* the cells on the way have the path and the text of the first gain that needs them */
+                if (jend >= 0) qf_buf_printf(&text, "the gain of %s and %s", stated, e->cells.v[seen.v[j].stock].path);
+                else qf_buf_printf(&text, "the gain of %s at %s for %s", stated, e->cells.v[ends[0] != QI_NONE ? ends[0] : ends[1]].path,
+                                   e->cells.v[seen.v[j].stock].path);
+                Law law = { e, phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), model };
+                qf_buf_free(&name);
+                qf_buf_free(&text);
+                Gain g = { e, law, phen, model, seen.v[j].bind.mphen == QI_NONE ? &seen.v[j].stock : seen.v[j].bind.mcells,
+                           seen.v[j].bind.mphen == QI_NONE ? 1 : nmodels(e, seen.v[j].bind.mphen), seen.v[j].stock,
+                           &seen.v[j].bind, seen.v[j].size, n, comp, known, seen.v[j].memo, seen.v[j].state };
+                /* The flow is the rate, and for a flow of a reaction the ratio
+                 * times the rate. A ratio can follow the stock also, as the
+                 * efficiency of a turbine follows a temperature:
+                 * rel(ratio × rate) = ratio × rel(rate) + rate × rel(ratio). */
+                GVal rel = gain_rel(&g, rate);
+                if (ratio != QI_NONE && !one)
+                    rel = gain_add(&g, gain_times(&g, ratio, rel), gain_times(&g, rate, gain_rel(&g, ratio)));
+                seen.v[j].size = g.size;
+                if (rel.k == G_FAIL) watched = true;             /* the pass cannot tell */
+                if (rel.k != G_CELL) continue;
+                /* one gain for each stock i of the flow: divided by the size of i */
+                for (int i = 0; i < 2; i++) {
+                    if (ends[i] == QI_NONE) continue;
+                    size_t at = 0;
+                    while (at < seen.n && seen.v[at].stock != ends[i]) at++;
+                    if (at == seen.n) continue;
+                    Buf gname = { 0 }, gtext = { 0 };
+                    if (at == j) qf_buf_printf(&gname, "%s.gain.%s", stated, i ? "sink" : "source");
+                    else qf_buf_printf(&gname, "%s.gain.%s_%zu", stated, i ? "sink" : "source", j + 1);
+                    if (at == j) qf_buf_printf(&gtext, "the gain of %s and %s", stated, e->cells.v[ends[i]].path);
+                    else qf_buf_printf(&gtext, "the gain of %s at %s for %s", stated, e->cells.v[ends[i]].path,
+                                       e->cells.v[seen.v[j].stock].path);
+                    Sym path = qf_sym(e->f, gname.s);
+                    Law glaw = { e, phen, NULL, keep(e, gtext.s), keep(e, gname.s), inst_loc(ii), model };
+                    qf_buf_free(&gname);
+                    qf_buf_free(&gtext);
+                    Gain gi = { e, glaw, phen, model, seen.v[at].bind.mphen == QI_NONE ? &seen.v[at].stock : seen.v[at].bind.mcells,
+                                seen.v[at].bind.mphen == QI_NONE ? 1 : nmodels(e, seen.v[at].bind.mphen), seen.v[at].stock,
+                                &seen.v[at].bind, seen.v[at].size, n, comp, known, seen.v[at].memo, seen.v[at].state };
+                    uint32_t size = u64map_get(&e->paths, (uint64_t) (uintptr_t) path, NULL) ? QI_NONE : gain_size(&gi);
+                    seen.v[at].size = gi.size;
+                    QType qt = qtype_make(0, per_second, -12);
+                    QStatus why;
+                    if (size == QI_NONE || !fits(&qt, &e->ctypes.v[rel.cell], &e->ctypes.v[size], QI_QUOTIENT, &why)) {
+                        watched = true;                          /* no gain here: a field has the path, or the units do not fit */
+                        continue;
+                    }
+                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true };
+                    VEC_PUSH(e->cells, c);
+                    VEC_PUSH(e->ctypes, qt);
+                    VEC_PUSH(e->start, qi_top());
+                    u64map_put(&e->paths, (uint64_t) (uintptr_t) path, e->cells.n);
+                    uint32_t gain = (uint32_t) e->cells.n - 1;
+                    emit(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
+                    if (at == j) own[i] = gain;
+                    else more[nmore++] = gain;
+                    QiKernelUse *ku = &e->kernels.v[k];
+                    ku->binds[ku->nbinds++] = (QiBind) { keep(e, path + strlen(ii->name) + 1), QK_IN, gain, QI_NONE, NULL };
+                }
+            }
+            QiTransfer *tr = &e->kernels.v[k].transfers[t];
+            tr->gain[0] = own[0];
+            tr->gain[1] = own[1];
+            tr->more = more;
+            tr->nmore = nmore;
+            tr->watched = watched;
+        }
+        for (size_t i = 0; i < seen.n; i++) {
+            free(seen.v[i].memo);
+            free(seen.v[i].state);
+        }
+        VEC_FREE(seen);
+        VEC_FREE(moved);
+    }
+    free(comp);
+    free(known);
+    free(mark);
+    free(moves);
+}
+
 /* --- pass 4: the start ------------------------------------------------------------------------ */
 
 /* "303.15 K": a value of a cell, for a message. */
@@ -2873,6 +3297,9 @@ static QIr *finish(Elab *e)
             REMAP(e->kernels.v[i].transfers[t].rate);
             REMAP(e->kernels.v[i].transfers[t].tolerance);
             REMAP(e->kernels.v[i].transfers[t].ratio);
+            REMAP(e->kernels.v[i].transfers[t].gain[0]);
+            REMAP(e->kernels.v[i].transfers[t].gain[1]);
+            for (uint32_t m = 0; m < e->kernels.v[i].transfers[t].nmore; m++) REMAP(e->kernels.v[i].transfers[t].more[m]);
         }
     }
 #undef REMAP
@@ -3043,6 +3470,7 @@ QIr *qf_elaborate(Front *f, const QiOptions *opt)
             phen_interactions(&e, p, conn0.v[p], conn0.v[p + 1]);
             phen_maps(&e, p);
         }
+    if (f->nerrors == errors0) gains(&e);
     if (f->nerrors == errors0) solve_start(&e);
     QIr *ir = f->nerrors == errors0 ? finish(&e) : NULL;
 

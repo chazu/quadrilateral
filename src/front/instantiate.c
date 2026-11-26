@@ -55,8 +55,11 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
 {
     QkSlot *slots = calloc(ku->nbinds ? ku->nbinds : 1, sizeof *slots);
     QkRateTransfer *moves = calloc(ku->ntransfers, sizeof *moves);
+    /* the gains that the compiler made (ADR 0024): each is a bind of the kernel use */
+    uint32_t *gains = calloc(ku->nbinds ? ku->nbinds : 1, sizeof *gains), ngains = 0;
+    bool *watched = calloc(ku->ntransfers ? ku->ntransfers : 1, sizeof *watched);
     QkKernel *k = NULL;
-    if (slots && moves) {
+    if (slots && moves && gains && watched) {
         for (uint32_t b = 0; b < ku->nbinds; b++) {
             const QiKind *kind = &ir->kinds[ir->cells[ku->binds[b].cell].kind];
             slots[b] = (QkSlot) { ku->binds[b].slot, ku->binds[b].role, kind->dimension, kind->scale, { Q_NINF, Q_INF } };
@@ -69,16 +72,25 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
                 for (uint32_t b = 0; b < ku->nbinds && ends[e] != QI_NONE; b++)
                     if (ku->binds[b].cell == ends[e]) at[e] = b;
             moves[t] = (QkRateTransfer) { tr->name, at[0], at[1], at[2], at[3], at[4] };
+            watched[t] = tr->watched;
+            for (uint32_t b = 0; b < ku->nbinds; b++) {
+                bool is = (tr->gain[0] != QI_NONE && ku->binds[b].cell == tr->gain[0]) ||
+                          (tr->gain[1] != QI_NONE && ku->binds[b].cell == tr->gain[1]);
+                for (uint32_t m = 0; m < tr->nmore && !is; m++) is = ku->binds[b].cell == tr->more[m];
+                if (is) gains[ngains++] = b;
+            }
             /* the kernel reads the tolerance as a part of one, in units of 10^-9 */
             if (at[1] != QK_NONE) {
                 slots[at[1]].scale = -9;
                 slots[at[1]].valid = (QInterval) { 1, 1000000000 };
             }
         }
-        k = qk_rate_new(slots, ku->nbinds, moves, ku->ntransfers);
+        k = qk_rate_new_gains(slots, ku->nbinds, moves, ku->ntransfers, gains, ngains, watched);
     }
     free(slots);
     free(moves);
+    free(gains);
+    free(watched);
     return k;
 }
 

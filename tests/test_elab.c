@@ -1481,9 +1481,11 @@ void test_elab_interactions(void)
     if (ir) {
         char *text = qi_text(ir);
         HAS(text, "kind dim[m^3 s^-1]@-15: m^3 s^-1, scale -15, anonymous\n");
+        /* the compiler makes the gain of the leak and the volume from the law of the outflow (ADR 0024) */
         HAS(text, "    stock volume = tank.volume\n"
+                  "    in leak.gain.source = tank.leak.gain.source\n"
                   "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance "
-                  "tank.leak.tolerance\n");
+                  "tank.leak.tolerance, with the gain tank.leak.gain.source\n");
         free(text);
         QWorld *w = build(ir, 1);
         if (w) {
@@ -1516,8 +1518,10 @@ void test_elab_interactions(void)
                   "    stock volume = tank.volume\n"
                   "    in outflow = tank.outflow\n"
                   "    in leak.tolerance = tank.leak.tolerance\n"
+                  "    in leak.gain.source = tank.leak.gain.source\n"
                   "    transfer fill: nothing -> tank.volume, at the rate tank.inflow, with the tolerance tank.fill.tolerance\n"
-                  "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance tank.leak.tolerance\n");
+                  "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance tank.leak.tolerance, "
+                  "with the gain tank.leak.gain.source\n");
         free(text);
         QWorld *w = build(ir, 1);
         if (w) {
@@ -1567,8 +1571,11 @@ void test_elab_interactions(void)
                                "tolerance: 0.01 }\n", NULL);
     if (ir && native) {
         char *text = qi_text(ir);
+        /* The power follows the energy of each room, through the law of the room in another phenomenon. The
+         * flow has a gain at each of its two stocks, for each of the two stocks. */
         HAS(text, "    transfer heat: roomA.energy -> roomB.energy, conserved, at the rate wall.power, with the tolerance "
-                  "wall.heat.tolerance\n");
+                  "wall.heat.tolerance, with the gain wall.heat.gain.source, with the gain wall.heat.gain.sink, with the gain "
+                  "wall.heat.gain.sink_1, with the gain wall.heat.gain.source_2\n");
         free(text);
         QWorld *w = build(ir, 1), *n = build(native, 1);
         if (w && n) {
@@ -2277,5 +2284,287 @@ void test_examples(void)
         CHECK(heat >= 15000 * (5000000 - wood) && heat < 15000 * (5000000 - wood + 1));
     }
     qw_free(w);
+    qi_free(ir);
+}
+
+/* --- the gain of a flow and a stock (ADR 0024) ------------------------------------------------------ */
+
+#define GAIN_KINDS                                                         \
+    "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"        \
+    "%mass:   { dimension: \"kg\", scale: -6, conserved: true }\n"
+
+/* Compiles a content alone, builds a world, lets the laws run, and gives the
+ * value of a gain in 1/s. *has is false if the content has no such cell, or
+ * if the cell has no value. */
+static double gain_value(const char *content, const char *cell, bool *has, QIr **keep_ir, QWorld **keep_w)
+{
+    *has = false;
+    QIr *ir = compile_alone(content);
+    QWorld *w = ir ? build(ir, 1) : NULL;
+    double value = 0;
+    if (w) {
+        OK(qw_run(w, 0));
+        bool there = false;
+        for (uint32_t i = 0; i < ir->ncells; i++) there |= !strcmp(ir->cells[i].path, cell);
+        QInterval v = there ? qw_get(w, cell) : qi_top();
+        if (there && v.lo != Q_NINF && v.hi != Q_INF) {
+            *has = true;
+            value = ((double) v.lo + (double) v.hi) / 2 * 1e-12;
+        }
+    }
+    if (keep_ir && keep_w) {
+        *keep_ir = ir;
+        *keep_w = w;
+    } else {
+        qw_free(w);
+        qi_free(ir);
+    }
+    return value;
+}
+
+/* The gain agrees with `want` to one part in 100000, and to 10^-11 per second. */
+static void gain_is(const char *content, const char *cell, double want)
+{
+    bool has;
+    double got = gain_value(content, cell, &has, NULL, NULL);
+    CHECK(has);
+    t_checks++;
+    if (!has || fabs(got - want) > 1e-5 * fabs(want) + 1e-11) {
+        t_failures++;
+        fprintf(stderr, "%s:%d: the gain %s is %.12g, expected %.12g\n", __FILE__, __LINE__, cell, has ? got : 0.0 / 0.0, want);
+    }
+}
+
+static void gain_absent(const char *content, const char *cell)
+{
+    QIr *ir = compile_alone(content);
+    if (!ir) return;
+    for (uint32_t i = 0; i < ir->ncells; i++) CHECK(strcmp(ir->cells[i].path, cell) != 0);
+    qi_free(ir);
+}
+
+/* ADR 0024 section 2: the compiler makes the gain of a flow and a stock from
+ * the laws. Each case has a gain that a person can compute. */
+void test_gain_from_laws(void)
+{
+#define TANK(fields, laws, values)                                                                      \
+    GAIN_KINDS "#Tank: #Phenomenon & { volume: %volume, outflow: %volume / %time, " fields "\n"         \
+    "  " laws ",\n"                                                                                     \
+    "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"                  \
+    "tank: #Tank & { volume: " values " }\n"
+
+    /* outflow = volume / empties: 1 / 100 s. An empty tank has the same gain. */
+    gain_is(TANK("empties: %time", "speed: .outflow == .volume / .empties", "2m^3, empties: 100s"), "tank.leak.gain.source", 0.01);
+    gain_is(TANK("empties: %time", "speed: .outflow == .volume / .empties", "0m^3, empties: 100s"), "tank.leak.gain.source", 0.01);
+    gain_is(TANK("empties: %time", "speed: .outflow == .volume / .empties", "0.000000001m^3, empties: 100s"),
+            "tank.leak.gain.source", 0.01);
+
+    /* a large part of the rate does not follow the stock: the gain is that of the part that follows it */
+    gain_is(TANK("empties: %time, base: %volume / %time", "speed: .outflow == .base + .volume / .empties",
+                 "0.1m^3, empties: 100s, base: 1000m^3/s"),
+            "tank.leak.gain.source", 0.01);
+
+    /* the law in another direction: the author states the volume from the outflow */
+    gain_is(TANK("empties: %time", "speed: .volume == .outflow * .empties", "2m^3, empties: 50s"), "tank.leak.gain.source", 0.02);
+    /* a sum in another direction: outflow + back == volume / empties, so outflow = volume / empties - back */
+    gain_is(TANK("empties: %time, back: %volume / %time", "speed: .outflow + .back == .volume / .empties",
+                 "2m^3, empties: 25s, back: 0.01m^3/s"),
+            "tank.leak.gain.source", 0.04);
+
+    /* a product of the stock with itself: outflow = volume × volume / (v0 × t0), so the gain is 2 × volume / (v0 × t0) */
+    gain_is(TANK("v0: %volume, t0: %time", "speed: .outflow == .volume * .volume / .v0 / .t0", "3m^3, v0: 10m^3, t0: 100s"),
+            "tank.leak.gain.source", 2 * 3.0 / (10 * 100));
+    /* the stock below the line: outflow = c / volume, so the gain is -c / volume^2 */
+    gain_is(TANK("c: %volume * %volume / %time", "speed: .outflow == .c / .volume", "2m^3, c: 0.04m^6/s"),
+            "tank.leak.gain.source", -0.04 / 4);
+    /* a difference and a number: outflow = (volume - 0.5 m^3) / empties */
+    gain_is(TANK("empties: %time", "speed: .outflow == (.volume - 0.5m^3) / .empties", "2m^3, empties: 10s"),
+            "tank.leak.gain.source", 0.1);
+
+    /* Laws in another direction, where each side follows the stock.
+     * A sum: outflow + volume / a == volume / b, so outflow = volume / b - volume / a. */
+    gain_is(TANK("a: %time, b: %time", "speed: .outflow + .volume / .a == .volume / .b", "2m^3, a: 100s, b: 20s"),
+            "tank.leak.gain.source", 1.0 / 20 - 1.0 / 100);
+    /* A product: grown == outflow × factor, with grown = volume / t0 and factor = 1 + volume / v1. Then
+     * outflow = volume / (t0 × (1 + volume / v1)), and the gain is 1 / (t0 × (1 + volume / v1)^2). */
+    gain_is(TANK("t0: %time, v1: %volume, grown: %volume / %time, factor: %ratio",
+                 "g1: .grown == .volume / .t0, g2: .factor == 1 + .volume / .v1, speed: .grown == .outflow * .factor",
+                 "3m^3, t0: 100s, v1: 3m^3"),
+            "tank.leak.gain.source", 1.0 / (100 * 4));
+    /* A quotient with the rate above the line: level == outflow / x, with level = volume / v1 and
+     * x = volume / t0. Then outflow = volume^2 / (v1 × t0), and the gain is 2 × volume / (v1 × t0). */
+    gain_is(TANK("t0: %time, v1: %volume, level: %ratio, x: %volume / %time",
+                 "h1: .level == .volume / .v1, h2: .x == .volume / .t0, speed: .level == .outflow / .x", "3m^3, t0: 100s, v1: 10m^3"),
+            "tank.leak.gain.source", 2 * 3.0 / (10 * 100));
+    /* A quotient with the rate below the line: level == x / outflow, with x = volume^2 / (v0 × t0). Then
+     * outflow = volume × v1 / (v0 × t0), and the gain is v1 / (v0 × t0). */
+    gain_is(TANK("t0: %time, v0: %volume, v1: %volume, level: %ratio, x: %volume / %time",
+                 "h1: .level == .volume / .v1, h2: .x == .volume * .volume / .v0 / .t0, speed: .level == .x / .outflow",
+                 "3m^3, t0: 100s, v0: 5m^3, v1: 10m^3"),
+            "tank.leak.gain.source", 10.0 / (5 * 100));
+
+    /* an inequality computes no cell: the law after it gives the rate */
+    gain_is(TANK("empties: %time, most: %volume / %time", "limit: .outflow <= .most, speed: .outflow == .volume / .empties",
+                 "2m^3, empties: 100s, most: 1m^3/s"),
+            "tank.leak.gain.source", 0.01);
+
+    /* the rate does not follow the stock: no cell */
+    gain_absent(TANK("empties: %time", "speed: .outflow == 0.002m^3/s + 0m^3 / .empties", "2m^3, empties: 100s"),
+                "tank.leak.gain.source");
+    gain_absent(GAIN_KINDS "#Tap: #Phenomenon & { volume: %volume, inflow: %volume / %time,\n"
+                "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+                "t: #Tap & { volume: 0m^3, inflow: 0.002m^3/s }\n",
+                "t.tap.gain.sink");
+#undef TANK
+
+    /* A reaction: the flow is the ratio times the rate. The rate follows the
+     * wood: burning = wood / life. fuel has the ratio 1, and heat goes to a
+     * stock that the rate does not follow. */
+#define FIRE(ratio_field, ratio_law, ratio_value)                                                       \
+    GAIN_KINDS "%energy: { dimension: \"J\", scale: -3, conserved: true }\n"                           \
+    "#Burn: #Reaction & { fuel: #Interaction & { conserved: false }, heat: #Interaction & { conserved: false } }\n" \
+    "#Fire: #Phenomenon & { wood: %mass, heat: %energy, life: %time, burning: %mass / %time, heating: %energy / %mass,\n" \
+    "  " ratio_field " speed: .burning == .wood / .life, " ratio_law "\n"                               \
+    "  burn: #Burn & { rate: .burning, fuel: { source: .wood, ratio: " ratio_value " }, heat: { sink: .heat, ratio: .heating } } }\n" \
+    "fire: #Fire & { wood: 5kg, heat: 0J, life: 40min, heating: 15MJ/kg }\n"
+    gain_is(FIRE("", "", "1"), "fire.burn.fuel.gain.source", 1.0 / 2400);
+    gain_absent(FIRE("", "", "1"), "fire.burn.heat.gain.sink");
+    /* a ratio that is a number and not 1 */
+    gain_is(FIRE("", "", "3"), "fire.burn.fuel.gain.source", 3.0 / 2400);
+    /* a ratio that follows the stock: part = wood / 10 kg. The flow is part × burning = wood^2 / (10 kg × life), so the gain
+     * is 2 × wood / (10 kg × life) */
+    gain_is(FIRE("part: %ratio,", "share: .part == .wood / 10kg,", ".part"), "fire.burn.fuel.gain.source", 2 * 5.0 / (10 * 2400));
+#undef FIRE
+
+    /* A law of another phenomenon is on the way: the power of a wall follows
+     * the energy of each room through the law of the room, energy =
+     * capacity × temperature. The gains are conductance / capacity, with the
+     * sign of the temperature in the law of the power. */
+    const char *wall = "%energy: { dimension: \"J\", scale: -3, conserved: true }\n"
+                       "%temperature: { scale: -6 }\n%capacity: { dimension: \"J/K\", scale: -3 }\n"
+                       "%conductance: { dimension: \"W/K\", scale: -3 }\n"
+                       "#Thermal: { temperature: %temperature @derived, capacity: %capacity, energy: %energy }\n"
+                       "#ThermalPort: #Port & #Thermal\n"
+                       "#Room: #Phenomenon & #Thermal & { storage: .energy == .capacity * .temperature,\n"
+                       "  west: #ThermalPort & { temperature: .temperature, capacity: .capacity, energy: .energy } }\n"
+                       "#Wall: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %conductance,\n"
+                       "  power: %energy / %time, flow: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
+                       "  heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power } }\n"
+                       "a: #Room & { temperature: 303.15K, capacity: 10000J/K }\n"
+                       "b: #Room & { temperature: 293.15K, capacity: 40000J/K }\n"
+                       "wall: #Wall & { hot: a.west, cold: b.west, conductance: 20W/K }\n";
+    gain_is(wall, "wall.heat.gain.source", 20.0 / 10000);
+    gain_is(wall, "wall.heat.gain.sink", -20.0 / 40000);
+    /* The flow follows the two stocks, and it moves the two. So it has a gain at each stock for the other
+     * stock also: the change of the flow for a change of the other stock by its size (and one joule), divided
+     * by the size of this stock. The sizes make a number in 1/s. */
+    {
+        const double eh = 10000 * 303.15 + 1, ec = 40000 * 293.15 + 1;
+        gain_is(wall, "wall.heat.gain.sink_1", eh * (20.0 / 10000) / ec);
+        gain_is(wall, "wall.heat.gain.source_2", ec * (-20.0 / 40000) / eh);
+    }
+    /* no rate of the wall follows a stock that another kernel alone moves, so the kernel does not watch it */
+    {
+        QIr *ir = compile_alone(wall);
+        if (ir) {
+            char *text = qi_text(ir);
+            CHECK(!strstr(text, "watched for turns"));
+            free(text);
+        }
+        qi_free(ir);
+    }
+
+    /* A model: the law of the model of the flow gives the gain, in that model. The model that is not active
+     * has a gain with no value. */
+    {
+        const char *two = GAIN_KINDS
+            "#Slow: #Model & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+            "  speed: .outflow == .volume / .empties,\n"
+            "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+            "#Two: #Phenomenon & { model: *\"slow\" | text, slow: #Slow, fast: #Slow }\n"
+            "t: #Two & { slow: { volume: 2m^3, empties: 100s }, fast: { empties: 10s } }\n";
+        bool has;
+        gain_is(two, "t.slow.leak.gain.source", 0.01);
+        gain_value(two, "t.fast.leak.gain.source", &has, NULL, NULL);
+        CHECK(!has);
+        QIr *ir = compile_alone(two);
+        if (ir) {
+            char *text = qi_text(ir);
+            HAS(text, ", in the model t.fast: t.fast.leak.gain.source = ");
+            HAS(text, ", in the model t.slow: t.slow.leak.gain.source = ");
+            free(text);
+        }
+        qi_free(ir);
+    }
+
+    /* Which rates the kernel watches for turns (ADR 0024 section 3). The pump follows the level of the tank b,
+     * and its flow goes into the tank a: a loop through the kernels of a and b. A tap with a rate that the
+     * application gives follows no stock. The feeder follows its bunker, and the reserve is a value of the
+     * content, and not a stock that something moves. */
+    {
+        QIr *ir = compile_alone(
+            GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
+            "#Stage: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+            "  speed: .outflow == .volume / .empties, in: #TankPort & { volume: .volume }, down: #TankPort,\n"
+            "  pass: #Interaction & { source: .volume, sink: .down.volume, rate: .outflow } }\n"
+            "#Last: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+            "  speed: .outflow == .volume / .empties, in: #TankPort & { volume: .volume },\n"
+            "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+            "#Pump: #Phenomenon & { into: #TankPort, sees: #TankPort, target: %volume, most: %volume / %time,\n"
+            "  fill: %ratio, pumping: %volume / %time, gauge: .fill == .sees.volume / .target,\n"
+            "  control: .pumping == .most * (1 - .fill),\n"
+            "  feed: #Interaction & { sink: .into.volume, rate: .pumping, conserved: false } }\n"
+            "#Tap: #Phenomenon & { into: #TankPort, rate: %volume / %time,\n"
+            "  give: #Interaction & { sink: .into.volume, rate: .rate, conserved: false } }\n"
+            "#Bunker: #Phenomenon & { coal: %mass, reserve: %mass, feed: %mass / %time, level: %ratio, fed: %mass / %time,\n"
+            "  fill: .level == .coal / .reserve, feeder: .fed == .feed * .level / (.level + 1),\n"
+            "  move: #Interaction & { source: .coal, rate: .fed, conserved: false } }\n"
+            "a: #Stage & { volume: 0m^3, empties: 100s, down: b.in }\n"
+            "b: #Last & { volume: 0m^3, empties: 200s }\n"
+            "pump: #Pump & { into: a.in, sees: b.in, target: 1m^3, most: 0.01m^3/s }\n"
+            "tap: #Tap & { into: a.in, rate: 0.001m^3/s }\n"
+            "bunker: #Bunker & { coal: 12000kg, reserve: 100kg, feed: 0.5kg/s }\n");
+        if (ir) {
+            char *text = qi_text(ir);
+            HAS(text, "    transfer feed: nothing -> a.volume, at the rate pump.pumping, with the tolerance pump.feed.tolerance, "
+                      "watched for turns\n");
+            HAS(text, "    transfer give: nothing -> a.volume, at the rate tap.rate, with the tolerance tap.give.tolerance\n");
+            HAS(text, "    transfer move: bunker.coal -> nothing, at the rate bunker.fed, with the tolerance bunker.move.tolerance, "
+                      "with the gain bunker.move.gain.source\n");
+            HAS(text, "with the tolerance a.pass.tolerance, with the gain a.pass.gain.source, with the gain a.pass.gain.sink_1\n");
+            free(text);
+            for (uint32_t k = 0; k < ir->nkernels; k++)
+                for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++)
+                    CHECK(ir->kernels[k].transfers[t].watched == !strcmp(ir->kernels[k].transfers[t].name, "feed"));
+        }
+        qi_free(ir);
+    }
+
+    /* an inequality computes nothing, so a rate that only an inequality bounds has no gain */
+    gain_absent(GAIN_KINDS "#T: #Phenomenon & { volume: %volume, most: %volume / %time, outflow: %volume / %time, empties: %time,\n"
+                "  bound: .outflow <= .volume / .empties,\n"
+                "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                "t: #T & { volume: 2m^3, outflow: 0.001m^3/s, empties: 100s }\n",
+                "t.leak.gain.source");
+
+    /* the cells of a gain are in the IR, with paths, and the kernel reads the gain */
+    QIr *ir = compile_alone(GAIN_KINDS "#Tank: #Phenomenon & { volume: %volume, outflow: %volume / %time, empties: %time,\n"
+                            "  speed: .outflow == .volume / .empties,\n"
+                            "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                            "tank: #Tank & { volume: 2m^3, empties: 100s }\n");
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-12 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 1\n");
+        HAS(text, "    law tank.leak.gain.source: the gain of tank.leak and tank.volume\n");
+        HAS(text, "    in leak.gain.source = tank.leak.gain.source\n");
+        HAS(text, "  tank.leak.gain.source: narrowed by ");
+        free(text);
+        for (uint32_t k = 0; k < ir->nkernels; k++)
+            for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++) {
+                const QiTransfer *tr = &ir->kernels[k].transfers[t];
+                CHECK(tr->gain[0] != QI_NONE && tr->gain[1] == QI_NONE && tr->nmore == 0 && !tr->watched);
+                if (tr->gain[0] != QI_NONE) STR_EQ(ir->cells[tr->gain[0]].path, "tank.leak.gain.source");
+            }
+    }
     qi_free(ir);
 }

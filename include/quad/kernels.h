@@ -87,6 +87,29 @@ typedef struct {
 } QkRateTransfer;
 
 QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers);
+
+/* The gains of a transfer (ADR 0024): the slot with the gain of the transfer
+ * and its source, and the slot with the gain of the transfer and its sink,
+ * or QK_NONE. A gain is an IN slot with the dimension "s^-1": the change of
+ * the flow for one unit of the stock. The compiler makes the gains from the
+ * laws of the content.
+ *
+ * `gains` lists the slots with the gains of the kernel: for each transfer and
+ * each stock that a transfer of the kernel moves, the change of the flow of
+ * that transfer for one unit of that stock, if the flow follows the stock.
+ * The kernel keeps its step at half of the time constant: 1 divided by two
+ * times the sum of the sizes of all its gains.
+ *
+ * `watched` has one entry for each transfer. True says that the flow can
+ * follow a stock in a way that the gains do not show: it follows a stock
+ * that no transfer of the kernel moves, or the compiler cannot tell. The
+ * kernel then watches the rate for turns, with the cap and the noise rule of
+ * ADR 0020 section 5. A transfer that is not watched has none of them.
+ *
+ * qk_rate_new_gains is qk_rate_new with the gains. With `watched` NULL, each
+ * transfer is watched, as in qk_rate_new. */
+QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
+                            const uint32_t *gains, uint32_t ngains, const bool *watched);
 void      qk_rate_free(QkKernel *k);
 
 #endif

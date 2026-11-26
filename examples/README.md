@@ -150,15 +150,17 @@ time [s]    tank.volume [m^3]  tank.outflow [m^3 s^-1]
 240               0.182503146            0.00182503146
 360               0.195277914            0.00195277914
 480               0.198991953            0.00198991953
-600                0.19993646             0.0019993646
-720               0.199989867            0.00199989867
-840               0.200002027            0.00200002027
-960               0.199999594            0.00199999594
-1080              0.200000081            0.00200000081
-1200              0.199999984            0.00199999984
+600               0.199798391            0.00199798391
+720               0.199957662            0.00199957662
+840               0.199991532            0.00199991532
+960               0.199998222            0.00199998222
+1080              0.199999644            0.00199999644
+1200              0.199999926            0.00199999926
 ```
 
 The level comes to the inflow times the time constant: 0.002 m^3/s × 100 s = 0.2 m^3. Each interaction has a `tolerance` with the default 1 %. A smaller tolerance gives shorter steps and a smaller error.
+
+The compiler reads from the law how strongly the leak follows the volume: one m^3 more gives 0.01 m^3/s more. That number is the gain of the leak, and the kernel keeps its step below half of the time constant (ADR 0024). `--show tank.leak.gain.source` shows the gain.
 
 ## thermal.quad and detail-room.quad: a room with two models
 

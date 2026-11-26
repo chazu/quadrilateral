@@ -164,6 +164,16 @@ typedef struct {
     uint32_t    rate, tolerance;   /* indices into cells; QI_NONE for a transfer of a kernel in C */
     const char *stated;      /* the interaction in source that states the transfer, wall.flow, or NULL */
     uint32_t    ratio;       /* a flow of a reaction (ADR 0021 section 7): the cell of its ratio. Else QI_NONE */
+    uint32_t    gain[2];     /* the gain of the transfer and its source, and of the transfer and its sink (ADR
+                                0024): indices into cells, in 1/s. QI_NONE if the flow does not follow that
+                                stock, or if the compiler cannot tell */
+    uint32_t   *more;        /* the gains of the transfer and the stocks that other transfers of the same kernel
+                                move: indices into cells */
+    uint32_t    nmore;
+    bool        watched;     /* the flow can follow a stock in a way that the gains do not show: it follows a
+                                stock that no transfer of its kernel moves, or the compiler cannot tell. The
+                                kernel then watches the rate for turns (ADR 0020 section 5). False for a flow
+                                that follows no stock, and for a flow whose gains show each stock that it follows */
 } QiTransfer;
 
 /* A kernel of a phenomenon, or of one model of it, with the cell that each
