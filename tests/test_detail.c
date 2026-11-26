@@ -89,6 +89,17 @@ static QWorld *build(const QIr *ir, uint64_t seed)
     return w;
 }
 
+/* build with the watchdog of tests/watch.c: a defect that stalls the run fails at once (quad-tdz). A world
+ * whose steps cost much takes a lower count (build_steps) */
+static QWorld *build_steps(const QIr *ir, uint64_t seed, uint64_t most)
+{
+    QWorld *w = build(ir, seed);
+    if (w) CHECK(t_steps(w, most));
+    return w;
+}
+
+static QWorld *build_watched(const QIr *ir, uint64_t seed) { return build_steps(ir, seed, 300000); }
+
 /* One detail room of the type `type`, with the coarse model at the start. */
 #define ROOM(type)                                                                                      \
     "r: " type " & { coarse: { temperature: 293.15K, capacity: 10000J/K },\n"                          \
@@ -1175,7 +1186,7 @@ void test_reaction_fire(void)
     CHECK(k->ntransfers == 2 && k->transfers[0].ratio != QI_NONE && k->transfers[1].ratio != QI_NONE);
     CHECK(!strcmp(ir->cells[k->transfers[1].ratio].path, "fire.heating") && k->transfers[0].rate == k->transfers[1].rate &&
           k->transfers[0].tolerance == k->transfers[1].tolerance && !strcmp(k->transfers[0].stated, "fire.burn.fuel"));
-    QWorld *w = build(ir, 1), *again = build(ir, 1);
+    QWorld *w = build_watched(ir, 1), *again = build_watched(ir, 1);
     if (w && again) {
         const int64_t wood0 = stock(w, "fire.wood"), heat0 = stock(w, "r.energy");
         CHECK_I64(wood0, 5000000);
@@ -1201,7 +1212,7 @@ void test_reaction_fire(void)
                  "  mix: #Mix & { rate: .speed, a: { source: .a, sink: .c }, b: { source: .b, sink: .c } } }\n"
                  "vat: #Vat & { a: 10kg, b: 10kg, c: 0kg, speed: 1g/s }\n");
     if (ir) {
-        w = build(ir, 1);
+        w = build_watched(ir, 1);
         if (w) {
             for (int t = 1; t <= 4001; t += 500) {
                 OK(qw_run(w, t * SEC));
@@ -1225,7 +1236,7 @@ void test_reaction_fire(void)
         text = qi_text(ir);
         HAS(text, "  kernel K0, at a boundary, in the model lit: native.rate\n");
         free(text);
-        w = build(ir, 1);
+        w = build_watched(ir, 1);
         if (w) {
             OK(qw_run(w, 100 * SEC));
             CHECK_I64(stock(w, "h.lit.wood"), 1000000 - 200000);
@@ -2134,7 +2145,7 @@ void test_rate_balance_with_other_kernels(void)
     QIr *ir = compile(GRATE);
     if (!ir) return;
     QWorld *w = build(ir, 1);
-    if (w) CHECK(t_watch(w, "fire.bed", "kg", -6, 200000));   /* a stall fails at once (quad-tdz) */
+    if (w) CHECK(t_steps(w, 200000));   /* a stall fails at once (quad-tdz) */
     if (w) {
         /* a stop each second, so that a step of one tick ends the test and does not hold it */
         const uint64_t limit = 100000;
@@ -2194,7 +2205,7 @@ void test_rate_swing_in_a_large_rate(void)
     for (int k = 0; k < 2; k++) {
         QIr *ir = compile(cases[k].src);
         if (!ir) continue;
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             for (int i = 1; i <= cases[k].stops; i++) {
                 OK(qw_run(w, (int64_t) i * cases[k].every * SEC));
@@ -2249,7 +2260,7 @@ void test_rate_balance_of_a_small_stock(void)
                       "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
                       "tank: #Tank & { volume: 0m^3, empties: 100s, inflow: 0.0000000100003m^3/s }\n");
     if (!ir) return;
-    QWorld *w = build(ir, 1);
+    QWorld *w = build_watched(ir, 1);
     if (w) {
         /* four stops in 12 h: a stop each time constant hides the defect */
         for (int h = 3; h <= 12; h += 3) {
@@ -2272,7 +2283,7 @@ static void stays_at(const char *content, const char *cell, int64_t balance, int
     QIr *ir = compile(content);
     if (!ir) return;
     QWorld *w = build(ir, 1);
-    if (w) CHECK(t_watch(w, cell, "m^3", -9, 200000));   /* a stall fails at once (quad-tdz) */
+    if (w) CHECK(t_steps(w, 100000));   /* a stall fails at once (quad-tdz): the count that the test allows */
     if (w) {
         for (int i = 1; i <= stops; i++) {
             OK(qw_run(w, (int64_t) i * every * SEC));
@@ -2374,7 +2385,7 @@ void test_gain_of_a_stock_with_many_kernels(void)
                       "tank: #Tank & { volume: 0m^3, empties: 5s }\n"
                       "pump: #Pump & { into: tank.side, rate: 0m^3/s }\n");
     if (ir) {
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_steps(ir, 1, 10000);
         if (w) {
             OK(qw_run(w, 100000 * SEC));
             CHECK(qw_boundaries(w) < 200);                          /* at rest: few steps */
@@ -2393,7 +2404,7 @@ void test_gain_of_a_stock_with_many_kernels(void)
                  "  ohm: .current == (.b - .a) / .life, wire: #Interaction & { source: .b, sink: .a, rate: .current } }\n"
                  "pair: #Pair & { a: -5C, b: 5C, life: 10000s }\n");
     if (ir) {
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_steps(ir, 1, 10000);
         if (w) {
             OK(qw_run(w, 10000 * SEC));
             int64_t a = stock(w, "pair.a"), b = stock(w, "pair.b");
@@ -2427,7 +2438,7 @@ void test_gain_of_a_pair_of_stocks(void)
     if (!ir) return;
     for (uint32_t k = 0; k < ir->nkernels; k++)
         for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++) CHECK(!ir->kernels[k].transfers[t].watched);
-    QWorld *w = build(ir, 1), *again = build(ir, 1);
+    QWorld *w = build_watched(ir, 1), *again = build_watched(ir, 1);
     if (w && again) {
         for (int t = 20000; t <= 200000; t += 20000) {
             OK(qw_run(w, (int64_t) t * SEC));
@@ -2520,7 +2531,7 @@ void test_gain_after_a_long_rest(void)
                       "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
                       "tank: #Tank & { volume: 0m^3, empties: 100s, inflow: 0m^3/s }\n");
     if (!ir) return;
-    QWorld *w = build(ir, 1);
+    QWorld *w = build_watched(ir, 1);
     if (w) {
         OK(qw_run(w, 100000 * SEC));
         CHECK_I64(stock(w, "tank.volume"), 0);
@@ -2600,7 +2611,7 @@ void test_gain_of_a_ring(void)
         for (const char *at = ir_text; (at = strstr(at, "    loop 0: ")); at++) lines++;
         CHECK(lines == 18);                                         /* 12 gains, 3 rates and 3 tolerances, in one kernel */
         free(ir_text);
-        QWorld *w = build(ir, 1), *again = build(ir, 1), *later = build(ir, 1);
+        QWorld *w = build_steps(ir, 1, 10000), *again = build_steps(ir, 1, 10000), *later = build_steps(ir, 1, 10000);
         if (w && again && later) {
             for (int t = 25; t <= 100; t += 25) {
                 OK(qw_run(w, t * SEC));
@@ -2670,7 +2681,7 @@ void test_gain_of_many_kernels_on_one_stock(void)
     ir = text ? compile_alone(text) : NULL;
     free(text);
     if (!ir) return;
-    QWorld *w = build(ir, 1);
+    QWorld *w = build_steps(ir, 1, 6000);
     if (w) {
         OK(qw_run(w, 20 * SEC));
         CHECK(llabs(stock(w, "lake.volume") - 4803900) <= 100);
@@ -2701,7 +2712,7 @@ void test_gain_of_a_damped_swing(void)
                             "s: #Sys & { x0: 1m^3, x1: 0m^3, b0: 100m^3/s, b1: 100m^3/s, a0_0: -5Hz, a0_1: -30Hz, a1_0: 30Hz, "
                             "a1_1: -5Hz }\n");
     if (!ir) return;
-    QWorld *w = build(ir, 1);
+    QWorld *w = build_watched(ir, 1);
     if (w) {
         for (int t = 2; t <= 100; t += 2) {
             OK(qw_run(w, t * SEC));
@@ -2728,7 +2739,7 @@ void test_gain_of_a_damped_swing(void)
                        "b: #Last & { volume: 1100m^3, empties: 10s }\n"
                        "pump: #Pump & { into: a.in, sees: b.in, target: 1000m^3, most: 10000m^3/s, base: 100m^3/s }\n");
     if (!ir) return;
-    w = build(ir, 1);
+    w = build_watched(ir, 1);
     if (w) {
         for (int t = 7; t <= 400; t += 7) {
             OK(qw_run(w, t * SEC));
@@ -2787,7 +2798,7 @@ void test_gain_of_a_model_owner(void)
     HAS(text, "    transfer heat: hall.energy -> room.coarse.energy, conserved, at the rate wall.power, with the tolerance "
               "wall.heat.tolerance, watched for turns\n");
     free(text);
-    QWorld *two[2] = { build(ir, 1), build(ir, 1) };
+    QWorld *two[2] = { build_watched(ir, 1), build_watched(ir, 1) };
     for (int i = 0; i < 2 && two[0] && two[1]; i++) {
         QWorld *w = two[i];
         OK(qw_run(w, 500 * SEC));
@@ -2831,7 +2842,7 @@ void test_gain_of_a_model_owner(void)
               "watched for turns\n");
     HAS(text, "    loop 0: row t.slow.volume, column t.slow.volume, the gain t.slow.leak.gain.source, minus\n");
     free(text);
-    QWorld *w = build(ir, 1);
+    QWorld *w = build_watched(ir, 1);
     if (w) {
         OK(qw_run(w, 2000 * SEC));
         CHECK(llabs(stock(w, "t.slow.volume") - 1000000000) <= 1000);    /* the balance of 1 m^3 */
@@ -2874,7 +2885,7 @@ void test_size_rule_for_a_leak_that_saturates(void)
         QIr *ir = compile(content[c]);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 50000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 50000));   /* a stall fails at once */
         if (w) {
             int64_t v[6];
             volumes(w, "tank.volume", 50, 300, v);
@@ -2914,7 +2925,7 @@ void test_size_rule_for_a_leak_from_an_empty_tank(void)
         QIr *ir = compile(content[c]);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 50000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 100000 * SEC));
             CHECK_I64(stock(w, "tank.volume"), 0);
@@ -2948,7 +2959,7 @@ void test_size_rule_through_zero(void)
                       "cell: #Cell & { q: -1C, k: 1000000C*s, current: 0.01C/s }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "cell.q", "C", -9, 50000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 200 * SEC));
             int64_t q = stock(w, "cell.q");
@@ -2966,7 +2977,7 @@ void test_size_rule_through_zero(void)
                  "bin: #Bin & { p: 0mol, k: 100000mol*s, inflow: 0.001mol/s }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "bin.p", "mol", 0, 50000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 100000 * SEC));
             int64_t p = stock(w, "bin.p");
@@ -3043,7 +3054,7 @@ void test_size_rule_near_zero_with_a_coarse_rate(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -18, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w) {
             int64_t v[3];
             if (run_capped(w, "tank.volume", 100, 300, 20000, v))
@@ -3109,15 +3120,20 @@ void test_size_rule_next_to_a_model(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         /* each propagator of the size rule and of the copies that follow a model is one way */
-        uint32_t copies = 0;
+        uint32_t copies = 0, taps = 0;
         for (uint32_t p = 0; p < ir->nprops; p++)
             if (strstr(ir->props[p].name, ".size.") || strstr(ir->props[p].law, "while its model is active")) {
-                CHECK(ir->props[p].oneway);
-                copies += ir->props[p].model != QI_NONE && !strncmp(ir->props[p].name, "tank.", 5);
+                const QiProp *pr = &ir->props[p];
+                CHECK(pr->oneway);
+                const bool copy = pr->model != QI_NONE && !strncmp(pr->name, "tank.", 5);
+                copies += copy;
+                /* the copy in the model on takes the tap, and the copy in the model off is zero (mc_zero2) */
+                taps += copy && pr->cell[1] != QI_NONE && !strcmp(ir->cells[pr->cell[1]].path, "feed.on.inflow");
             }
         CHECK(copies == 4);                            /* the tap in the net flow and in the rates: on and off for each */
+        CHECK(taps == 2);
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         QwPhen feed;
         if (w && qw_find_phenomenon(w, "feed", &feed) == QW_OK) {
             /* few stops: a stop limits a step, and many stops hide the defect */
@@ -3157,7 +3173,7 @@ void test_size_rule_next_to_a_model(void)
                       "0.02m^3/s } }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w) {
             /* stops of 100 s: 0.02 m^3/s together, so the tank is empty after 50 s */
             for (int t = 100; t <= 300; t += 100) {
@@ -3196,7 +3212,7 @@ void test_size_rule_with_a_tap_of_a_fine_scale(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, (int64_t) cases[c].until * SEC));
             CHECK(stock(w, "tank.volume") >= -1 && stock(w, "tank.volume") < 1000);   /* one quantum below zero at most */
@@ -3231,7 +3247,7 @@ void test_reaction_whose_ratio_follows_a_stock(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "stove.wood", "kg", -6, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w) {
             int64_t v[60];
             const int every = c == 0 ? 500 : until[c] / 10;
@@ -3290,7 +3306,7 @@ void test_rate_range_around_zero(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, cases[c].cell, "m^3", -9, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w) {
             for (int t = cases[c].every; t <= cases[c].until; t += cases[c].every) {
                 OK(qw_run(w, (int64_t) t * SEC));
@@ -3312,7 +3328,7 @@ void test_rate_range_around_zero(void)
                           "tank: #Tank & { volume: 0.0001m^3, half: 0.000001m^3, most: 0.0000001m^3/s, inflow: 0m^3/s }\n");
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));
+        if (w) CHECK(t_steps(w, 300000));
         if (w)
             for (int t = every; t <= 3000; t += every) {
                 OK(qw_run(w, (int64_t) t * SEC));
@@ -3345,7 +3361,7 @@ void test_reaction_two_with_one_ratio(void)
             for (uint32_t r = 0; r < ir->kernels[k].ngains; r++) rates += ir->kernels[k].gains[r].kind == QI_GAIN_RATE;
         CHECK_I64(rates, 2);                             /* the flow of each reaction */
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "stove.wood", "kg", -9, 100000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 300000));   /* a stall fails at once */
         if (w)
             for (int t = every[c]; t <= 300; t += every[c]) {
                 OK(qw_run(w, (int64_t) t * SEC));
@@ -3402,7 +3418,7 @@ void test_gain_balance_of_a_long_chain(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
-        if (w) CHECK(t_watch(w, "c.x0", "m^3", -9, 20000));   /* a stall fails at once */
+        if (w) CHECK(t_steps(w, 20000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 5 * SEC));
             CHECK(qw_boundaries(w) <= 1500);

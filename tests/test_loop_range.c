@@ -44,6 +44,7 @@ static QWorld *build(const QIr *ir)
     CHECK(s == QW_OK && w != NULL);
     if (error) fprintf(stderr, "  %s\n", error);
     free(error);
+    if (w) CHECK(t_steps(w, 300000));                  /* a defect that stalls the run fails at once (quad-tdz) */
     return w;
 }
 

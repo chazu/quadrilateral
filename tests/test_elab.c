@@ -95,6 +95,14 @@ static QWorld *build(const QIr *ir, uint64_t seed)
     return w;
 }
 
+/* build with the watchdog of tests/watch.c: a defect that stalls the run fails at once (quad-tdz) */
+static QWorld *build_watched(const QIr *ir, uint64_t seed)
+{
+    QWorld *w = build(ir, seed);
+    if (w) CHECK(t_steps(w, 300000));
+    return w;
+}
+
 /* --- the two-room world ------------------------------------------------------------------------- */
 
 /* The world of tests/test_world.c, built through the C API: two lumped rooms
@@ -1390,7 +1398,7 @@ void test_elab_interactions(void)
         /* the source, the sink and the flag of an interaction are not cells */
         CHECK(!strstr(text, "h.heat.sink") && !strstr(text, "h.heat.source") && !strstr(text, "h.heat.conserved"));
         free(text);
-        QWorld *w = build(ir, 1), *again = build(ir, 1);
+        QWorld *w = build_watched(ir, 1), *again = build_watched(ir, 1);
         if (w && again) {
             const int times[] = { 0, 1, 7, 60, 61, 3600 };
             for (size_t i = 0; i < sizeof times / sizeof times[0]; i++) {
@@ -1421,7 +1429,7 @@ void test_elab_interactions(void)
                   "    transfer one: nothing -> r.energy, at the rate h.p, with the tolerance h.one.tolerance\n"
                   "    transfer two: nothing -> s.energy, at the rate h.p, with the tolerance h.two.tolerance\n");
         free(text);
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             OK(qw_run(w, SECONDS(100)));
             CHECK_I64(qw_get(w, "r.energy").lo, 300000000 + 1000000);
@@ -1433,7 +1441,7 @@ void test_elab_interactions(void)
     /* a negative rate takes the quantity out */
     ir = compile(ROOMS2 HEATER "h: #H & { room: r.west, p: -100W }\n", NULL);
     if (ir) {
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             OK(qw_run(w, SECONDS(50)));
             CHECK_I64(qw_get(w, "r.energy").lo, 300000000 - 5000000);
@@ -1455,7 +1463,7 @@ void test_elab_interactions(void)
     /* a rate with no value and no law: the run stops, and the message names the interaction */
     ir = compile(ROOMS2 HEATER "h: #H & { room: r.west }\n", NULL);
     if (ir) {
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             CHECK(qw_run(w, SECONDS(1)) == QW_EKERNEL);
             HAS(qw_error(w), "h: kernel 'native.rate' failed in predict: the rate of the interaction heat has no bound: a "
@@ -1487,7 +1495,7 @@ void test_elab_interactions(void)
                   "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance "
                   "tank.leak.tolerance, with the gain tank.leak.gain.source\n");
         free(text);
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             for (int t = 600; t <= 6000; t += 600) {
                 OK(qw_run(w, SECONDS(t)));
@@ -1523,7 +1531,7 @@ void test_elab_interactions(void)
                   "    transfer leak: tank.volume -> nothing, at the rate tank.outflow, with the tolerance tank.leak.tolerance, "
                   "with the gain tank.leak.gain.source\n");
         free(text);
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             OK(qw_run(w, SECONDS(2000)));                              /* 20 time constants */
             CHECK(llabs(qw_get(w, "tank.volume").lo - 200000000) <= 2000000);      /* 0.2 m^3, within 1 % */
@@ -1546,7 +1554,7 @@ void test_elab_interactions(void)
         HAS(text, "    stock speed = ball.speed\n");                   /* one slot: a stock that the kernel also reads */
         CHECK(!strstr(text, "    in speed = ball.speed\n"));
         free(text);
-        QWorld *w = build(ir, 1);
+        QWorld *w = build_watched(ir, 1);
         if (w) {
             OK(qw_run(w, SECONDS(10)));
             CHECK_I64(qw_get(w, "ball.speed").lo, 98100000);           /* exact: 9.81 m/s^2 × 10 s */
@@ -1577,7 +1585,7 @@ void test_elab_interactions(void)
                   "wall.heat.tolerance, with the gain wall.heat.gain.source, with the gain wall.heat.gain.sink, with the gain "
                   "wall.heat.gain.sink_1, with the gain wall.heat.gain.source_2\n");
         free(text);
-        QWorld *w = build(ir, 1), *n = build(native, 1);
+        QWorld *w = build_watched(ir, 1), *n = build_watched(native, 1);
         if (w && n) {
             for (int t = 500; t <= 3000; t += 500) {
                 OK(qw_run(w, SECONDS(t)));
@@ -2170,7 +2178,7 @@ static QIr *example(const char *first, const char *second)
 void test_examples(void)
 {
     QIr *ir = example("ohm.quad", NULL);
-    QWorld *w = ir ? build(ir, 1) : NULL;
+    QWorld *w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_run(w, 0));
         CHECK_I64(qw_get(w, "lamp.current").lo, 120);            /* 12 V / 100 ohm = 0.12 A */
@@ -2184,7 +2192,7 @@ void test_examples(void)
     qi_free(ir);
 
     ir = example("load.quad", NULL);
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_run(w, 0));
         CHECK_I64(qw_get(w, "van.crates").lo, 1);
@@ -2210,7 +2218,7 @@ void test_examples(void)
     }
 
     ir = example("thermal.quad", "two-rooms.quad");
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_run(w, 0));
         CHECK_I64(qw_get(w, "wall.power").lo, 100000);           /* 10 W/K × 10 K */
@@ -2223,7 +2231,7 @@ void test_examples(void)
     qi_free(ir);
 
     ir = example("thermal.quad", "house.quad");
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_run(w, 3600000000LL));
         /* the heat goes from the kitchen to the outside: each room is colder than the room before it */
@@ -2237,7 +2245,7 @@ void test_examples(void)
 
     /* a room with two models: the switches conserve the energy (ADR 0021) */
     ir = example("thermal.quad", "detail-room.quad");
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         const char *const cells[4] = { "study.fine.c0.energy", "study.fine.c1.energy", "study.fine.c2.energy",
                                        "study.fine.c3.energy" };
@@ -2257,7 +2265,7 @@ void test_examples(void)
     }
     qw_free(w);
     /* the same room with a lower limit: it becomes fine when it is warm, with no input (ADR 0022) */
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_input(w, "study.limit", qi_point(296000000)));
         OK(qw_run(w, 300000000));
@@ -2274,7 +2282,7 @@ void test_examples(void)
 
     /* a fire: the wood that burns gives the heat (ADR 0021 section 7) */
     ir = example("thermal.quad", "fire.quad");
-    w = ir ? build(ir, 1) : NULL;
+    w = ir ? build_watched(ir, 1) : NULL;
     if (w) {
         OK(qw_run(w, 7200000000LL));
         int64_t wood = qw_get(w, "stove.wood").lo;
@@ -2827,6 +2835,40 @@ void test_gain_that_bends_planted(void)
         /* the kernel of y owns the loop, and x is only a column of its gains. The kernel of the model gets a
          * rule for x also, from a gain of its own on x */
         if (ir) CHECK_I64(count_kind(ir, QI_GAIN_LEVEL, "x.volume", true), 1);
+        qi_free(ir);
+    }
+}
+
+/* nss_coarse, nss_fine and nss_noclamp (quad-tdz): the scale of a net flow. A gives the largest flow of its terms
+ * at the start 9 digits: a drain of 0.00999 m^3/s gets the scale -11, between the finest term (-15) and the
+ * coarsest (-3). B: a drain of 9.99 m^3/s would get -8, above the coarsest term (-12), so it gets -12 */
+static int net_scale(const QIr *ir)
+{
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t r = 0; r < ir->kernels[k].ngains; r++)
+            if (ir->kernels[k].gains[r].kind == QI_GAIN_NET) return ir->kinds[ir->cells[ir->kernels[k].gains[r].cell].kind].scale;
+    return 1000;
+}
+
+void test_gain_net_flow_scale(void)
+{
+    static const struct { int tap; const char *start; int scale; } cases[2] = {
+        { -3, "volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s", -11 },
+        { -12, "volume: 100m^3, half: 0.1m^3, most: 10m^3/s", -12 },
+    };
+    for (int c = 0; c < 2; c++) {
+        char text[2000];
+        snprintf(text, sizeof text,
+                 "%%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                 "%%tapk: { dimension: \"m^3/s\", scale: %d }\n%%out: { dimension: \"m^3/s\", scale: -15 }\n"
+                 "#Tank: #Phenomenon & { volume: %%volume, half: %%length*%%length*%%length, most: %%volume / %%time,\n"
+                 "  inflow: %%tapk, outflow: %%out, speed: .outflow == .most * .volume / (.volume + .half),\n"
+                 "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "tank: #Tank & { %s, inflow: 0m^3/s }\n",
+                 cases[c].tap, cases[c].start);
+        QIr *ir = compile_alone(text);
+        if (ir) CHECK_I64(net_scale(ir), cases[c].scale);
         qi_free(ir);
     }
 }

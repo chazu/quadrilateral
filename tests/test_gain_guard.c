@@ -46,6 +46,14 @@ static QWorld *build(const QIr *ir)
     return w;
 }
 
+/* build with the watchdog of tests/watch.c: a defect that stalls the run fails at once (quad-tdz) */
+static QWorld *build_watched(const QIr *ir)
+{
+    QWorld *w = build(ir);
+    if (w) CHECK(t_steps(w, 300000));
+    return w;
+}
+
 /* Seconds in ticks of the world of `ir`. */
 static int64_t ticks(const QIr *ir, int64_t seconds)
 {
@@ -117,7 +125,7 @@ void test_gain_divides_by_an_empty_stock(void)
     HAS(text, ", one way: tank.wash.gain.source.2 = tank.wash.gain.source.1 / tank.water\n");
     HAS(text, "  tank.water: narrowed by P4, P5; read by P8, K0; transferred by K0\n");
     free(text);
-    QWorld *w = build(ir);
+    QWorld *w = build_watched(ir);
     if (w) {
         /* at the start, the size of the salt divided by the water has no bound */
         OK(qw_run(w, 0));
@@ -147,7 +155,7 @@ void test_gain_after_a_stock_runs_empty(void)
 {
     QIr *ir = compile(SALT("0.1m^3", "0m^3/s"));
     if (!ir) return;
-    QWorld *w = build(ir), *again = build(ir);
+    QWorld *w = build_watched(ir), *again = build_watched(ir);
     if (w && again) {
         OK(qw_run(w, ticks(ir, 100)));
         CHECK(near(nano(w, "tank.water"), 0.1 * exp(-1.0), 0.01));
@@ -184,7 +192,7 @@ void test_gain_cannot_stop_the_start(void)
     for (size_t i = 0; i < sizeof contents / sizeof *contents; i++) {
         QIr *ir = compile(contents[i]);
         if (!ir) continue;
-        QWorld *w = build(ir);
+        QWorld *w = build_watched(ir);
         if (w) {
             OK(qw_run(w, 0));
             CHECK(!qn_contradicted(qw_net(w), NULL));
@@ -236,7 +244,7 @@ void test_gain_snapshot_with_one_way_propagators(void)
 {
     QIr *ir = compile(SALT("0m^3", "0.002m^3/s"));
     if (!ir) return;
-    QWorld *first = build(ir), *second = build(ir);
+    QWorld *first = build_watched(ir), *second = build_watched(ir);
     if (first && second) {
         OK(qw_run(first, ticks(ir, 300)));
         void *snap = NULL;

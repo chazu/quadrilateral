@@ -16,12 +16,20 @@
 
 static const QInterval ANY = { Q_NINF, Q_INF };
 
+/* qw_new with the watchdog of tests/watch.c: a defect that stalls the run fails at once (quad-tdz) */
+static QWorld *watched_new(uint64_t seed, int tick)
+{
+    QWorld *w = qw_new(seed, tick);
+    if (w) CHECK(t_steps(w, 300000));
+    return w;
+}
+
 /* A tank that leaks: the outflow is volume / empties. The volume is in
  * mm^3 (scale -9), the outflow in the same for each second, and the time
  * constant `empties` in seconds. */
 static QWorld *tank(double volume_m3, int64_t empties_s, int64_t tol_e9, QkKernel **kernel)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, time, ratio;
     QwPhen p;
     QnCell v, f, e;
@@ -108,7 +116,7 @@ typedef struct { QWorld *w; QkKernel *k; QnCell a, b, power; } Rooms;
 
 static Rooms rooms(int64_t power_mw, int64_t per_s_e9)
 {
-    Rooms r = { qw_new(7, -6), NULL, 0, 0, 0 };
+    Rooms r = { watched_new(7, -6), NULL, 0, 0, 0 };
     QWorld *w = r.w;
     QwKind energy, gap, powerk, rate, ratio;
     QwPhen pa, pb, mover;
@@ -193,7 +201,7 @@ void test_rate_constant_and_conserved(void)
 void test_rate_carry(void)
 {
     /* 1 mW into a stock of whole joules, with short steps from a second kernel-free input schedule */
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind energy, powerk, ratio;
     QwPhen p;
     OK(qw_kind(w, "energy", "J", 0, true, &energy));
@@ -232,7 +240,7 @@ void test_rate_carry(void)
  * down in turn and caps the step. */
 void test_rate_balance(void)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, time, ratio;
     QwPhen p;
     QnCell v, f, e;
@@ -338,7 +346,7 @@ void test_rate_contract(void)
  * the ratio 1, and the flow of the heat has the ratio `heating`. */
 static QWorld *fire(int64_t wood_mg, int64_t life_s, int64_t heating_mJ_kg, QkKernel **kernel)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind mass, energy, burn, time, ratio, per;
     QwPhen p;
     QnCell m, b, l;
@@ -419,7 +427,7 @@ void test_rate_reaction(void)
  * each stop. Then the ratio changes, and the flow follows from that time. */
 void test_rate_reaction_exact(void)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind mass, burn, ratio;
     QwPhen p;
     OK(qw_kind(w, "mass", "kg", -6, true, &mass));
@@ -484,7 +492,7 @@ void test_rate_reaction_exact(void)
  * In a world from source the compiler makes the gain from the laws. */
 void test_rate_gains(void)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, time, ratio, per;
     QwPhen p;
     QnCell v, f, e;
@@ -633,7 +641,7 @@ void test_rate_gain_entries(void)
 static uint64_t loop_steps_at(const QkRateGain *entries, uint32_t n, const QInterval *values, const int *scales, uint32_t ngain,
                               QInterval rate, int64_t seconds, int64_t *volume)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind kv, kf, kr, kp, kg[9];
     QwPhen p;
     OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
@@ -934,7 +942,7 @@ void test_rate_loop_rounding(void)
         const QkRateTransfer moves[] = { { "tap", 0, 1, QK_NONE, 2, QK_NONE } };
         const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE) };
         const bool guarded[] = { true };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind volume, flow, ratio, per;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1004,7 +1012,7 @@ void test_rate_swing_floor_of_the_loop(void)
     for (int with = 0; with < 2; with++) {
         QkRateGain e[8] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
                             RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 1), TOL(0, 7) };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind kv, kf, kr, kp, ko;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
@@ -1090,7 +1098,7 @@ static uint64_t floor_steps(int64_t a, int64_t b01, int64_t b10, int64_t tol, in
     const bool guarded[] = { true };
     const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
                              RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 7) };
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind kv, kf, kr, kp;
     QwPhen p;
     OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
@@ -1148,7 +1156,7 @@ void test_rate_swing_floor_rounding(void)
  * there is one step of 20 s. */
 void test_rate_turn_holds_the_step(void)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, ratio;
     QwPhen p;
     OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1189,7 +1197,7 @@ void test_rate_turn_holds_the_step(void)
  * test_rate_balance). So the kernel needs the gains or the watch. */
 static QWorld *balance(const QkRateGain *entries, uint32_t n, const bool *guarded, QInterval gain)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, time, ratio, per;
     QwPhen p;
     QnCell v, f, e;
@@ -1303,7 +1311,7 @@ void test_rate_gain_scales(void)
         const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 3, true), LOOP(0, 1, 0, 3, false), LOOP(0, 1, 1, 3, true),
                                      LOOP(1, 0, 0, 3, false), RATE(0, 0), RATE(1, 0), FLOW(0, QK_NONE) };
         const bool guarded[] = { true };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind volume, flow, ratio, per;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1362,7 +1370,7 @@ void test_rate_size_rule(void)
     uint64_t steps[3] = { 0, 0, 0 };
     for (int c = 0; c < 3; c++) {
         const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, c == 2 ? 4 : 0) };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind volume, flow, ratio, per;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1383,7 +1391,6 @@ void test_rate_size_rule(void)
         }
         OK(qw_attach(w, p, k));
         OK(qw_adopt_kernel(w, k, qk_rate_free));
-        CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         /* each step moves at most half of the volume: the volume is above zero at each stop before 100 s */
         int64_t least = INT64_MAX;
         for (int t = 10; t <= 100; t += 10) {
@@ -1427,7 +1434,7 @@ void test_rate_size_rule_with_shifts(void)
         const QkRateGain one[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, 0) };
         const QkRateGain two[] = { LOOP(0, 0, 0, 3, false), LOOP(0, 0, 1, 4, false), LOOP(0, 1, 0, 5, false), RATE(0, 0),
                                    FLOW(0, 3), FLOW(0, 4), LEVEL(0, 0, 2), NET(0, 0, 0) };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind volume, flow, ratio, per12, per6, per18;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1451,7 +1458,6 @@ void test_rate_size_rule_with_shifts(void)
         }
         OK(qw_attach(w, p, k));
         OK(qw_adopt_kernel(w, k, qk_rate_free));
-        CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         int64_t least = INT64_MAX;
         for (int t = 10; t <= 100; t += 10) {
             OK(qw_run(w, TICKS(t) - 1));
@@ -1492,7 +1498,7 @@ void test_rate_size_rule_without_a_net_bound(void)
     uint64_t steps[3] = { 0, 0, 0 };
     for (int c = 0; c < 3; c++) {
         const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, 4), OWN(0, 0, 0, true) };
-        QWorld *w = qw_new(1, -6);
+        QWorld *w = watched_new(1, -6);
         QwKind volume, flow, ratio, per;
         QwPhen p;
         OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1513,7 +1519,6 @@ void test_rate_size_rule_without_a_net_bound(void)
         }
         OK(qw_attach(w, p, k));
         OK(qw_adopt_kernel(w, k, qk_rate_free));
-        CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         int64_t least = INT64_MAX;
         for (int t = 10; t <= 100; t += 10) {
             OK(qw_run(w, TICKS(t) - 1));
@@ -1570,7 +1575,7 @@ static uint64_t size_rule_run(const QkSlot *slots, uint32_t nslots, const QkRate
                               const QkRateGain *gains, uint32_t ngains, const bool *guarded, const int64_t *start,
                               const QInterval *net, int64_t from, int64_t until)
 {
-    QWorld *w = qw_new(1, -6);
+    QWorld *w = watched_new(1, -6);
     QwKind volume, flow, ratio, per;
     QwPhen p;
     OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
@@ -1590,7 +1595,6 @@ static uint64_t size_rule_run(const QkSlot *slots, uint32_t nslots, const QkRate
     if (k) {
         OK(qw_attach(w, p, k));
         OK(qw_adopt_kernel(w, k, qk_rate_free));
-        CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));
         if (from) OK(qw_run(w, from));
         const uint64_t before = qw_boundaries(w);
         OK(qw_run(w, until));
@@ -1653,8 +1657,8 @@ void test_rate_size_rule_planted(void)
 /* quad-14k: the second limit of a loop of two stocks with a small trace. The unit of the sums (10^-18 per tick)
  * rounds a size below one unit up to one unit. For a trace of a few units that made |T| / (2 D) too long, and
  * for a trace below one unit it could turn the sign of the trace and give the floor of a swing with no damping.
- * The kernel now takes the trace from the gains on the diagonal in units of 10^-36 per tick. A mock host calls
- * predict once, as tests/data/boundary/hunt6/bal.c does. */
+ * The kernel now takes the trace from the gains on the diagonal in units of 10^-36 per tick, and its sign from
+ * the exact sum. A mock host calls predict once, as tests/data/boundary/hunt6/bal.c does. */
 static QInterval mock_vals[8];
 static int64_t mock_now;
 static QInterval mock_read(QkCall *c, uint32_t s) { (void) c; return mock_vals[s]; }
@@ -1720,4 +1724,225 @@ void test_rate_swing_with_a_small_trace(void)
         int64_t step = mock_step(scale, value, minus);
         CHECK(step >= 330000000000 && step <= 352000000000);   /* 3.418e11: D rounds up, so the step is a little shorter */
     }
+    /* case 789 of bal.c with gains of 10^-35 to 10^6 per second: T = -2.8 × 10^-41 per tick, below one unit of
+     * 10^-36. The exact limit is below one tick. The fine trace is 0, and its sign still makes the swing damped:
+     * one tick, and not the floor of 10^16 ticks */
+    {
+        const int8_t scale[4] = { -50, -47, 3, 0 };
+        const int64_t value[4] = { 2821768685019915, 141399772176739, 1672, 0 };
+        const bool minus[4] = { true, true, false, false };
+        CHECK(mock_step(scale, value, minus) == 1);
+    }
+}
+
+/* --- planted defects of the sixth hunt (quad-tdz) -------------------------------------------------------- */
+
+/* A world for a test of one kernel: the phenomenon tank, and one cell of a kind of its own for each entry */
+typedef struct { const char *path, *dim; int scale; bool conserved; QInterval value; } TCell;
+
+static QWorld *cells_world(const TCell *cells, size_t n, QwPhen *p)
+{
+    QWorld *w = watched_new(1, -6);
+    OK(qw_phenomenon(w, "tank", p));
+    for (size_t i = 0; i < n; i++) {
+        char name[32];
+        QwKind kind;
+        snprintf(name, sizeof name, "kind%zu", i);
+        OK(qw_kind(w, name, cells[i].dim, cells[i].scale, cells[i].conserved, &kind));
+        OK(qw_cell(w, cells[i].path, kind, cells[i].value, NULL));
+    }
+    return w;
+}
+
+/* Runs the kernel k on the world w to `at` s, sets the cell `path` to `value`, and gives the count of steps
+ * from `at` to `until` s */
+static uint64_t steps_after_input(QWorld *w, QwPhen p, QkKernel *k, int at, const char *path, QInterval value, int until)
+{
+    CHECK(k != NULL);
+    if (!k) return 0;
+    OK(qw_attach(w, p, k));
+    OK(qw_adopt_kernel(w, k, qk_rate_free));
+    OK(qw_run(w, TICKS(at)));
+    OK(qw_input(w, path, value));
+    const uint64_t before = qw_boundaries(w);
+    OK(qw_run(w, TICKS(until)));
+    return qw_boundaries(w) - before;
+}
+
+/* A mock host that calls predict once (as tests/data/boundary/hunt6/bal.c does), for the slots `slots` with
+ * the values `vals`. The result is the step in ticks */
+static int64_t mock_predict(const QkSlot *slots, const QInterval *vals, uint32_t nslots, const QkRateGain *e, uint32_t ne,
+                            const QkRateTransfer *t)
+{
+    static const QkHost host = { .abi_version = QK_ABI_VERSION, .size = sizeof(QkHost), .read = mock_read,
+                                 .transfer = mock_transfer, .now = mock_clock, .tick_scale = mock_tick, .log = mock_log };
+    for (uint32_t i = 0; i < nslots; i++) mock_vals[i] = vals[i];
+    QkKernel *k = qk_rate_new_gains(slots, nslots, t, 1, e, ne, NULL);
+    CHECK(k != NULL);
+    if (!k) return 0;
+    QkInstance *inst = NULL;
+    int64_t step = 0;
+    if (k->create(k, &host, NULL, &inst) == QK_OK) {
+        mock_now = 0;
+        CHECK(k->advance(inst, NULL, 0) == QK_OK);
+        mock_now = (int64_t) 1 << 61;
+        QkPrediction pr;
+        CHECK(k->predict(inst, NULL, &pr) == QK_OK);
+        step = pr.horizon - mock_now;
+        k->destroy(inst);
+    }
+    qk_rate_free(k);
+    return step;
+}
+
+#define TOL(l, s) { QK_GAIN_TOL, l, QK_NONE, QK_NONE, s, QK_NONE, false }
+
+void test_rate_planted_round_7(void)
+{
+    /* rd_w2 and rd_true2: a rate of 1.2e-9 m^3/s (scale -18) for 1000 s, then the range [-1e-9, 0]. Zero is one
+     * end, and one tick moves 1000 quanta, so it is the state of the stall. But the change, 1.7e-9, is wider
+     * than the range: it is real, and the steps after it are short. A change of 0.9e-9 from 4e-10 is the turn
+     * of the middle around zero: the kernel keeps its long step */
+    for (int c = 0; c < 2; c++) {
+        const QkSlot slots[] = { { "rate", QK_IN, "m^3/s", -18, ANY }, { "tol", QK_IN, "", -9, { 1, 1000000000 } },
+                                 { "volume", QK_STOCK, "m^3", -18, ANY } };
+        const QkRateTransfer leak = { "leak", 0, 1, 2, QK_NONE, QK_NONE };
+        const TCell cells[] = { { "tank.rate", "m^3/s", -18, false, qi_point(c ? 400000000 : 1200000000) },
+                                { "tank.tol", "", -9, false, qi_point(10000000) },
+                                { "tank.volume", "m^3", -18, true, qi_point(1000000000000000000) } };
+        QwPhen p;
+        QWorld *w = cells_world(cells, 3, &p);
+        const QInterval range = { -1000000000, 0 };
+        uint64_t steps = steps_after_input(w, p, qk_rate_new(slots, 3, &leak, 1), 1000, "tank.rate", range, 1100);
+        if (c) CHECK(steps <= 2);
+        else CHECK(steps >= 3);
+        qw_free(w);
+    }
+    /* rd_noshift2: a reaction whose product 9e18 does not fit 2^62: the kernel keeps the flow divided by 2. The
+     * ratio turns from [0, 2] to [-2, 0]. At the larger end one tick moves 1.8 quanta of the stock (0.9 without
+     * the shift), so it is the state of the stall, and the turn is no change */
+    {
+        const QkSlot slots[] = { { "rate", QK_IN, "mol/s", -9, ANY }, { "tol", QK_IN, "", -9, { 1, 1000000000 } },
+                                 { "stock", QK_STOCK, "mol", 0, ANY }, { "ratio", QK_IN, "", -4, ANY } };
+        const QkRateTransfer burn = { "burn", 0, 1, 2, QK_NONE, 3 };
+        const TCell cells[] = { { "tank.rate", "mol/s", -9, false, qi_point(9000000000000000000) },
+                                { "tank.tol", "", -9, false, qi_point(10000000) },
+                                { "tank.stock", "mol", 0, true, qi_point(1000000000000000) },
+                                { "tank.ratio", "", -4, false, (QInterval) { 0, 2 } } };
+        QwPhen p;
+        QWorld *w = cells_world(cells, 4, &p);
+        const QInterval turned = { -2, 0 };
+        QkKernel *k = qk_rate_new(slots, 4, &burn, 1);
+        CHECK(k != NULL);
+        if (k) {
+            OK(qw_attach(w, p, k));
+            OK(qw_adopt_kernel(w, k, qk_rate_free));
+            OK(qw_run(w, TICKS(1000)));
+            OK(qw_input(w, "tank.ratio", turned));
+            const uint64_t before = qw_boundaries(w);
+            OK(qw_run(w, TICKS(1100)));
+            CHECK(qw_boundaries(w) - before <= 2);
+        }
+        qw_free(w);
+    }
+    /* fk_dir: the product of a reaction grows from 4.6e18 to 4.65e18, above 2^62, and the kept flow takes the
+     * shift 1. The change is 1 %, so the step after it is about as long as the time before it */
+    {
+        const QkSlot slots[] = { { "rate", QK_IN, "m^3/s", -9, ANY }, { "tol", QK_IN, "", -9, { 1, 1000000000 } },
+                                 { "volume", QK_STOCK, "m^3", -9, ANY }, { "ratio", QK_IN, "", -9, ANY } };
+        const QkRateTransfer burn = { "burn", 0, 1, 2, QK_NONE, 3 };
+        const TCell cells[] = { { "tank.rate", "m^3/s", -9, false, qi_point(1000000000) },
+                                { "tank.tol", "", -9, false, qi_point(10000000) },
+                                { "tank.volume", "m^3", -9, true, qi_point(1000000000000000000) },
+                                { "tank.ratio", "", -9, false, qi_point(4600000000) } };
+        QwPhen p;
+        QWorld *w = cells_world(cells, 4, &p);
+        uint64_t steps = steps_after_input(w, p, qk_rate_new(slots, 4, &burn, 1), 1000, "tank.ratio",
+                                           qi_point(4650000000), 1100);
+        CHECK(steps <= 2);
+        qw_free(w);
+    }
+    /* lt_hi and lt_noltol2: a loop of two stocks that swings with no damping. The second limit is the floor
+     * tolerance / root(D), here a tolerance of 1 in units of 10^-9 is one tick. The tolerance of the loop is the
+     * smallest end of its range: 0.001, not 0.5. With an entry QK_GAIN_TOL the kernel takes the tolerances of the
+     * loop, and not the smaller one of its own transfer */
+    for (int c = 0; c < 2; c++) {
+        const QkSlot slots[] = { { "rate", QK_IN, "m^3/s", -9, ANY }, { "tol", QK_IN, "", -9, ANY },
+                                 { "s0", QK_STOCK, "m^3", -9, ANY },   { "s1", QK_STOCK, "m^3", -9, ANY },
+                                 { "g01", QK_IN, "s^-1", -12, ANY },   { "g10", QK_IN, "s^-1", -12, ANY },
+                                 { "looptol", QK_IN, "", -9, ANY } };
+        const QInterval vals[] = { qi_point(1000000000), qi_point(c ? 100000 : 10000000), qi_point(1000000000), qi_point(1000000000),
+                                   qi_point(1000000000), qi_point(1000000000),
+                                   c ? qi_point(10000000) : (QInterval) { 1000000, 500000000 } };
+        const QkRateGain e[] = { LOOP(0, 0, 1, 4, false), LOOP(0, 1, 0, 5, true), RATE(0, 0), TOL(0, 6) };
+        const QkRateTransfer t = { "t0", 0, 1, 2, QK_NONE, QK_NONE };
+        const int64_t step = mock_predict(slots, vals, 7, e, 4, &t);
+        if (c) CHECK(step >= 9900000 && step <= 10100000);    /* 0.01 of the loop, not 0.0001 of the transfer */
+        else CHECK(step >= 990000 && step <= 1010000);        /* 0.001, not 0.5 */
+    }
+    /* mf_minus and mf_ratio: a net flow with no bound. The kernel adds its own flows on the stock with their
+     * signs and ratios: a fill of 0.01 and a drain of 0.02 m^3/s are a net flow of 0.01, and a drain of 0.01
+     * m^3/s times the ratio 3 is 0.03. The steps are those of a net flow with that value */
+    for (int c = 0; c < 2; c++) {
+        uint64_t steps[2] = { 0, 0 };
+        for (int bound = 0; bound < 2; bound++) {
+            const QkSlot slots[] = { { "inflow", QK_IN, "m^3/s", -15, ANY }, { "outflow", QK_IN, "m^3/s", -15, ANY },
+                                     { "tol", QK_IN, "", -9, { 1, 1000000000 } }, { "volume", QK_STOCK, "m^3", -9, ANY },
+                                     { "gain", QK_IN, "s^-1", -12, ANY },      { "net", QK_IN, "m^3/s", -15, ANY },
+                                     { "ratio", QK_IN, "", -9, ANY } };
+            const QkRateTransfer two[] = { { "fill", 0, 2, QK_NONE, 3, QK_NONE }, { "drain", 1, 2, 3, QK_NONE, c ? 6 : QK_NONE } };
+            const QInterval net = bound ? qi_point(c ? -30000000000000 : -10000000000000) : qi_top();
+            const TCell cells[] = { { "tank.inflow", "m^3/s", -15, false, qi_point(c ? 0 : 10000000000000) },
+                                    { "tank.outflow", "m^3/s", -15, false, qi_point(c ? 10000000000000 : 20000000000000) },
+                                    { "tank.tol", "", -9, false, qi_point(10000000) },
+                                    { "tank.volume", "m^3", -9, true, qi_point(1000000000) },
+                                    { "tank.gain", "s^-1", -12, false, qi_point(1) },
+                                    { "tank.net", "m^3/s", -15, false, net },
+                                    { "tank.ratio", "", -9, false, qi_point(3000000000) } };
+            const QkRateGain e[] = { LOOP(0, 0, 0, 4, true), RATE(0, 0), RATE(0, 1), FLOW(0, 4), FLOW(1, 4),
+                                     LEVEL(0, 0, 3), NET(0, 0, 5), OWN(0, 0, 0, false), OWN(0, 0, 1, true) };
+            const bool guarded[] = { true, true };
+            QwPhen p;
+            QWorld *w = cells_world(cells, 7, &p);
+            QkKernel *k = qk_rate_new_gains(slots, 7, two, 2, e, 9, guarded);
+            CHECK(k != NULL);
+            if (k) {
+                OK(qw_attach(w, p, k));
+                OK(qw_adopt_kernel(w, k, qk_rate_free));
+                OK(qw_run(w, TICKS(200)));
+                steps[bound] = qw_boundaries(w);
+            }
+            qw_free(w);
+        }
+        CHECK(steps[1] > 40 && steps[0] == steps[1]);
+    }
+}
+
+/* fm_noratio (quad-tdz): the noise rule of a watched flow of a reaction. The rate goes one quantum up and down
+ * each 10 s, and the ratio is 1000. Over 10 s that change moves 0.01 quanta of the stock: it is noise, and not a
+ * turn. Without the ratio in the change of the flow it moved 10 quanta, two turns gave a cap of half the step,
+ * and the steps became short */
+void test_rate_noise_of_a_reaction(void)
+{
+    const QkSlot slots[] = { { "rate", QK_IN, "mol/s", -15, ANY }, { "tol", QK_IN, "", -9, { 1, 1000000000 } },
+                             { "volume", QK_STOCK, "m^3", -9, ANY }, { "ratio", QK_IN, "m^3/mol", 0, ANY } };
+    const QkRateTransfer burn = { "burn", 0, 1, 2, QK_NONE, 3 };
+    const TCell cells[] = { { "tank.rate", "mol/s", -15, false, qi_point(1000) },
+                            { "tank.tol", "", -9, false, qi_point(900000000) },
+                            { "tank.volume", "m^3", -9, true, qi_point(1000000000) },
+                            { "tank.ratio", "m^3/mol", 0, false, qi_point(1000) } };
+    QwPhen p;
+    QWorld *w = cells_world(cells, 4, &p);
+    QkKernel *k = qk_rate_new(slots, 4, &burn, 1);
+    CHECK(k != NULL);
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        for (int t = 10; t <= 400; t += 10) {
+            OK(qw_run(w, TICKS(t)));
+            OK(qw_input(w, "tank.rate", qi_point(t / 10 % 2 ? 1001 : 1000)));
+        }
+        CHECK(qw_boundaries(w) < 80);                  /* 64, and 100 with the change of the flow taken as the change of the rate */
+    }
+    qw_free(w);
 }
