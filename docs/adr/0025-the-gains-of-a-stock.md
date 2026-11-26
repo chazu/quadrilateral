@@ -55,7 +55,7 @@ The gains of a loop are a matrix: one row and one column for each stock, and in 
 
 - **The bound does not depend on the sizes of the stocks.** The kernel computes it with a known method for a matrix with no negative parts (the Collatz–Wielandt bound). For each list x of positive numbers, the largest of (M x) / x over the rows is an upper limit. The kernel starts with the largest row sum and makes x better with a power iteration, for at most 64 rounds. Each round gives a valid limit, and the kernel keeps the smallest.
 - **A loop of two stocks that swings has a second limit.** The kernel has the four sums of the gains with their signs. With T their trace and D their determinant, the loop swings if T² < 4 D. Explicit steps of a damped swing grow above the step |T| / D, so the step is also at most |T| / (2 D).
-- **The second limit has a floor.** It is never shorter than tolerance / root(D). Without the floor it goes to zero when the damping goes to zero, and a swing with little damping needs a million steps for 10 s. With the floor, explicit steps add at most half of the tolerance to the size of a swing for each radian. The floor acts only when the damping ratio of the swing is below the tolerance. The project owner chose the floor on 2026-11-26 (`quad-k77`). The tolerance is the smallest tolerance of the flows on the loop: the compiler gives the owner the tolerance of each of them (`quad-x50`). The floor holds for each loop of two stocks that swings, also for one with no damping or with a trace above zero (`quad-tkx`).
+- **A swing with no damping has a floor in place of the second limit.** With a trace of zero or above, no step is stable. The step is then at most tolerance / root(D), so explicit steps add at most half of the tolerance to the size of the swing for each radian. The tolerance is the smallest tolerance of the flows on the loop: the compiler gives the owner the tolerance of each of them (`quad-x50`). A damped swing has no floor: its second limit goes to zero with its damping, and its result is right. The project owner chose this on 2026-11-26 (`quad-k77`, `quad-tkx`), in place of a floor for each swing, which made a damped swing grow.
 - **A loop at rest gives no limit.** While each rate of each flow on the loop is zero, nothing moves, and a long step is exact.
 - **A gain with no bound counts as zero.** The other gains of the loop still limit the step, and section 4 says what guards the flow of that gain.
 
@@ -123,7 +123,7 @@ The project owner agreed to three things. The compiler computes a step limit for
 
 - The unit is a loop of stocks, and not one stock. A stock outside the loop gets no gain and no cell (section 1). This removes the cross gains of ADR 0024 for a stock that does not follow back.
 - The limit is a bound for the largest eigenvalue, by an iteration with at most 64 rounds (section 2).
-- The second limit for a loop of two stocks that swings (section 2). Its floor is a decision of the project owner. That the floor holds also for a swing with no damping is an added detail.
+- The second limit for a loop of two stocks that swings, and the floor for a swing with no damping (section 2). The floor and its limit to such swings are decisions of the project owner.
 - The owner gets the tolerance of each flow on its loop (section 2).
 - A gain with no bound counts as zero, and the other gains of its loop still limit the step (section 2).
 - The scale of a gain cell comes from the value of the gain at the start, and the kernel balances the gains of a loop by their values at each prediction (section 5).
@@ -162,7 +162,7 @@ The project owner agreed to three things. The compiler computes a step limit for
 16. A kernel of a model is an owner, also after a switch during the run.
 17. Each test of ADR 0024 passes, with new expected text where the IR changed.
 18. A tank of 10^12 m^3 and a tank of 1 m^3 with a pipe, and a drain in another kernel: the small tank is within 0.1 % of the exact values (`quad-b26`). The same with ratios of 10^15 and 10^18.
-19. A swing with a damping ratio below the tolerance takes steps of tolerance / root(D) (`quad-k77`).
+19. A swing with no damping takes steps of tolerance / root(D), with the smallest tolerance of the loop. A damped swing with a damping ratio below the tolerance decays to within 6 % of the exact values (`quad-k77`, `quad-x50`, `quad-tkx`).
 20. A loop with no rate gives NULL (`quad-2pl`).
 
 ## Measurements
@@ -190,7 +190,7 @@ Steps of the world, for the same inputs, on `flow-gain` (81e0947), on the first 
 | A pipe and a wall for 12 h (`noise/pipe.quad`) | 2.05 million steps | 2.06 million steps | 2.06 million steps |
 | A pond next to an ocean, with a drain (`hunt3/nog-leak.quad`) | exact | not measured | exact (swings by 10 % before the repair of `quad-b26`) |
 | A ring of 1000 tanks, 10 s (`hunt3/ring1000.quad`) | 13.5 s | not measured | 6.5 s (19.9 s before the repair of `quad-zl8`) |
-| A swing with a damping of 10^-5 per second, 10 s (`hunt3/osc2-1e-5.quad`) | 362 steps, wrong by 130 % | not measured | 1014 steps, 5 % too much size |
+| A swing with a damping of 10^-5 per second, 10 s (`hunt3/osc2-1e-5.quad`) | 362 steps, wrong by 130 % | not measured | right, 1111115 steps |
 
 The plant is faster because a gain that computes in one direction does not wake the network in the other directions.
 
@@ -200,7 +200,8 @@ The plant is faster because a gain that computes in one direction does not wake 
 - **Very short steps near a rate of zero** (`quad-a43`). This ADR does not change the tolerance rule.
 - **A loop of three or more stocks that swings.** The second limit is only for a loop of two stocks. A lightly damped ring can still swing with steps that are too long.
 - **The factor one half of the second limit.** At the step |T| / (2 D), explicit steps damp a swing at half of its true rate. One input of the hunt (`thr-osc-a0.5-b3.quad`) is at 2.6 × 10^-6 after 50 s, where the exact value is 10^-11.
-- **A swing with little damping gains size.** The floor of the second limit accepts this. A swing with a damping of 0.001 per second and 1 radian per second has 65 % too much size after 100 s (`hunt3/osc2-0.001.quad`). Without the floor it had 5 % too much, with ten times the steps. `hunt4/imb13.quad` has 44 % too much with the floor and 5 % without it, for half of the steps. Each swing with a damping ratio below half of the tolerance grows: with a tolerance of 50 % and a damping ratio of 0.1, a damped swing grows with no limit (`hunt4/osc-t50-z0.1.quad`).
+- **A swing with little damping is slow.** Its second limit goes to zero with its damping. A swing with a damping of 10^-5 per second needs 1.1 million steps for 10 s (`hunt3/osc2-1e-5.quad`). The result is right.
+- **A swing with no damping gains size.** The floor allows half of the tolerance for each radian: a size of 1.65 after 100 radians at a tolerance of 1 % (`hunt4/t0-0_-1_1_0.quad`). Without the floor it was 55.
 - **A loop with a gain with no bound.** The flow of that gain is watched, and the other flows of the loop have the limit of the other gains only. That limit can be too long.
 - **Content in C.** The kernel cannot see that the list of the rates of a loop is not complete. A loop then can be at rest for the kernel while a flow moves it.
 - **A kernel in C on a stock.** Its flows add no gain to a loop, because the compiler cannot see its law. A flow that follows such a stock is watched. A flow of `native.rate` on a stock that a wall also moves has the limit of the gains of `native.rate` only.
