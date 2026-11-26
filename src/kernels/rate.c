@@ -48,20 +48,26 @@ typedef struct {
     char           *names;
 } Gen;
 
-/* What the kernel keeps for one transfer. rate: the rate at the last time
- * that the kernel saw it change. since: that time. sign: the direction of
- * that change. turns: how many of the last changes turned the direction, one
- * after the other, with no change that is noise between them. cap: the longest step, or 0 for no limit. carry: the part
- * of the amount that is smaller than one quantum of the stock, in units of
- * one quantum of the rate for one tick. */
+/* What the kernel keeps for one transfer. rate: the flow at the last time
+ * that the kernel saw it change: the rate, or for a flow of a reaction the
+ * rate times the ratio divided by 2^shift (quad-hqx). since: that time.
+ * sign: the direction of that change. turns: how many of the last changes
+ * turned the direction, one after the other, with no change that is noise
+ * between them. cap: the longest step, or 0 for no limit. carry: the part of
+ * the amount that is smaller than one quantum of the stock, in units of one
+ * quantum of the rate for one tick. shift is 0 for a flow with no ratio, and
+ * it uses bytes that were padding: the size of Flow does not change. */
 typedef struct {
     bool    have;
     int8_t  sign;
     uint8_t turns;
+    uint8_t shift;
     int64_t rate, since, cap;
     int64_t carry_hi;
     uint64_t carry_lo;
 } Flow;
+
+_Static_assert(sizeof(Flow) == 48, "the saved state of a transfer keeps its size");
 
 /* A gain of a loop as the kernel reads it: the size (the larger end of its
  * range) and the signed middle, in quanta of the slot, with the scale of the
@@ -165,10 +171,65 @@ static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
  * of a leak the range [-10^-9, 0] m^3/s on one side of zero and [0, 10^-9]
  * on the other. Its middle then turns its sign at each step. As a real
  * change, that turn made each step one tick, with no end (quad-nlg). */
-static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int64_t old)
+static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int64_t old, int shift)
 {
-    const QInterval v = inst->host->read(call, inst->g->uses[t].rate);
-    return v.lo <= 0 && v.hi >= 0 && km_abs((km_i128) r - old) <= (km_i128) v.hi - v.lo;
+    const Gen *g = inst->g;
+    const QInterval v = inst->host->read(call, g->uses[t].rate);
+    km_i128 lo = v.lo, hi = v.hi;
+    if (g->uses[t].ratio != QK_NONE) {
+        /* the range of the flow: the products of the ends of the ranges of the rate and the ratio */
+        const QInterval q = inst->host->read(call, g->uses[t].ratio);
+        if (v.lo == Q_NINF || v.hi == Q_INF || q.lo == Q_NINF || q.hi == Q_INF) return false;
+        const km_i128 p[4] = { (km_i128) v.lo * q.lo, (km_i128) v.lo * q.hi, (km_i128) v.hi * q.lo, (km_i128) v.hi * q.hi };
+        lo = hi = p[0];
+        for (int i = 1; i < 4; i++) {
+            if (p[i] < lo) lo = p[i];
+            if (p[i] > hi) hi = p[i];
+        }
+        lo /= (km_i128) 1 << shift;
+        hi /= (km_i128) 1 << shift;
+    }
+    return lo <= 0 && hi >= 0 && km_abs((km_i128) r - old) <= hi - lo;
+}
+
+/* The flow of the transfer t now, in the units of Flow.rate (see Flow): in
+ * *v, with the shift in *shift, and the ratio in *ratio (0 for a flow with
+ * no ratio). The shift is that of f, or larger if the product does not fit
+ * 2^62 with it. False with a message for the host if a range has no bound. */
+static bool flow_now(QkInstance *inst, QkCall *call, uint32_t t, const Flow *f, int64_t *v, int *shift, int64_t *ratio)
+{
+    int64_t r;
+    *shift = f->have ? f->shift : 0;
+    *ratio = 0;
+    if (!rate_now(inst, call, t, &r)) return false;
+    if (inst->g->uses[t].ratio == QK_NONE) {
+        *v = r;
+        return true;
+    }
+    if (!slot_now(inst, call, t, inst->g->uses[t].ratio, "ratio", ratio)) return false;
+    km_i128 p = (km_i128) r * *ratio;
+    while (*shift < 64 && km_abs(p / ((km_i128) 1 << *shift)) > ((km_i128) 1 << 62)) (*shift)++;
+    *v = (int64_t) (p / ((km_i128) 1 << *shift));
+    return true;
+}
+
+/* The flow that the kernel kept for f, in the units of the shift `shift` */
+static int64_t flow_kept(const Flow *f, int shift)
+{
+    return shift > f->shift ? (int64_t) ((km_i128) f->rate / ((km_i128) 1 << (shift - f->shift))) : f->rate;
+}
+
+static bool moves_stock(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff, int64_t span);
+
+/* moves_stock for a change `diff` of the flow of t (see Flow). For a flow of
+ * a reaction the change of the rate is diff × 2^shift / ratio: the stock with
+ * the largest quanta of the reaction still decides. A ratio of zero now: the
+ * flow ended, and that moves the stock. */
+static bool flow_moves(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff, int shift, int64_t ratio, int64_t span)
+{
+    if (inst->g->uses[t].ratio == QK_NONE) return moves_stock(inst, call, t, diff, span);
+    if (!ratio || shift > 60) return diff != 0;
+    return moves_stock(inst, call, t, diff * ((km_i128) 1 << shift) / ratio, span);
 }
 
 /* --- noise: a change of a rate that is not a turn (ADR 0020 section 5) --- */
@@ -686,25 +747,28 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
     int64_t limit = loops_step(inst, call);
     for (uint32_t t = 0; t < g->k.ntransfers; t++) {
         const Flow *f = &inst->flow[t];
-        int64_t r, step = 1;
-        if (!rate_now(inst, call, t, &r)) return QK_ERROR;
+        int64_t r, ratio, step = 1;
+        int shift;
+        /* the flow: the rate, or for a flow of a reaction the rate times the ratio (quad-hqx) */
+        if (!flow_now(inst, call, t, f, &r, &shift, &ratio)) return QK_ERROR;
         int64_t tol = h->read(call, g->uses[t].tolerance).lo;
         if (f->have) {
+            const int64_t old = flow_kept(f, shift);
             int64_t span = now > f->since ? now - f->since : 1;
             int64_t twice = span > INT64_MAX / 2 ? INT64_MAX : 2 * span;
-            if (r == f->rate || rounding(inst, call, t, r, f->rate)) {
+            if (r == old || rounding(inst, call, t, r, old, shift)) {
                 step = span;
             } else {
                 /* span × tol × max(|r|, |old|) / |r − old|, with tol in units of 10^-9 */
-                km_i128 big = abs64(r) > abs64(f->rate) ? abs64(r) : abs64(f->rate);
-                km_i128 change = km_abs((km_i128) r - f->rate);
+                km_i128 big = abs64(r) > abs64(old) ? abs64(r) : abs64(old);
+                km_i128 change = km_abs((km_i128) r - old);
                 km_i128 part = (km_i128) tol * big / change;                   /* the allowed part of the span, × 10^9 */
                 step = part >= (km_i128) 2000000000 ? twice : (int64_t) ((km_i128) span * part / 1000000000);
             }
             if (step > twice) step = twice;
             if (watched(inst, call, t)) {
-                km_i128 diff = (km_i128) r - f->rate;
-                bool turn = f->sign && moves_stock(inst, call, t, diff, span) && (diff > 0 ? 1 : -1) != f->sign;
+                km_i128 diff = (km_i128) r - old;
+                bool turn = f->sign && flow_moves(inst, call, t, diff, shift, ratio, span) && (diff > 0 ? 1 : -1) != f->sign;
                 if ((turn || f->turns) && step > span) step = span;
                 if (f->cap && step > f->cap) step = f->cap;
             }
@@ -724,16 +788,23 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
     int64_t now = h->now(call), dt = to - now;
     for (uint32_t t = 0; t < g->k.ntransfers; t++) {
         Flow *f = &inst->flow[t];
-        int64_t r;
-        if (!rate_now(inst, call, t, &r)) return QK_ERROR;
+        int64_t r, v, ratio;
+        int shift;
+        if (!rate_now(inst, call, t, &r) || !flow_now(inst, call, t, f, &v, &shift, &ratio)) return QK_ERROR;
+        if (f->have && shift > f->shift) {
+            /* the product does not fit with the old shift: the kept flow takes the new one */
+            f->rate = flow_kept(f, shift);
+            f->shift = (uint8_t) shift;
+        }
         if (!f->have) {
             f->have = true;
-            f->rate = r;
+            f->rate = v;
+            f->shift = (uint8_t) shift;
             f->since = now;
-        } else if (r != f->rate && !rounding(inst, call, t, r, f->rate)) {
-            km_i128 diff = (km_i128) r - f->rate;
+        } else if (v != f->rate && !rounding(inst, call, t, v, f->rate, shift)) {
+            km_i128 diff = (km_i128) v - f->rate;
             const bool watch = watched(inst, call, t);
-            if (watch && moves_stock(inst, call, t, diff, now - f->since)) {
+            if (watch && flow_moves(inst, call, t, diff, shift, ratio, now - f->since)) {
                 int8_t sign = diff > 0 ? 1 : -1;
                 f->turns = f->sign && sign != f->sign ? (uint8_t) (f->turns + 1) : 0;
                 f->sign = sign;
@@ -753,7 +824,7 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
                     f->cap = 0;
                 }
             }
-            f->rate = r;
+            f->rate = v;
             f->since = now;
         }
         /* amount in quanta of the stock = rate × dt × 10^e, and the rest stays for the next step */

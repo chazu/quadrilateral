@@ -3397,6 +3397,32 @@ static uint32_t gain_copy(Law *law, uint32_t far, U32Vec *copies)
     return copy;
 }
 
+static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t model);
+
+/* The flow of a transfer for the rates of a loop, in the phenomenon of the
+ * law: a copy of the rate, or with a ratio a one-way product of the copies of
+ * the ratio and the rate. The product has the scale of the rate plus that of
+ * the ratio, so it is exact: it is zero only if the ratio or the rate is zero,
+ * and a product that does not fit has no bound, so the loop moves. `model`:
+ * the kernel of a model whose flow the reader cannot tell, or NULL (see
+ * model_copy). QI_NONE if a path is taken or the scale is out of range. */
+static uint32_t flow_cell(Law *law, uint32_t rate, uint32_t ratio, const QiKernelUse *model, U32Vec *copies)
+{
+    Elab *e = law->e;
+    const uint32_t a = model ? model_copy(law, rate, model->phen, model->model) : gain_copy(law, rate, copies);
+    if (ratio == QI_NONE || a == QI_NONE) return a;
+    const uint32_t b = model ? model_copy(law, ratio, model->phen, model->model) : gain_copy(law, ratio, copies);
+    if (b == QI_NONE) return QI_NONE;
+    QType ta = e->ctypes.v[a], tb = e->ctypes.v[b], t;
+    ta.kind = tb.kind = 0;
+    const int scale = ta.scale + tb.scale;
+    if (qtype_mul(&ta, &tb, &t) || scale < -100 || scale > 100) return QI_NONE;
+    t.scale = (int8_t) scale;
+    const uint32_t z = inner(law, &t, qi_top());
+    if (z != QI_NONE) emit_one_way(law, QI_PRODUCT, z, b, a);
+    return z;
+}
+
 /* A one-way copy of the cell `far` of a kernel of the model `model` of the
  * phenomenon `mphen`, in the phenomenon of the law. The copy is `far` while
  * that model is active, and zero while another model is active: a flow of a
@@ -3843,7 +3869,7 @@ static void gains(Elab *e)
     for (uint32_t l = 0; l < nloops; l++) l0[l + 1] += l0[l];
     for (size_t x = 0; x < terms.n; x++) by_loop[l0[loop[terms.v[x].i]] + fill[loop[terms.v[x].i]]++] = &terms.v[x];
     /* the rates of the flows on the stocks of each loop: the kernel, the cell of the rate, and the cell of the tolerance */
-    typedef struct { uint32_t k, cell, tol; } GRate;
+    typedef struct { uint32_t k, cell, tol, ratio; } GRate;
     VEC(GRate) rates = { 0 };
     U32Vec rloop = { 0 };
     for (size_t k = 0; k < e->kernels.n; k++) {
@@ -3855,7 +3881,7 @@ static void gains(Elab *e)
             for (int end = 0; end < 2 && tr->rate != QI_NONE; end++) {
                 const uint32_t l = end ? b : a;
                 if (l == QI_NONE || (end && l == a)) continue;
-                GRate r = { (uint32_t) k, tr->rate, tr->tolerance };
+                GRate r = { (uint32_t) k, tr->rate, tr->tolerance, tr->ratio };
                 VEC_PUSH(rates, r);
                 VEC_PUSH(rloop, l);
             }
@@ -3930,22 +3956,31 @@ static void gains(Elab *e)
                      * the owner cannot read makes it watch its flows on the loop (see gain_reads). */
                     int reads = gain_reads(ku, &e->kernels.v[from]);
                     if (reads == 2 && !pass) watch = true;
-                    if (reads == 2 && pass == 1 && stated) {
-                        /* A rate of a flow of a model that the owner cannot tell: a copy that is zero in each other
-                         * model, so that the loop moves while that flow moves (quad-kux) */
+                    if (pass == 1 && reads != 1 && stated) {
+                        /* The flow of each transfer on the loop: its rate, or for a flow of a reaction the ratio
+                         * times the rate, in a cell of the exact scale. A loop is at rest while each flow is zero,
+                         * and a ratio of zero moves nothing (quad-hqx). A flow of a model that the owner cannot tell
+                         * gets a copy that is zero in each other model, so that the loop moves while that flow
+                         * moves (quad-kux). The flows of a reaction with no ratio have one rate */
+                        /* a ratio that is a value of the content never turns zero: the rate alone shows the rest */
+                        const uint32_t rq = by_rloop[x]->ratio;
+                        const uint32_t ratio = rq != QI_NONE && !(rq < n && g.known[rq]) ? rq : QI_NONE, key = ratio != QI_NONE ? ratio : far;
                         bool again = false;
-                        for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == far;
+                        for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == key;
                         if (again) continue;
-                        VEC_PUSH(done, far);
+                        VEC_PUSH(done, key);
                         Buf name = { 0 }, text = { 0 };
                         qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
-                        qf_buf_printf(&text, "the rate %s while its model is active, for the loop of %s", e->cells.v[far].path,
-                                      e->cells.v[at].path);
+                        qf_buf_printf(&text, "the %s %s%s, for the loop of %s", ratio != QI_NONE ? "flow of the rate" : "rate",
+                                      e->cells.v[far].path, reads == 2 ? " while its model is active" : "", e->cells.v[at].path);
                         Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
                         qf_buf_free(&name);
                         qf_buf_free(&text);
-                        const uint32_t cell = model_copy(&law, far, e->kernels.v[from].phen, e->kernels.v[from].model);
-                        if (cell == QI_NONE) continue;
+                        const uint32_t cell = flow_cell(&law, far, ratio, reads == 2 ? &e->kernels.v[from] : NULL, &copies);
+                        if (cell == QI_NONE) {
+                            watch |= reads == 0;                 /* no copy: the kernel does not get this cell, and it watches */
+                            continue;
+                        }
                         QiGain row = { QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
                         VEC_PUSH(rows, row);
                         continue;

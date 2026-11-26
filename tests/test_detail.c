@@ -2991,13 +2991,14 @@ void test_size_rule_with_flows_that_cancel(void)
 
 /* Runs the world to `until` s in stops of `every` s, and stops early if the world takes more than `most` steps:
  * a defect that makes each step one tick then fails fast and does not hold the suite. The volume of `cell` at
- * each stop goes into `out` (one entry for each stop), or 0 after an early stop. False after an early stop. */
-static bool run_capped(QWorld *w, const char *cell, int every, int until, uint64_t most, int64_t *out)
+ * each stop goes into `out` (one entry for each stop), or 0 after an early stop. False after an early stop. The
+ * world runs to each stop in parts of `part` s, so that a stall cannot run long before the check. A part is a
+ * stop for the world also, so it limits a step. */
+static bool run_parts(QWorld *w, const char *cell, int every, int until, int part, uint64_t most, int64_t *out)
 {
     for (int i = 1; i * every <= until; i++) out[i - 1] = 0;
     for (int i = 1; i * every <= until; i++) {
-        /* the stop in parts of 1 s, so that a stall cannot run long before the check */
-        for (int s = (i - 1) * every + 1; s <= i * every; s++) {
+        for (int s = (i - 1) * every + part; s <= i * every; s += part) {
             OK(qw_run(w, (int64_t) s * SEC));
             if (qw_boundaries(w) > most) {
                 CHECK(qw_boundaries(w) <= most);
@@ -3007,6 +3008,11 @@ static bool run_capped(QWorld *w, const char *cell, int every, int until, uint64
         out[i - 1] = stock(w, cell);
     }
     return true;
+}
+
+static bool run_capped(QWorld *w, const char *cell, int every, int until, uint64_t most, int64_t *out)
+{
+    return run_parts(w, cell, every, until, 1, most, out);
 }
 
 /* quad-nlg: the leak that saturates, with a volume of scale -18. Near the empty tank the product most × volume
@@ -3185,6 +3191,46 @@ void test_size_rule_with_a_tap_of_a_fine_scale(void)
             OK(qw_run(w, (int64_t) cases[c].until * SEC));
             CHECK(stock(w, "tank.volume") >= -1 && stock(w, "tank.volume") < 1000);   /* one quantum below zero at most */
             CHECK(qw_boundaries(w) < 20000);
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* quad-hqx: a reaction whose ratio follows a stock. The rate of the reaction is constant, and the flow is the
+ * rate times the ratio. Before, the tolerance rule and the rest of a loop read the rate only. Case 0:
+ * dW/dt = -0.01 W² as a reaction with the ratio wood² / sc²: 0.1469 kg at 500 s and 0.0262 kg at 3000 s, where the
+ * exact values are 5 / (1 + 0.05 t): 0.19231 kg and 0.033113 kg. Case 1: the ratio wood / (wood + half), and the
+ * stove is empty after about 500 s. Before, the loop never was at rest, and each second after that took 20
+ * steps. Case 2: the ratio wood / sc with a rate of 1 kg/s: 20019 steps for 10000 s before. */
+void test_reaction_whose_ratio_follows_a_stock(void)
+{
+    static const char *const share[3] = { ".wood * .wood / (.sc * .sc)", ".wood / (.wood + .half)", ".wood / .sc" };
+    static const char *const rate[3] = { "0.01kg/s", "0.01kg/s", "1kg/s" };
+    static const int until[3] = { 3000, 6000, 10000 };
+    static const uint64_t most[3] = { 5000, 2000, 5000 };
+    for (int c = 0; c < 3; c++) {
+        char text[2000];
+        snprintf(text, sizeof text,
+                 "%%mass: { dimension: \"kg\", scale: -6, conserved: true }\n"
+                 "#Burn: #Reaction & { fuel: #Interaction & { conserved: false } }\n"
+                 "#Stove: #Phenomenon & { wood: %%mass, sc: %%mass, half: %%mass, c: %%mass / %%time, part: %%ratio,\n"
+                 "  share: .part == %s, burn: #Burn & { rate: .c, fuel: { source: .wood, ratio: .part } } }\n"
+                 "stove: #Stove & { wood: 5kg, sc: 1kg, half: 0.001kg, c: %s }\n",
+                 share[c], rate[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            int64_t v[60];
+            const int every = c == 0 ? 500 : until[c] / 10;
+            if (run_parts(w, "stove.wood", every, until[c], every, most[c], v)) {
+                if (c == 0) {
+                    CHECK(v[0] > 188460 && v[0] < 196160);      /* 0.19231 kg, within 2 % */
+                    CHECK(v[5] > 32450 && v[5] < 33780);        /* 0.033113 kg, within 2 % */
+                }
+                if (c > 0) CHECK_I64(v[until[c] / every - 1], 0);
+            }
         }
         qw_free(w);
         qi_free(ir);
