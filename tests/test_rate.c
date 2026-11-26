@@ -630,7 +630,7 @@ void test_rate_gain_entries(void)
  * of steps for `seconds`, and the volume in *volume. scales: the scale of
  * each gain slot, or NULL for -12 each. */
 static uint64_t loop_steps_at(const QkRateGain *entries, uint32_t n, const QInterval *values, const int *scales, uint32_t ngain,
-                              int64_t rate, int64_t seconds, int64_t *volume)
+                              QInterval rate, int64_t seconds, int64_t *volume)
 {
     QWorld *w = qw_new(1, -6);
     QwKind kv, kf, kr, kp, kg[9];
@@ -641,7 +641,7 @@ static uint64_t loop_steps_at(const QkRateGain *entries, uint32_t n, const QInte
     OK(qw_kind(w, "per", "s^-1", -12, false, &kp));
     OK(qw_phenomenon(w, "loop", &p));
     OK(qw_cell(w, "loop.a", kv, qi_point(0), NULL));
-    OK(qw_cell(w, "loop.rate", kf, qi_point(rate), NULL));
+    OK(qw_cell(w, "loop.rate", kf, rate, NULL));
     OK(qw_cell(w, "loop.tolerance", kr, qi_point(10000000), NULL));
     QkSlot slots[12] = {
         { "rate", QK_IN, "m^3/s", -15, ANY },
@@ -677,7 +677,7 @@ static uint64_t loop_steps_at(const QkRateGain *entries, uint32_t n, const QInte
 static uint64_t loop_steps(const QkRateGain *entries, uint32_t n, const QInterval *values, uint32_t ngain, int64_t rate,
                            int64_t seconds, int64_t *volume)
 {
-    return loop_steps_at(entries, n, values, NULL, ngain, rate, seconds, volume);
+    return loop_steps_at(entries, n, values, NULL, ngain, qi_point(rate), seconds, volume);
 }
 
 #define PER(x) qi_point((int64_t) ((x) * 1e12))
@@ -787,7 +787,7 @@ void test_rate_loop_scales(void)
         const QInterval g[] = { qi_point(100000000), qi_point(100000000), qi_point(100000000), qi_point(100000000),
                                 qi_point(100000000000000) };
         const int scales[] = { -12, -24, 0, -12, -12 };
-        uint64_t steps = loop_steps_at(e, 7, g, scales, 5, litre, 1, &v);
+        uint64_t steps = loop_steps_at(e, 7, g, scales, 5, qi_point(litre), 1, &v);
         CHECK(steps >= 200 && steps <= 230);
         CHECK_I64(v, 1000000);
     }
@@ -797,7 +797,7 @@ void test_rate_loop_scales(void)
         const QkRateGain e[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
         const QInterval g[] = { qi_point(40000000000), qi_point(10000000000) };
         const int scales[] = { -3, -21 };
-        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, litre, 1000, &v);
+        uint64_t steps = loop_steps_at(e, 4, g, scales, 2, qi_point(litre), 1000, &v);
         CHECK(steps >= 60 && steps <= 70);
         CHECK_I64(v, 1000000000);
     }
@@ -808,10 +808,139 @@ void test_rate_loop_scales(void)
                                  RATE(0, 0), FLOW(0, QK_NONE) };
         const QInterval g[] = { PER(0.05), qi_point(300000000000), qi_point(300000000000), PER(0.05) };
         const int scales[] = { -12, 0, -24, -12 };
-        uint64_t steps = loop_steps_at(e, 6, g, scales, 4, litre, 1000, &v);
+        uint64_t steps = loop_steps_at(e, 6, g, scales, 4, qi_point(litre), 1000, &v);
         CHECK(steps >= 1850 && steps <= 1880);
         CHECK_I64(v, 1000000000);
     }
+}
+
+/* Rules of the limit of a loop that a third hunt changed and that no test
+ * saw (R6, R11, R24, R30). */
+void test_rate_loop_rounding(void)
+{
+    int64_t v = 0;
+    const int64_t litre = 1000000000000;
+    /* R6. A pair with the gains of 1 and 2 units of 10^-18 per tick: the eigenvalue is the root of 2. Each
+     * quotient of the iteration rounds up, so the bound is 2 units and the limit 2.5 × 10^11 s. A quotient
+     * that rounds down gives 1 unit, below the eigenvalue: a limit of 5 × 10^11 s, longer than half of the
+     * time constant. For 9 × 10^12 s that is 94 steps (58 that double the step, and 36 of the limit), and
+     * 77 steps with a quotient that rounds down. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 1, 3, false), LOOP(0, 1, 0, 4, false), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { qi_point(1), qi_point(2) };
+        uint64_t steps = loop_steps(e, 4, g, 2, litre, 9000000000000, &v);
+        CHECK(steps >= 90 && steps <= 98);
+    }
+    /* R11. One stock with nine gains of 0.999 units each, in a slot of scale -15. The size of each gain
+     * rounds up to one unit: a bound of 9 units and a limit of 5.6 × 10^10 s, 218 steps for 9 × 10^12 s. A
+     * size that rounds down is zero, and the loop gives no limit: 64 steps. */
+    {
+        QkRateGain e[11];
+        QInterval g[9];
+        int scales[9];
+        for (uint32_t i = 0; i < 9; i++) {
+            e[i] = (QkRateGain) LOOP(0, 0, 0, 3 + i, true);
+            g[i] = qi_point(999);
+            scales[i] = -15;
+        }
+        e[9] = (QkRateGain) RATE(0, 0);
+        e[10] = (QkRateGain) FLOW(0, QK_NONE);
+        uint64_t steps = loop_steps_at(e, 11, g, scales, 9, qi_point(litre), 9000000000000, &v);
+        CHECK(steps >= 210 && steps <= 225);
+    }
+    /* R24. The loop moves while the middle of a rate is not zero. A rate of 0 to 2 litres per second has the
+     * middle 1 litre per second, so the gain 0.01 per second limits the step to 50 s: 40 to 50 steps for
+     * 1000 s. The lower end of the range is zero, and it says nothing. */
+    {
+        const QkRateGain e[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE) };
+        const QInterval g[] = { PER(0.01) };
+        uint64_t steps = loop_steps_at(e, 3, g, NULL, 1, (QInterval) { 0, 2 * litre }, 1000, &v);
+        CHECK(steps >= 40 && steps <= 50);
+        CHECK_I64(v, 1000000000);                                          /* the tap moves at the middle */
+        /* a range of -1 to 1 quantum has the middle zero: the loop is at rest */
+        steps = loop_steps_at(e, 3, g, NULL, 1, (QInterval) { -1, 1 }, 1000, &v);
+        CHECK(steps < 40);
+    }
+    /* R30. One stock with a gain in a slot of scale 8 and a value of 9 × 10^18: in units of 10^-18 per tick
+     * that is 9 × 10^38, more than the arithmetic holds. The size stops at 4 per tick, and the step is one
+     * tick. Without the guard the product overflows. That is undefined behaviour: the sanitizer of `make
+     * asan` stops the test, and an optimized build can give any size. */
+    {
+        const QkSlot slots[] = {
+            { "inflow", QK_IN, "m^3/s", -15, ANY },
+            { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+            { "volume", QK_STOCK, "m^3", -9, ANY },
+            { "gain", QK_IN, "s^-1", 8, ANY },
+        };
+        const QkRateTransfer moves[] = { { "tap", 0, 1, QK_NONE, 2, QK_NONE } };
+        const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE) };
+        const bool guarded[] = { true };
+        QWorld *w = qw_new(1, -6);
+        QwKind volume, flow, ratio, per;
+        QwPhen p;
+        OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+        OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+        OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+        OK(qw_kind(w, "per", "s^-1", 8, false, &per));
+        OK(qw_phenomenon(w, "tank", &p));
+        OK(qw_cell(w, "tank.volume", volume, qi_point(0), NULL));
+        OK(qw_cell(w, "tank.inflow", flow, qi_point(litre), NULL));
+        OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+        OK(qw_cell(w, "tank.gain", per, qi_point(9000000000000000000), NULL));
+        QkKernel *k = qk_rate_new_gains(slots, 4, moves, 1, gains, 3, guarded);
+        CHECK(k != NULL);
+        if (k) {
+            OK(qw_attach(w, p, k));
+            OK(qw_adopt_kernel(w, k, qk_rate_free));
+            OK(qw_run(w, 1000));
+            CHECK(qw_boundaries(w) >= 1000);
+            CHECK_I64(qw_get(w, "tank.volume").lo, 1000);
+        }
+        qw_free(w);
+    }
+}
+
+/* R26 of a third hunt. A watched rate that turned once holds its step at
+ * the time since its last change, also while its next changes are not
+ * turns (ADR 0020 section 5). The tap goes up at 10 s, down at 20 s (a
+ * turn), and a little down again at 30 s. At 30 s the change is 0.1 % of the
+ * rate, so the rule of the tolerance allows two times the span of 10 s. The
+ * turn holds the step at 10 s: two steps from 30 s to 50 s. With no hold
+ * there is one step of 20 s. */
+void test_rate_turn_holds_the_step(void)
+{
+    QWorld *w = qw_new(1, -6);
+    QwKind volume, flow, ratio;
+    QwPhen p;
+    OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+    OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+    OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+    OK(qw_phenomenon(w, "tank", &p));
+    OK(qw_cell(w, "tank.volume", volume, qi_point(0), NULL));
+    OK(qw_cell(w, "tank.inflow", flow, qi_point(1000000000000), NULL));        /* 0.001 m^3/s */
+    OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+    const QkSlot slots[] = {
+        { "inflow", QK_IN, "m^3/s", -15, ANY },
+        { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },
+    };
+    const QkRateTransfer tap = { "tap", 0, 1, QK_NONE, 2, QK_NONE };
+    QkKernel *k = qk_rate_new(slots, 3, &tap, 1);
+    CHECK(k != NULL);
+    if (k) {
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        OK(qw_run(w, TICKS(10)));
+        OK(qw_input(w, "tank.inflow", qi_point(1010000000000)));             /* up by 1 % */
+        OK(qw_run(w, TICKS(20)));
+        OK(qw_input(w, "tank.inflow", qi_point(1000000000000)));             /* down: a turn */
+        OK(qw_run(w, TICKS(30)));
+        OK(qw_input(w, "tank.inflow", qi_point(999000000000)));              /* down by 0.1 %: no turn */
+        const uint64_t before = qw_boundaries(w);
+        OK(qw_run(w, TICKS(50)));
+        CHECK_I64((int64_t) (qw_boundaries(w) - before), 2);
+    }
+    qw_free(w);
 }
 
 /* A tank at a balance: a tap of 0.002 m^3/s and a leak of volume / 100 s,
