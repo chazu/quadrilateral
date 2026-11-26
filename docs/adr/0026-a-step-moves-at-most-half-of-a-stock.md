@@ -98,9 +98,9 @@ Branch `size-rule-3` (5e2e375) against `stock-limit` (92b9d7f), same inputs.
 |---|---|---|
 | `gain/mm.quad`, 300 s | -2.004 m^3, 139 steps | 0 m^3, 1189 steps |
 | `gain/quadleak.quad` | 500 m^3, 39 steps | 10 m^3, 2710 steps |
-| The other 33 cases of the script | | same results, same steps |
+| The other 32 cases of the script | | same results, same steps |
 | The plant for 10 h | 175530 steps, 3.4 s | 175552 steps, 3.5 s |
-| The plant: cells and propagators | 151 and 105 | 166 and 119 |
+| The plant: cells, and laws with kernels (`quad check`) | 151 and 105 | 166 and 119 |
 | A tap and a drain in two kernels, from 0.1 to 0.2 m^3 | 93 steps | 139 steps |
 | Three kernels drain one stock with the law of the first input | -8.0 m^3, 48 steps | 10^-9 m^3, 36909 steps |
 | The first input with its knee at 0.5 m^3 | -2.002 m^3 | -2.002 m^3, not repaired |
