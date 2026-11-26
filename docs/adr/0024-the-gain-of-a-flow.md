@@ -4,6 +4,8 @@ status: proposed
 
 # The compiler gives each flow its gain, and the rate kernel limits its step by the time constant
 
+ADR 0025 (proposed) changes sections 2, 3 and 5 of this ADR: the gains are of a stock and come from the flows of all kernels. An independent hunt found defects in the form of this ADR (`quad-vdp`, `quad-c7d`, `quad-dhd`). The claim of section 3 for the first step after a jump of a rate is wrong for a tap in another kernel, and for a gain that is zero at an empty stock (`quad-ysx`).
+
 ## The problem
 
 `native.rate` chooses its own step (ADR 0020 section 5). The author gives a tolerance, and the kernel keeps the change of a rate at about that part of the rate. That rule alone fails near a balance. The step becomes longer than the time in which the rate answers to its stock, and the stock swings with a growing size. So the kernel watches the rate. It counts the turns of the rate, and it sets a cap on the step after two turns. A noise rule tells a real turn from rounding.
