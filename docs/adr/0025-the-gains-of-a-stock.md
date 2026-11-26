@@ -174,7 +174,7 @@ The three cases with more steps are the cost of the grid (section 6) for a share
 - **A kernel in C on a stock.** Its flows add no gain to the stock, because the compiler cannot see its law. A flow that follows such a stock is watched. A flow of `native.rate` on a stock that a wall also moves has the limit of its own gains only.
 - **A loop with a ring.** The ring gains can give a step that is too short by the ratio of two sizes. No case of the two hunts has a ring, so no measurement shows the cost.
 - **Content that swings by its laws.** A mass on a spring gains size slowly with explicit steps, for each step length. This ADR does not change that.
-- **Cost.** A kernel with a constant rate on a shared stock gets a copy of each gain of that stock. A chain of 100000 laws compiles in 13 s, and a chain of 50000 in 3.6 s: the time grows with the square of the length. The cause is not measured.
+- **Cost.** A kernel with a constant rate on a shared stock gets a copy of each gain of that stock. A chain of 100000 laws compiles in 13 s, and a chain of 50000 in 3.6 s: the time grows with the square of the length. A chain of 20000 laws needs the same 0.6 s on `flow-gain`, so this cost is older than the pass of this ADR. Its cause is not measured.
 - **The margin.** A step on the grid is a quarter to a half of the time constant. A grid at up to one time constant has fewer steps and a smaller margin for a loop that swings.
 
 ## Considered options

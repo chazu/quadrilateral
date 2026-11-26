@@ -2810,11 +2810,41 @@ static bool gain_op(QiOp op) { return op == QI_EQUAL || op == QI_SUM || op == QI
  * cell, a cell that only one law reads is such an input, but not the rate or
  * the ratio of a flow. A law that still has no direction marks its open
  * cells as stuck: the compiler cannot tell what follows them. */
+/* A heap of numbers, smallest first: the work list of gain_rank. */
+typedef VEC(uint64_t) U64Heap;
+
+static void heap_push(U64Heap *h, uint64_t v)
+{
+    VEC_PUSH(*h, v);
+    for (size_t i = h->n - 1; i && h->v[(i - 1) / 2] > h->v[i]; i = (i - 1) / 2) {
+        uint64_t t = h->v[i];
+        h->v[i] = h->v[(i - 1) / 2];
+        h->v[(i - 1) / 2] = t;
+    }
+}
+
+static uint64_t heap_pop(U64Heap *h)
+{
+    uint64_t top = h->v[0];
+    h->v[0] = h->v[--h->n];
+    for (size_t i = 0;;) {
+        size_t l = 2 * i + 1, r = l + 1, m = i;
+        if (l < h->n && h->v[l] < h->v[m]) m = l;
+        if (r < h->n && h->v[r] < h->v[m]) m = r;
+        if (m == i) break;
+        uint64_t t = h->v[i];
+        h->v[i] = h->v[m];
+        h->v[m] = t;
+        i = m;
+    }
+    return top;
+}
+
 static void gain_rank(GPass *g)
 {
     Elab *e = g->e;
-    uint8_t *have = calloc(g->n ? g->n : 1, 1);
-    uint32_t *uses = calloc(g->n ? g->n : 1, sizeof *uses), next = 0;
+    const size_t np = e->props.n;
+    uint8_t *have = qf_xcalloc(g->n + 1, 1);
     for (uint32_t c = 0; c < g->n; c++) {
         const QiCell *cell = &e->cells.v[c];
         g->comp[c] = QI_NONE;
@@ -2823,44 +2853,70 @@ static void gain_rank(GPass *g)
                       (cell->inner && cell->base.lo == cell->base.hi);
         have[c] = g->known[c] || g->opaque[c];
     }
-    for (size_t i = 0; i < e->props.n; i++)
+    /* for each cell: the propagators of + - * / and = that have it, once for each place */
+    uint32_t *use0 = qf_xcalloc(g->n + 2, sizeof *use0), *fill = qf_xcalloc(g->n + 1, sizeof *fill);
+    uint32_t *open = qf_xcalloc(np + 1, sizeof *open);
+    for (size_t i = 0; i < np; i++)
         for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++)
-            if (e->props.v[i].cell[k] != QI_NONE && e->props.v[i].cell[k] < g->n) uses[e->props.v[i].cell[k]]++;
-    for (bool again = true; again;) {
-        for (bool more = true; more;) {
-            more = false;
-            for (size_t i = 0; i < e->props.n; i++) {
-                const QiProp *p = &e->props.v[i];
-                if (!gain_op(p->op)) continue;
-                uint32_t open = QI_NONE, count = 0;
-                for (int k = 0; k < 3; k++)
-                    if (p->cell[k] != QI_NONE && !have[p->cell[k]]) {
-                        open = p->cell[k];
-                        count++;
-                    }
-                if (count != 1) continue;
-                g->comp[open] = (uint32_t) i;
-                g->rank[open] = next++;
-                have[open] = 1;
-                more = true;
-            }
+            if (e->props.v[i].cell[k] != QI_NONE && e->props.v[i].cell[k] < g->n) use0[e->props.v[i].cell[k] + 1]++;
+    for (uint32_t c = 0; c < g->n; c++) use0[c + 1] += use0[c];
+    uint32_t *uses = qf_xcalloc(use0[g->n] + 1, sizeof *uses);
+    for (size_t i = 0; i < np; i++)
+        for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++) {
+            uint32_t c = e->props.v[i].cell[k];
+            if (c == QI_NONE || c >= g->n) continue;
+            uses[use0[c] + fill[c]++] = (uint32_t) i;
+            if (!have[c]) open[i]++;
         }
+    /* The work list has the propagators with one open cell. The order is
+     * that of passes over the list of the propagators, one after the other:
+     * a key is the number of the pass and the index of the propagator. A
+     * propagator that becomes ready behind the place of the pass waits for
+     * the next pass. So the result does not depend on the work list. */
+    U64Heap ready = { 0 };
+    uint32_t next = 0;
+    uint64_t pass = 0;
+    for (size_t i = 0; i < np; i++)
+        if (gain_op(e->props.v[i].op) && open[i] == 1) heap_push(&ready, (uint64_t) i);
+    for (bool again = true; again;) {
+        while (ready.n) {
+            uint64_t key = heap_pop(&ready);
+            const uint32_t i = (uint32_t) key;
+            const QiProp *p = &e->props.v[i];
+            pass = key >> 32;
+            if (open[i] != 1) continue;
+            uint32_t c = QI_NONE;
+            for (int k = 0; k < 3; k++)
+                if (p->cell[k] != QI_NONE && !have[p->cell[k]]) c = p->cell[k];
+            g->comp[c] = i;
+            g->rank[c] = next++;
+            have[c] = 1;
+            for (uint32_t u = use0[c]; u < use0[c + 1]; u++)
+                if (--open[uses[u]] == 1) heap_push(&ready, ((uses[u] > i ? pass : pass + 1) << 32) | uses[u]);
+        }
+        /* no propagator has only one open cell: a cell that only one law reads is an input */
         again = false;
-        for (size_t i = 0; i < e->props.n; i++) {
+        pass++;
+        for (size_t i = 0; i < np; i++) {
             const QiProp *p = &e->props.v[i];
             if (!gain_op(p->op)) continue;
             for (int k = 0; k < 3; k++) {
                 uint32_t c = p->cell[k];
-                if (c == QI_NONE || have[c] || uses[c] != 1 || g->fixed[c]) continue;
+                if (c == QI_NONE || have[c] || use0[c + 1] - use0[c] != 1 || g->fixed[c]) continue;
                 g->known[c] = have[c] = 1;
                 again = true;
+                if (--open[i] == 1) heap_push(&ready, (pass << 32) | (uint64_t) i);
             }
         }
     }
-    for (size_t i = 0; i < e->props.n; i++)
+    for (size_t i = 0; i < np; i++)
         for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++)
             if (e->props.v[i].cell[k] != QI_NONE && !have[e->props.v[i].cell[k]]) g->stuck[e->props.v[i].cell[k]] = 1;
+    VEC_FREE(ready);
     free(have);
+    free(use0);
+    free(fill);
+    free(open);
     free(uses);
 }
 
