@@ -1522,3 +1522,36 @@ void test_rate_size_rule_without_a_net_bound(void)
     CHECK(steps[0] == steps[1]);
     CHECK(steps[2] < 40);
 }
+
+/* quad-po1: the slots of a size rule. The value and the net flow are two slots, neither is a tolerance, and the
+ * net flow has the dimension of the value for each second, in any text form of ADR 0009 section 10. A text with
+ * a name that only the world knows cannot be read when the kernel is made, so the kernel takes it. */
+void test_rate_size_rule_slots(void)
+{
+    const QkSlot slots[] = {
+        { "outflow", QK_IN, "m^3/s", -15, ANY }, { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },  { "gain", QK_IN, "s^-1", -12, ANY },
+        { "temp", QK_IN, "K", 3, ANY },          { "net", QK_IN, "m^3 s^-1", -15, ANY },
+        { "joule", QK_IN, "kg m^2 s^-3", -3, ANY }, { "energy", QK_IN, "J", -3, ANY },
+        { "deg", QK_IN, "deg", 0, ANY },         { "degs", QK_IN, "deg/s", 0, ANY },
+    };
+    const QkRateTransfer moves[] = { { "leak", 0, 1, 2, QK_NONE, QK_NONE } };
+    const bool guarded[] = { true };
+    static const struct { uint32_t level, net; bool ok; } cases[] = {
+        { 1, 3, false },   /* the value is the tolerance */
+        { 2, 1, false },   /* the net flow is the tolerance */
+        { 4, 2, false },   /* K and m^3 */
+        { 0, 0, false },   /* one slot for both */
+        { 2, 3, false },   /* m^3 and s^-1 */
+        { 2, 0, true },    /* m^3 and m^3/s */
+        { 2, 5, true },    /* m^3 and m^3 s^-1 */
+        { 7, 6, true },    /* J and kg m^2 s^-3 */
+        { 8, 9, true },    /* a base of the world: the kernel cannot read it, and it takes it */
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof *cases; c++) {
+        const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, cases[c].level), NET(0, 0, cases[c].net) };
+        QkKernel *k = qk_rate_new_gains(slots, 10, moves, 1, gains, 5, guarded);
+        CHECK((k != NULL) == cases[c].ok);
+        qk_rate_free(k);
+    }
+}

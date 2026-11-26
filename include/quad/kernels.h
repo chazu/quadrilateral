@@ -176,7 +176,7 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
 enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET, QK_GAIN_TOL, QK_GAIN_OWN };
 
 typedef struct {
-    uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW or QK_GAIN_TOL */
+    uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET, QK_GAIN_TOL or QK_GAIN_OWN */
     uint32_t loop;       /* the number of the loop in this kernel, or QK_NONE */
     uint32_t row;        /* the stocks of a loop, from 0, or QK_NONE */
     uint32_t column;
@@ -199,12 +199,18 @@ typedef struct {
  * exist, a slot that is not an IN slot (or a STOCK for a rate), a gain slot
  * with another dimension than "s^-1", a transfer that does not exist, a field
  * that is not QK_NONE where the kind has no use for it, a mark `minus` on
- * another kind than QK_GAIN_LOOP, two equal entries, numbers of loops or of
- * stocks that leave gaps, a loop with no gain, a loop with no rate, a rate or
- * a tolerance of a loop with no gain, a value or a net flow of a stock that
- * is not in its loop, or with no partner, two values or two net flows of one
- * stock, a transfer with an entry with no slot and an entry with a slot, and
- * a guarded transfer with no entry of its own.
+ * another kind than QK_GAIN_LOOP and QK_GAIN_OWN, two equal entries, numbers
+ * of loops or of stocks that leave gaps, a loop with no gain, a loop with no
+ * rate, a rate or a tolerance of a loop with no gain, a value or a net flow
+ * of a stock that is not in its loop, or with no partner, two values or two
+ * net flows of one stock, one slot for a value and its net flow, a value or
+ * a net flow that is the tolerance of a transfer, a net flow whose dimension
+ * is not that of its value for each second, an entry QK_GAIN_OWN for a stock
+ * with no value, a transfer with an entry with no slot and an entry with a
+ * slot, and a guarded transfer with no entry of its own. The kernel reads
+ * the texts of the dimensions with the grammar of ADR 0009 section 10. It
+ * cannot read the name of a base dimension of the world, because it is made
+ * before the world: then it does not check the dimensions of that rule.
  *
  * The kernel cannot see that the list of the rates of a loop is not
  * complete. A loop gives no limit while each rate in its list is zero, so a

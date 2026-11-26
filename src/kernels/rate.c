@@ -4,6 +4,7 @@
 
 #include "kmath.h"
 #include "quad/kernels.h"
+#include "quad/quantity.h"
 
 /* native.rate (see quad/kernels.h, docs/adr/0020). Integer arithmetic only. */
 
@@ -1099,6 +1100,30 @@ static bool loop_lists(Gen *g)
     return ok;
 }
 
+/* True if the slots of each size rule have a meaning together (quad-po1).
+ * The value and the net flow are two slots. Neither is the tolerance of a
+ * transfer. The net flow has the dimension of the value for each second: the
+ * kernel reads both texts with the grammar of ADR 0009 section 10. A text
+ * with the name of a base dimension of the world does not parse here,
+ * because a kernel is made before the world: then the kernel cannot check
+ * the dimensions, and it takes them. */
+static bool sizes_ok(const Gen *g, const QkSlot *slots, const QkRateTransfer *transfers, uint32_t ntransfers)
+{
+    uint32_t n = 0;
+    for (uint32_t l = 0; l < g->nloops; l++) n += g->loops[l].nsize;
+    for (uint32_t i = 0; i < n; i++) {
+        const Size *sz = &g->sizes[i];
+        if (sz->level == sz->net) return false;
+        for (uint32_t t = 0; t < ntransfers; t++)
+            if (transfers[t].tolerance == sz->level || transfers[t].tolerance == sz->net) return false;
+        const char *a = slots[sz->level].dimension, *b = slots[sz->net].dimension;
+        QDim level, net, second = qdim_base(Q_BASE_TIME), per;
+        if (q_parse_dim(a, strlen(a), NULL, 0, &level) != Q_OK || q_parse_dim(b, strlen(b), NULL, 0, &net) != Q_OK) continue;
+        if (qdim_div(&level, &second, &per) != Q_OK || !qdim_eq(&per, &net)) return false;
+    }
+    return true;
+}
+
 QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTransfer *transfers, uint32_t ntransfers,
                             const QkRateGain *gains, uint32_t ngains, const bool *guarded)
 {
@@ -1124,7 +1149,7 @@ QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTr
     if (guarded) memcpy(g->guarded, guarded, ntransfers * sizeof *g->guarded);
     if (ngains) memcpy(sorted, gains, ngains * sizeof *sorted);
     qsort(sorted, ngains, sizeof *sorted, cmp_gain);
-    bool built = build_gains(g, sorted, ngains, ntransfers) && loop_lists(g);
+    bool built = build_gains(g, sorted, ngains, ntransfers) && loop_lists(g) && sizes_ok(g, slots, transfers, ntransfers);
     free(sorted);
     if (!built) {
         qk_rate_free(&g->k);
