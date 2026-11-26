@@ -114,6 +114,16 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * - QK_GAIN_FLOW: a gain of the flow of the transfer `transfer`, or QK_NONE
  *   in `slot` if the flow follows no stock of a loop. `loop`, `row` and
  *   `column` are QK_NONE, and `minus` is false.
+ * - QK_GAIN_LEVEL: the value of the stock `row` of the loop `loop`, for the
+ *   size rule. `slot` is the STOCK slot of the stock, or an IN slot with a
+ *   copy of the stock with its dimension and scale. The compiler gives it
+ *   for a stock that a gain of the loop follows. `column` and `transfer` are
+ *   QK_NONE, and `minus` is false.
+ * - QK_GAIN_NET: the net flow of all kernels on the stock `row` of the loop
+ *   `loop`, or its negative, in units of the stock for each second. Each
+ *   QK_GAIN_LEVEL has one QK_GAIN_NET for the same stock, and the other way.
+ *   `slot` is an IN slot, or a STOCK (a speed). The other fields are as for
+ *   QK_GAIN_LEVEL.
  *
  * The limit of a loop. While each rate of the loop is zero, the loop gives no
  * limit, so a world at rest takes long steps. A gain with no bound counts as
@@ -131,6 +141,15 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * each radian. The owner cannot see the tolerances of other kernels. The
  * limit holds for each step, also the first step after a jump of a rate.
  *
+ * The size rule. The kernel reads a gain at the start of a step, and a gain
+ * can follow a stock: the gain of volume² / k is zero at an empty tank. For
+ * each stock with a QK_GAIN_LEVEL entry, while the loop moves, a step moves
+ * the stock by at most a half of its size, or by one quantum for an empty
+ * stock: the step is at most that amount divided by the size of the net
+ * flow. The rule holds also while a gain of the loop has no bound. The
+ * value and the net flow have the scales of their slots, and no exponent of
+ * a stock: the exponents below are only for the gains.
+ *
  * The scales of the gains of a loop can contain the sizes of its stocks: a
  * gain on the stock i for the stock j can have the scale c + e_j - e_i, for
  * a constant c and an exponent e for each stock. The compiler gives such
@@ -144,7 +163,7 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * and a sum stops at 4 per tick. The step is one tick then. A gain that is
  * too large or too small for these units makes the bound larger, and never
  * smaller. */
-enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW };
+enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET };
 
 typedef struct {
     uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE or QK_GAIN_FLOW */
@@ -172,8 +191,10 @@ typedef struct {
  * that is not QK_NONE where the kind has no use for it, a mark `minus` on
  * another kind than QK_GAIN_LOOP, two equal entries, numbers of loops or of
  * stocks that leave gaps, a loop with no gain, a loop with no rate, a rate of
- * a loop with no gain, a transfer with an entry with no slot and an entry
- * with a slot, and a guarded transfer with no entry of its own.
+ * a loop with no gain, a value or a net flow of a stock that is not in its
+ * loop, or with no partner, two values or two net flows of one stock, a
+ * transfer with an entry with no slot and an entry with a slot, and a
+ * guarded transfer with no entry of its own.
  *
  * The kernel cannot see that the list of the rates of a loop is not
  * complete. A loop gives no limit while each rate in its list is zero, so a

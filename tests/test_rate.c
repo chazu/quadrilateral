@@ -1112,3 +1112,77 @@ void test_rate_gain_scales(void)
         qw_free(w);
     }
 }
+
+/* The size rule (quad-lp5): for a stock with a value and a net flow, a step
+ * moves the stock by at most a half of its size, or by one quantum for an
+ * empty stock. A constant drain of 0.01 m^3/s on 1 m^3: the flow does not
+ * follow the stock, so the volume crosses zero by design. The rule makes the
+ * steps shorter near zero, and the stock does not stall there. */
+#define LEVEL(l, r, s) { QK_GAIN_LEVEL, l, r, QK_NONE, s, QK_NONE, false }
+#define NET(l, r, s)   { QK_GAIN_NET, l, r, QK_NONE, s, QK_NONE, false }
+void test_rate_size_rule(void)
+{
+    const QkSlot slots[] = {
+        { "outflow", QK_IN, "m^3/s", -15, ANY },   { "tolerance", QK_IN, "", -9, { 1, 1000000000 } },
+        { "volume", QK_STOCK, "m^3", -9, ANY },    { "gain", QK_IN, "s^-1", -12, ANY },
+        { "net", QK_IN, "m^3/s", -15, ANY },       { "out", QK_OUT, "m^3", -9, ANY },
+    };
+    const QkRateTransfer moves[] = { { "leak", 0, 1, 2, QK_NONE, QK_NONE } };
+    const bool guarded[] = { true };
+    /* a value and a net flow come in pairs, for a stock of a loop with gains, and a value is not an OUT slot */
+    const QkRateGain no_net[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2) };
+    const QkRateGain no_level[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), NET(0, 0, 0) };
+    const QkRateGain far_row[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 1, 2), NET(0, 1, 0) };
+    const QkRateGain far_loop[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(1, 0, 2), NET(1, 0, 0) };
+    const QkRateGain out_slot[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 5), NET(0, 0, 0) };
+    const QkRateGain two[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), LEVEL(0, 0, 4), NET(0, 0, 0), NET(0, 0, 4) };
+    const QkRateGain *bad[] = { no_net, no_level, far_row, far_loop, out_slot, two };
+    const uint32_t nbad[] = { 4, 4, 5, 5, 5, 7 };
+    for (int b = 0; b < 6; b++) CHECK(qk_rate_new_gains(slots, 6, moves, 1, bad[b], nbad[b], guarded) == NULL);
+
+    /* case 0: no size rule. 1: the size rule with the flow of the kernel. 2: a net flow two times larger, as
+     * if another kernel takes from the stock also */
+    uint64_t steps[3] = { 0, 0, 0 };
+    for (int c = 0; c < 3; c++) {
+        const QkRateGain gains[] = { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, 3), LEVEL(0, 0, 2), NET(0, 0, c == 2 ? 4 : 0) };
+        QWorld *w = qw_new(1, -6);
+        QwKind volume, flow, ratio, per;
+        QwPhen p;
+        OK(qw_kind(w, "volume", "m^3", -9, true, &volume));
+        OK(qw_kind(w, "flow", "m^3/s", -15, false, &flow));
+        OK(qw_kind(w, "ratio", "", -9, false, &ratio));
+        OK(qw_kind(w, "per", "s^-1", -12, false, &per));
+        OK(qw_phenomenon(w, "tank", &p));
+        OK(qw_cell(w, "tank.volume", volume, qi_point(1000000000), NULL));
+        OK(qw_cell(w, "tank.outflow", flow, qi_point(10000000000000), NULL));     /* 0.01 m^3/s */
+        OK(qw_cell(w, "tank.tolerance", ratio, qi_point(10000000), NULL));
+        OK(qw_cell(w, "tank.gain", per, qi_point(1), NULL));                     /* 10^-12 per second: no limit */
+        OK(qw_cell(w, "tank.net", flow, qi_point(-20000000000000), NULL));       /* the size counts, and not the sign */
+        QkKernel *k = qk_rate_new_gains(slots, 5, moves, 1, gains, c ? 5 : 3, guarded);
+        CHECK(k != NULL);
+        if (!k) {
+            qw_free(w);
+            continue;
+        }
+        OK(qw_attach(w, p, k));
+        OK(qw_adopt_kernel(w, k, qk_rate_free));
+        /* each step moves at most half of the volume: the volume is above zero at each stop before 100 s */
+        int64_t least = INT64_MAX;
+        for (int t = 10; t <= 100; t += 10) {
+            OK(qw_run(w, TICKS(t) - 1));
+            int64_t v = qw_get(w, "tank.volume").lo;
+            if (v < least) least = v;
+        }
+        if (c) CHECK(least > 0);
+        /* the rate is constant, so each amount is exact: after 200 s the volume is -1 m^3 */
+        OK(qw_run(w, TICKS(200)));
+        CHECK_I64(qw_get(w, "tank.volume").lo, -1000000000);
+        steps[c] = qw_boundaries(w);
+        qw_free(w);
+    }
+    /* With no rule a constant rate takes long steps. With the rule the steps halve on the way to zero and
+     * grow by a half after it: about 30 + 50 steps. A larger net flow gives shorter steps */
+    CHECK(steps[0] < 40);
+    CHECK(steps[1] > 60 && steps[1] < 200);
+    CHECK(steps[2] > steps[1] && steps[2] < 400);
+}

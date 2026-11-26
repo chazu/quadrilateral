@@ -13,8 +13,13 @@
 typedef struct { uint32_t slot, row, column; int32_t shift; bool minus; } LoopGain;
 
 /* A loop of stocks that this kernel owns: `ngain` gains from `gain0` in
- * Gen.lgains, `nrate` rates from `rate0` in Gen.lrates, and `n` stocks. */
-typedef struct { uint32_t gain0, ngain, rate0, nrate, n; } Loop;
+ * Gen.lgains, `nrate` rates from `rate0` in Gen.lrates, `nsize` size rules
+ * from `size0` in Gen.sizes, and `n` stocks. */
+typedef struct { uint32_t gain0, ngain, rate0, nrate, size0, nsize, n; } Loop;
+
+/* The size rule for one stock of a loop: the slot with the value of the
+ * stock, and the slot with the net flow on it. */
+typedef struct { uint32_t row, level, net; } Size;
 
 typedef struct {
     QkKernel        k;          /* first, so that a QkKernel pointer is a Gen pointer */
@@ -26,6 +31,7 @@ typedef struct {
     LoopGain       *lgains;     /* the gains of the loops, in the order of the loops */
     uint32_t        nlgains;
     uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
+    Size           *sizes;      /* the size rules of the loops, in the order of the loops */
     uint32_t        most;       /* the largest count of stocks of a loop */
     uint32_t       *own0;       /* for each transfer: its first gain in `own`. One more entry for the end */
     uint32_t       *own;        /* the gain slots of the flows of the kernel, in the order of the transfers */
@@ -363,6 +369,58 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
 
+/* --- the size rule: a gain that follows the stock (quad-lp5) --- */
+
+/* The kernel reads each gain at the start of a step. A gain can follow a
+ * stock, and then it can grow by much inside one step. For a leak that
+ * saturates, most × volume / (volume + half), the gain grows by 10^6 from a
+ * full tank to an empty one, while the rate stays almost the same. For a
+ * leak of volume² / k the gain is zero at an empty tank. The limit from the
+ * gains at the start of the step is then far too long. The stock goes past
+ * zero, or far past its balance.
+ *
+ * The compiler finds each stock of a loop that a gain of the loop follows.
+ * The laws make a gain from sums, differences, products and quotients. If a
+ * product or a quotient of the stock makes the gain large, the gain is large
+ * near zero, and a change of the stock by a part of its size changes the
+ * gain by a bounded factor. So in one step all flows on the stock move it by
+ * at most 1/SIZE_PART of its size.
+ *
+ * The reason for 2: the gain limit keeps a step at half a time constant,
+ * and explicit steps become unstable at two time constants. So a gain can
+ * grow by a factor of 4 inside a step. A stock that falls by a half makes a
+ * gain of 1 / volume² 4 times larger. A stock that grows by a half makes a
+ * gain of volume³ 3.4 times larger.
+ *
+ * An empty stock has the size of one quantum, so a flow can fill it. The
+ * stock then grows by a factor at each step. A stock that crosses zero by
+ * design crosses it with steps of one quantum and one tick at least, so it
+ * does not stall.
+ *
+ * The owner of the loop keeps the rule, with the net flow of all kernels on
+ * the stock. The world stops each kernel at the earliest horizon, so the
+ * rule holds for each kernel on the stock. A flow of another kernel can
+ * cancel a flow of the owner, and the net flow sees that. */
+#define SIZE_PART 2
+
+/* The longest step by the size rule for one stock, in ticks, or QK_NO_TIME
+ * for no limit. */
+static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
+{
+    const QkHost *h = inst->host;
+    const Gen *g = inst->g;
+    QInterval v = h->read(call, sz->level), nv = h->read(call, sz->net);
+    if (v.lo == Q_NINF || v.hi == Q_INF || nv.lo == Q_NINF || nv.hi == Q_INF) return QK_NO_TIME;
+    /* the amount that the flows can move in one step: in quanta of the stock, one at least */
+    km_i128 part = km_abs((km_i128) km_mid(v)) / SIZE_PART, x = km_abs((km_i128) km_mid(nv));
+    if (part < 1) part = 1;
+    if (x == 0) return QK_NO_TIME;
+    /* the net flow is x × 10^e quanta of the stock for each tick, and the step is part / (x × 10^e) */
+    int e = g->slots[sz->net].scale + h->tick_scale(call) - g->slots[sz->level].scale;
+    int64_t step = km_scaled_floor(part, -e, x);
+    return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : step;
+}
+
 /* The longest step that the loops of the kernel allow, in ticks, or
  * QK_NO_TIME.
  *
@@ -372,7 +430,8 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
  * constants makes the stocks swing with a growing size, so the step is at
  * most half of the shortest time constant of the loops that the kernel
  * owns. The world stops each kernel at the earliest horizon, so that limit
- * holds for each kernel on the loop.
+ * holds for each kernel on the loop. The size rule of a stock of the loop
+ * (see size_step) limits the step also.
  *
  * A loop limits the step only while one of its rates is not zero, or has no
  * bound: a loop at rest moves nothing, so a long step is exact. A gain with
@@ -391,6 +450,11 @@ static int64_t loops_step(QkInstance *inst, QkCall *call)
             moving = v.lo == Q_NINF || v.hi == Q_INF || km_mid(v) != 0;
         }
         if (!moving) continue;
+        /* the size rule: before the gains, so that it holds also while a gain has no bound */
+        for (uint32_t i = 0; i < lp->nsize; i++) {
+            int64_t step = size_step(inst, call, &g->sizes[lp->size0 + i]);
+            if (step < limit) limit = step;
+        }
         /* a gain with no bound counts as zero: the kernel of its flow watches that flow */
         for (uint32_t i = 0; i < lp->ngain; i++) {
             const LoopGain *lg = &g->lgains[lp->gain0 + i];
@@ -568,6 +632,7 @@ void qk_rate_free(QkKernel *k)
     free(g->loops);
     free(g->lgains);
     free(g->lrates);
+    free(g->sizes);
     free(g->own0);
     free(g->own);
     free(g->guarded);
@@ -609,6 +674,10 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
     case QK_GAIN_FLOW:
         return (a->slot == QK_NONE || gain) && a->transfer < ntransfers && a->loop == QK_NONE && a->row == QK_NONE &&
                a->column == QK_NONE && !a->minus;
+    case QK_GAIN_LEVEL:
+    case QK_GAIN_NET:
+        return slot && (in || slots[a->slot].role == QK_STOCK) && a->loop != QK_NONE && a->row != QK_NONE &&
+               a->column == QK_NONE && a->transfer == QK_NONE && !a->minus;
     default:
         return false;
     }
@@ -621,9 +690,17 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
  * slot. */
 static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntransfers)
 {
-    uint32_t nloops = 0, nl = 0, nr = 0, no = 0;
+    uint32_t nloops = 0, nl = 0, nr = 0, no = 0, nlevel = 0, nnet = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (i && !cmp_gain(&e[i - 1], &e[i])) return false;      /* two equal entries */
+        if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
+            /* one value and one net flow for a stock of a loop with gains */
+            if (e[i].loop >= nloops || (i && e[i - 1].kind == e[i].kind && e[i - 1].loop == e[i].loop && e[i - 1].row == e[i].row))
+                return false;
+            if (e[i].kind == QK_GAIN_LEVEL) nlevel++;
+            else nnet++;
+            continue;
+        }
         if (e[i].kind == QK_GAIN_LOOP) {
             if (e[i].loop > nloops) return false;                  /* a loop number with a gap */
             if (e[i].loop == nloops) nloops++;
@@ -638,10 +715,12 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
     g->loops = calloc(nloops ? nloops : 1, sizeof *g->loops);
     g->lgains = calloc(nl ? nl : 1, sizeof *g->lgains);
     g->lrates = calloc(nr ? nr : 1, sizeof *g->lrates);
+    g->sizes = calloc(nlevel ? nlevel : 1, sizeof *g->sizes);
+    if (nlevel != nnet) return false;
     g->own0 = calloc(ntransfers + 1, sizeof *g->own0);
     g->own = calloc(no ? no : 1, sizeof *g->own);
     uint8_t *seen = calloc(2 * (size_t) (nl ? nl : 1), 1), *empty = calloc(ntransfers, 1);
-    bool ok = g->loops && g->lgains && g->lrates && g->own0 && g->own && seen && empty;
+    bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->own0 && g->own && seen && empty;
     g->nloops = nloops;
     g->nlgains = nl;
     nl = nr = 0;
@@ -656,6 +735,8 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
             if (!lp->nrate) lp->rate0 = nr;
             lp->nrate++;
             g->lrates[nr++] = e[i].slot;
+        } else if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
+            continue;
         } else if (e[i].slot == QK_NONE) {
             empty[e[i].transfer] = 1;
         } else {
@@ -676,6 +757,18 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
         for (uint32_t i = 0; ok && i < lp->ngain; i++) seen[lg[i].row] = seen[lg[i].column] = 1;
         for (uint32_t s = 0; ok && s < lp->n; s++) ok = seen[s];
         if (lp->n > g->most) g->most = lp->n;
+    }
+    /* The size rules: the entries of each kind are in the order of their loops and stocks, so the value and the
+     * net flow of one stock have the same place in the two kinds. The stock is a stock of the loop */
+    const QkRateGain *level = e, *net = e;
+    while (level < e + n && level->kind != QK_GAIN_LEVEL) level++;
+    while (net < e + n && net->kind != QK_GAIN_NET) net++;
+    for (uint32_t i = 0; ok && i < nlevel; i++) {
+        Loop *lp = &g->loops[level[i].loop];
+        ok = net[i].loop == level[i].loop && net[i].row == level[i].row && level[i].row < lp->n;
+        if (!lp->nsize) lp->size0 = i;
+        lp->nsize++;
+        g->sizes[i] = (Size) { level[i].row, level[i].slot, net[i].slot };
     }
     for (uint32_t t = 0; ok && t < ntransfers; t++) {
         ok = !(empty[t] && g->own0[t + 1]);
