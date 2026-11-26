@@ -2140,6 +2140,114 @@ void test_rate_balance_with_other_kernels(void)
         CHECK(qw_boundaries(w) - before < 10000);
         firing = qw_get(w, "fire.firing").lo;
         CHECK(firing > 237500000000 && firing < 262500000000);
+        /* A longer run. The fire is a reaction: one rate moves the bed (in mg) and the heat of the furnace (in
+         * mJ). One quantum of the bed changes the rate a little, and that change is many quanta of the heat.
+         * It is the noise of the bed, so the stock with the largest quanta decides. With each flow judged by
+         * its own stock, the flow of the heat counted turns, and its cap went down step by step: 500,000
+         * boundaries for these 3000 s, and not about 1300. */
+        before = qw_boundaries(w);
+        for (int t = 3100; t <= 6000 && qw_boundaries(w) - before < limit; t += 100) OK(qw_run(w, t * SEC));
+        CHECK(qw_boundaries(w) - before < 5000);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* --- noise is what moves no stock (ADR 0020 section 5, quad-kxg, quad-906, quad-1ob) ------------------------ */
+
+#define VOLUME "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+
+/* A basin whose outflow is large, and only a small part of it follows the
+ * volume: outflow = base + volume / 100 s. The balance is 0.2 m^3. */
+#define THROUGH(base, inflow)                                                                           \
+    VOLUME                                                                                              \
+    "#Basin: #Phenomenon & { volume: %volume, empties: %time, base: %volume / %time,\n"                \
+    "  inflow: %volume / %time, outflow: %volume / %time,\n"                                            \
+    "  speed: .outflow == .base + .volume / .empties,\n"                                                \
+    "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"                      \
+    "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"                  \
+    "basin: #Basin & { volume: 0.1m^3, empties: 100s, base: " base ", inflow: " inflow " }\n"
+
+/* A real swing of a stock is not noise, also when it is a small part of the
+ * rate. The first noise rule measured a change against the size of the rate
+ * (tolerance × rate / 1024). A swing of the volume then changed the outflow
+ * by less than that, the cap of the step did not act, and the volume went to
+ * -3.3 m^3, and with the larger base to 4222 m^3. */
+void test_rate_swing_in_a_large_rate(void)
+{
+    /* the base, the inflow, the time between two stops, and the number of stops. The stops are far apart: a
+     * stop each time constant holds the step short and hides the defect */
+    static const struct { const char *src; int every, stops; } cases[2] = {
+        { THROUGH("10m^3/s", "10.002m^3/s"), 600, 10 },
+        { THROUGH("1000m^3/s", "1000.002m^3/s"), 10000, 20 },
+    };
+    for (int k = 0; k < 2; k++) {
+        QIr *ir = compile(cases[k].src);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            for (int i = 1; i <= cases[k].stops; i++) {
+                OK(qw_run(w, (int64_t) i * cases[k].every * SEC));
+                int64_t v = stock(w, "basin.volume");
+                /* the volume comes from 0.1 m^3 to the balance of 0.2 m^3 and stays there, within 1 % */
+                CHECK(v >= 100000000 && v < 202000000);
+                if (i * cases[k].every >= 2400) CHECK(v > 198000000);
+            }
+            CHECK(qw_boundaries(w) < (k ? 200000u : 5000u));         /* about 1600 and 80000 steps */
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
+
+/* A small change of a rate that stays must not hold the step short. A rate
+ * of 10 quanta goes to 12 quanta at 1 s, with a tolerance of 10^-6. The
+ * first noise rule kept the old rate while a change was below 4 quanta, so
+ * each step was the span × tolerance × rate / change: 783,329 steps for
+ * 100 s. */
+void test_rate_small_change_that_stays(void)
+{
+    QIr *ir = compile(VOLUME
+                      "#Drip: #Phenomenon & { volume: %volume, rate: %volume / %time,\n"
+                      "  fill: #Interaction & { sink: .volume, rate: .rate, tolerance: 0.000001, conserved: false } }\n"
+                      "drip: #Drip & { volume: 0m^3, rate: 0.00000000000001m^3/s }\n");
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        CHECK_I64(qw_get(w, "drip.rate").lo, 10);                  /* 10 quanta of 10^-15 m^3/s */
+        OK(qw_run(w, 1 * SEC));
+        OK(qw_input(w, "drip.rate", qi_point(12)));
+        uint64_t before = qw_boundaries(w);
+        /* a stop each second, so that a short step ends the test and does not hold it */
+        for (int t = 2; t <= 100 && qw_boundaries(w) - before < 5000; t++) OK(qw_run(w, t * SEC));
+        CHECK(qw_boundaries(w) - before < 200);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+
+/* A balance of a very small stock: 1000.03 quanta. The volume goes one
+ * quantum up and down. That is noise: it moves less than two quanta. Before,
+ * each pair was two turns, the cap became half of a short span, and 12 h
+ * needed millions of steps. */
+void test_rate_balance_of_a_small_stock(void)
+{
+    QIr *ir = compile(VOLUME
+                      "#Tank: #Phenomenon & { volume: %volume, empties: %time, inflow: %volume / %time,\n"
+                      "  outflow: %volume / %time, speed: .outflow == .volume / .empties,\n"
+                      "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "tank: #Tank & { volume: 0m^3, empties: 100s, inflow: 0.0000000100003m^3/s }\n");
+    if (!ir) return;
+    QWorld *w = build(ir, 1);
+    if (w) {
+        /* four stops in 12 h: a stop each time constant hides the defect */
+        for (int h = 3; h <= 12; h += 3) {
+            OK(qw_run(w, (int64_t) h * 3600 * SEC));
+            int64_t v = stock(w, "tank.volume");
+            CHECK(v >= 998 && v <= 1002);                           /* the balance is 1000.03 quanta */
+        }
+        CHECK(qw_boundaries(w) < 10000);                            /* about 1100 steps */
     }
     qw_free(w);
     qi_free(ir);

@@ -18,7 +18,7 @@ typedef struct {
 /* What the kernel keeps for one transfer. rate: the rate at the last time
  * that the kernel saw it change. since: that time. sign: the direction of
  * that change. turns: how many of the last changes turned the direction, one
- * after the other. cap: the longest step, or 0 for no limit. carry: the part
+ * after the other, with no change that is noise between them. cap: the longest step, or 0 for no limit. carry: the part
  * of the amount that is smaller than one quantum of the stock, in units of
  * one quantum of the rate for one tick. */
 typedef struct {
@@ -29,25 +29,6 @@ typedef struct {
     int64_t carry_hi;
     uint64_t carry_lo;
 } Flow;
-
-/* A change of fewer quanta than this is the noise of rounding, and not a turn. */
-enum { NOISE = 4 };
-
-/* The largest change of a rate that is noise, and not a turn: NOISE quanta,
- * or 1/1024 of the tolerance of the rate, if that is more. A stock and each
- * cell of a law have quanta, so a rate that goes in one direction has small
- * steps up and down also. One quantum of a stock can be thousands of quanta
- * of a rate. A boundary of another kernel can make a span very short, and in
- * a short span those steps are larger than the change of the rate. Without
- * this limit, they count as turns, each cap is half of a short span, and the
- * step goes down to one tick. tol is in units of 10^-9. */
-static km_i128 noise_of(int64_t r, int64_t old, int64_t tol)
-{
-    km_i128 big = r < 0 ? -(km_i128) r : r, other = old < 0 ? -(km_i128) old : old;
-    if (other > big) big = other;
-    km_i128 part = big * tol / 1000000000 / 1024;
-    return part > NOISE ? part : NOISE;
-}
 
 struct QkInstance {
     const QkHost *host;
@@ -112,6 +93,60 @@ static QkResult too_large(QkInstance *inst, QkCall *call, uint32_t t)
 
 static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
+/* --- noise: a change of a rate that is not a turn (ADR 0020 section 5) --- */
+
+/* A stock and each cell of a law have quanta, so a rate that goes in one
+ * direction has small steps up and down also. Such a step is noise, and a
+ * swing of a stock around a balance is not. The kernel tells them apart by
+ * what the change moves: over the span, the new rate moves at least MOVES
+ * quanta of the stock more or less than the old rate. The measure is the
+ * stock, and not the size of the rate: a rate can be large while the part
+ * of it that follows the stock is small. */
+enum { MOVES = 2 };
+
+/* True if the change `diff` of the rate of the transfer t moves MOVES quanta
+ * of the stock of t in `span` ticks. The amount is |diff| × span × 10^e
+ * quanta, and for a flow of a reaction also times its ratio. An amount that
+ * does not fit the arithmetic is large, so it moves the stock. */
+static bool moves_one(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff, int64_t span)
+{
+    const QkHost *h = inst->host;
+    const Gen *g = inst->g;
+    const QkTransfer *tr = &g->transfers[t];
+    int e = g->slots[g->uses[t].rate].scale + h->tick_scale(call) - g->slots[tr->from != QK_NONE ? tr->from : tr->to].scale;
+    km_i128 n = km_abs(diff);
+    if (span < 1) span = 1;
+    if (n == 0) return false;
+    if (n > KM_I128_MAX / span) return true;
+    n *= span;
+    if (g->uses[t].ratio != QK_NONE) {
+        QInterval v = h->read(call, g->uses[t].ratio);
+        if (v.lo == Q_NINF || v.hi == Q_INF) return true;      /* advance reports a ratio with no bound */
+        km_i128 ratio = km_abs((km_i128) km_mid(v));
+        if (ratio == 0) return false;
+        if (n > KM_I128_MAX / ratio) return true;
+        n *= ratio;
+        e += g->slots[g->uses[t].ratio].scale;
+    }
+    if (e >= 0) return e > 18 || n >= (MOVES + km_pow10(e) - 1) / km_pow10(e);
+    if (-e > 36) return false;
+    return n / km_pow10(-e) >= MOVES;
+}
+
+/* The flows that read one rate cell can move several stocks, as the flows of
+ * a reaction do. A change of the rate matters only if it moves each of those
+ * stocks, so the stock with the largest quanta decides. The reason: one
+ * quantum of a coarse stock, such as a mass in milligrams, changes the rate
+ * a little, and that change is many quanta of a fine stock, such as an
+ * energy in joules. It is still the noise of the coarse stock. */
+static bool moves_stock(QkInstance *inst, QkCall *call, uint32_t t, km_i128 diff, int64_t span)
+{
+    const Gen *g = inst->g;
+    for (uint32_t u = 0; u < g->k.ntransfers; u++)
+        if (g->uses[u].rate == g->uses[t].rate && !moves_one(inst, call, u, diff, span)) return false;
+    return true;
+}
+
 /* The step keeps the change of each rate at about `tolerance` of the rate.
  * The kernel knows how much the rate changed in the time since its last
  * change, and assumes the same slope. With no change in that time, the step
@@ -123,7 +158,8 @@ static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
  * above and below the balance in turn. A rate that goes up and down in turn
  * shows this. The step then does not grow, and after two turns one after the
  * other the kernel sets a cap of half the last step. The cap grows slowly
- * while the rate goes in one direction. */
+ * while the rate goes in one direction. A change that is noise (see
+ * moves_stock) is not a turn. */
 static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
 {
     const QkHost *h = inst->host;
@@ -149,7 +185,7 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
             }
             if (step > twice) step = twice;
             km_i128 diff = (km_i128) r - f->rate;
-            bool turn = f->sign && km_abs(diff) >= noise_of(r, f->rate, tol) && (diff > 0 ? 1 : -1) != f->sign;
+            bool turn = f->sign && moves_stock(inst, call, t, diff, span) && (diff > 0 ? 1 : -1) != f->sign;
             if ((turn || f->turns) && step > span) step = span;
             if (f->cap && step > f->cap) step = f->cap;
         }
@@ -174,7 +210,7 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
             f->since = now;
         } else if (r != f->rate) {
             km_i128 diff = (km_i128) r - f->rate;
-            if (km_abs(diff) >= noise_of(r, f->rate, h->read(call, g->uses[t].tolerance).lo)) {
+            if (moves_stock(inst, call, t, diff, now - f->since)) {
                 int8_t sign = diff > 0 ? 1 : -1;
                 f->turns = f->sign && sign != f->sign ? (uint8_t) (f->turns + 1) : 0;
                 f->sign = sign;
@@ -184,12 +220,14 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
                 } else if (f->cap && !f->turns && f->cap < INT64_MAX / 2) {
                     f->cap += f->cap / 16 + 1;
                 }
-                f->rate = r;
-                f->since = now;
+            } else {
+                /* Noise: the rate does not swing now, so the turns before it
+                 * do not count. Without this, one turn stays in the count
+                 * while each later change is noise, and the step cannot grow. */
+                f->turns = 0;
             }
-            /* A change that is noise changes nothing here. The kernel keeps the
-             * last rate and its time, so small changes in one direction add up
-             * until they are a change, and the span grows until then. */
+            f->rate = r;
+            f->since = now;
         }
         /* amount in quanta of the stock = rate × dt × 10^e, and the rest stays for the next step */
         const QkTransfer *tr = &g->transfers[t];
