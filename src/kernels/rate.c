@@ -13,10 +13,10 @@ typedef struct { uint32_t slot, row, column; bool minus; } LoopGain;
 
 /* A loop of stocks that this kernel owns: `ngain` gains from `gain0` in
  * Gen.lgains, `nrate` rates from `rate0` in Gen.lrates, `nsize` size rules
- * from `size0` in Gen.sizes, and `n` stocks. The gains of the stock s of
- * the loop are Gen.at[Gen.at0[s0 + s] .. Gen.at0[s0 + s + 1]], as numbers
- * from gain0 (see balance). */
-typedef struct { uint32_t gain0, ngain, rate0, nrate, size0, nsize, n, s0; } Loop;
+ * from `size0` in Gen.sizes, `ntol` tolerances from `tol0` in Gen.ltols, and
+ * `n` stocks. The gains of the stock s of the loop are Gen.at[Gen.at0[s0 +
+ * s] .. Gen.at0[s0 + s + 1]], as numbers from gain0 (see balance). */
+typedef struct { uint32_t gain0, ngain, rate0, nrate, size0, nsize, tol0, ntol, n, s0; } Loop;
 
 /* The size rule for one stock of a loop: the slot with the value of the
  * stock, and the slot with the net flow on it. */
@@ -33,6 +33,7 @@ typedef struct {
     uint32_t        nlgains;
     uint32_t       *lrates;     /* the rate slots of the loops, in the order of the loops */
     Size           *sizes;      /* the size rules of the loops, in the order of the loops */
+    uint32_t       *ltols;      /* the tolerance slots of the loops, in the order of the loops */
     uint32_t        most;       /* the largest count of stocks of a loop */
     uint32_t       *at0, *at;   /* the gains of each stock of each loop (see Loop) */
     uint32_t       *own0;       /* for each transfer: its first gain in `own`. One more entry for the end */
@@ -388,14 +389,27 @@ static km_u128 root_up(km_u128 v)
     return x * x < v ? x + 1 : x;
 }
 
-/* The smallest tolerance of the transfers of the kernel, in units of 10^-9.
- * The owner of a loop cannot see the tolerances of the flows of other
- * kernels on the loop, so only its own transfers count. */
-static int64_t least_tolerance(QkInstance *inst, QkCall *call)
+/* The smallest tolerance of the flows of a loop, in units of 10^-9
+ * (quad-x50). The compiler gives the owner the tolerance of each flow on the
+ * loop, also of the flows of other kernels (QK_GAIN_TOL). A tolerance slot
+ * can have any scale: the value rounds down to units of 10^-9, so the floor
+ * is not too long. A loop with no such entry takes the smallest tolerance of
+ * the transfers of the kernel, as content in C gave before. */
+static int64_t least_tolerance(QkInstance *inst, QkCall *call, const Loop *lp)
 {
     const Gen *g = inst->g;
     int64_t least = 1000000000;
-    for (uint32_t t = 0; t < g->k.ntransfers; t++) {
+    for (uint32_t i = 0; i < lp->ntol; i++) {
+        const uint32_t slot = g->ltols[lp->tol0 + i];
+        const int64_t v = inst->host->read(call, slot).lo;
+        const int e = g->slots[slot].scale + 9;
+        int64_t tol = v;
+        if (v <= 0) tol = 0;
+        else if (e > 0) tol = e > 9 || v > least / km_pow10(e) ? least : v * (int64_t) km_pow10(e);
+        else if (e < 0) tol = -e > 18 ? 0 : v / (int64_t) km_pow10(-e);
+        if (tol < least) least = tol;
+    }
+    for (uint32_t t = 0; !lp->ntol && t < g->k.ntransfers; t++) {
         int64_t tol = inst->host->read(call, g->uses[t].tolerance).lo;
         if (tol < least) least = tol;
     }
@@ -416,8 +430,9 @@ static int64_t least_tolerance(QkInstance *inst, QkCall *call)
  * this floor a swing gains at most half of the tolerance in size for each
  * radian. The kernel treats a swing with no damping in the same way, through
  * the rule of the tolerance. The floor acts only while the damping ratio
- * |T| / (2 root(D)) is below the tolerance. The tolerance is that of
- * least_tolerance. The root rounds up, so the floor is not longer than its
+ * |T| / (2 root(D)) is below the tolerance. The tolerance is the smallest
+ * tolerance of the flows of the loop (least_tolerance). The root rounds up,
+ * so the floor is not longer than its
  * exact value. */
 static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
 {
@@ -436,7 +451,7 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
     /* |T| / (2 D) in ticks: the units of T are 10^-18 per tick, and of D 10^-36 per tick^2 */
     km_i128 step = -t * GAIN_ONE / (2 * d);
     /* tolerance / root(D) in ticks: the tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
-    const km_i128 floor_ = (km_i128) least_tolerance(inst, call) * 1000000000 / (km_i128) root_up((km_u128) d);
+    const km_i128 floor_ = (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d);
     if (floor_ > step) step = floor_;
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
@@ -718,6 +733,7 @@ void qk_rate_free(QkKernel *k)
     free(g->lgains);
     free(g->lrates);
     free(g->sizes);
+    free(g->ltols);
     free(g->at0);
     free(g->at);
     free(g->own0);
@@ -758,6 +774,8 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
     case QK_GAIN_RATE:
         return slot && (in || slots[a->slot].role == QK_STOCK) && a->loop != QK_NONE && a->row == QK_NONE &&
                a->column == QK_NONE && a->transfer == QK_NONE && !a->minus;
+    case QK_GAIN_TOL:
+        return in && a->loop != QK_NONE && a->row == QK_NONE && a->column == QK_NONE && a->transfer == QK_NONE && !a->minus;
     case QK_GAIN_FLOW:
         return (a->slot == QK_NONE || gain) && a->transfer < ntransfers && a->loop == QK_NONE && a->row == QK_NONE &&
                a->column == QK_NONE && !a->minus;
@@ -777,7 +795,7 @@ static bool entry_ok(const QkRateGain *a, const QkSlot *slots, uint32_t nslots, 
  * slot. */
 static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntransfers)
 {
-    uint32_t nloops = 0, nl = 0, nr = 0, no = 0, nlevel = 0, nnet = 0;
+    uint32_t nloops = 0, nl = 0, nr = 0, nt = 0, no = 0, nlevel = 0, nnet = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (i && !cmp_gain(&e[i - 1], &e[i])) return false;      /* two equal entries */
         if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
@@ -795,6 +813,9 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
         } else if (e[i].kind == QK_GAIN_RATE) {
             if (e[i].loop >= nloops) return false;                 /* a rate of a loop with no gain */
             nr++;
+        } else if (e[i].kind == QK_GAIN_TOL) {
+            if (e[i].loop >= nloops) return false;                 /* a tolerance of a loop with no gain */
+            nt++;
         } else if (e[i].slot != QK_NONE) {
             no++;
         }
@@ -803,14 +824,15 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
     g->lgains = calloc(nl ? nl : 1, sizeof *g->lgains);
     g->lrates = calloc(nr ? nr : 1, sizeof *g->lrates);
     g->sizes = calloc(nlevel ? nlevel : 1, sizeof *g->sizes);
+    g->ltols = calloc(nt ? nt : 1, sizeof *g->ltols);
     if (nlevel != nnet) return false;
     g->own0 = calloc(ntransfers + 1, sizeof *g->own0);
     g->own = calloc(no ? no : 1, sizeof *g->own);
     uint8_t *seen = calloc(2 * (size_t) (nl ? nl : 1), 1), *empty = calloc(ntransfers, 1);
-    bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->own0 && g->own && seen && empty;
+    bool ok = g->loops && g->lgains && g->lrates && g->sizes && g->ltols && g->own0 && g->own && seen && empty;
     g->nloops = nloops;
     g->nlgains = nl;
-    nl = nr = 0;
+    nl = nr = nt = 0;
     for (uint32_t i = 0; ok && i < n; i++) {
         if (e[i].kind == QK_GAIN_LOOP) {
             Loop *lp = &g->loops[e[i].loop];
@@ -824,6 +846,11 @@ static bool build_gains(Gen *g, const QkRateGain *e, uint32_t n, uint32_t ntrans
             g->lrates[nr++] = e[i].slot;
         } else if (e[i].kind == QK_GAIN_LEVEL || e[i].kind == QK_GAIN_NET) {
             continue;
+        } else if (e[i].kind == QK_GAIN_TOL) {
+            Loop *lp = &g->loops[e[i].loop];
+            if (!lp->ntol) lp->tol0 = nt;
+            lp->ntol++;
+            g->ltols[nt++] = e[i].slot;
         } else if (e[i].slot == QK_NONE) {
             empty[e[i].transfer] = 1;
         } else {

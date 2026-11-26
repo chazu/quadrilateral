@@ -189,15 +189,17 @@ typedef enum {
     QI_GAIN_FLOW,            /* a gain of a flow of the kernel */
     QI_GAIN_LEVEL,           /* the value of a stock of a loop that the kernel owns, for the size rule */
     QI_GAIN_NET,             /* the net flow of all kernels native.rate on that stock, or its negative */
+    QI_GAIN_TOL,             /* a tolerance of a flow on a stock of a loop that the kernel owns */
 } QiGainKind;
 
 typedef struct {
     QiGainKind  kind;
-    uint32_t    loop;        /* QI_GAIN_LOOP, QI_GAIN_RATE, QI_GAIN_LEVEL and QI_GAIN_NET: the number of the loop in
-                                this kernel, from 0. Else QI_NONE */
+    uint32_t    loop;        /* QI_GAIN_LOOP, QI_GAIN_RATE, QI_GAIN_LEVEL, QI_GAIN_NET and QI_GAIN_TOL: the number of the
+                                loop in this kernel, from 0. Else QI_NONE */
     uint32_t    row, column; /* QI_GAIN_LOOP: the gain is of a flow on the stock `row`, for the stock `column`:
                                 indices into cells. QI_GAIN_LEVEL and QI_GAIN_NET: the stock in `row`. Else QI_NONE */
-    uint32_t    cell;        /* the gain or the rate: index into cells. QI_GAIN_FLOW: QI_NONE if the flow follows no
+    uint32_t    cell;        /* the gain, the rate, the value, the net flow or the tolerance: index into cells.
+                                QI_GAIN_FLOW: QI_NONE if the flow follows no
                                 stock of a loop */
     uint32_t    transfer;    /* QI_GAIN_FLOW: index into the transfers of the kernel use. Else QI_NONE */
     bool        minus;       /* QI_GAIN_LOOP: the flow takes from the stock `row` */

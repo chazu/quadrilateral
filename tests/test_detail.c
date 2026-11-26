@@ -1162,6 +1162,7 @@ void test_reaction_fire(void)
               "the tolerance fire.burn.tolerance\n"
               "    loop 0: row fire.wood, column fire.wood, the gain fire.burn.fuel.gain.source, minus\n"
               "    loop 0: the rate fire.burning\n"
+              "    loop 0: the tolerance fire.burn.tolerance\n"
               "    transfer burn.fuel: its gain fire.burn.fuel.gain.source\n"
               "    transfer burn.heat: no gain\n");
     /* The heat follows the wood, and the wood does not follow the energy of the room. So the wood is an input
@@ -2595,7 +2596,7 @@ void test_gain_of_a_ring(void)
         CHECK(!strstr(ir_text, "watched for turns"));
         size_t lines = 0;
         for (const char *at = ir_text; (at = strstr(at, "    loop 0: ")); at++) lines++;
-        CHECK(lines == 15);                                         /* 12 gains and 3 rates, in one kernel */
+        CHECK(lines == 18);                                         /* 12 gains, 3 rates and 3 tolerances, in one kernel */
         free(ir_text);
         QWorld *w = build(ir, 1), *again = build(ir, 1), *later = build(ir, 1);
         if (w && again && later) {

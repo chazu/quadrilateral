@@ -85,7 +85,8 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
         for (uint32_t r = 0; r < ku->ngains && stock && loop; r++) {
             const QiGain *gn = &ku->gains[r];
             static const uint32_t kinds[] = { [QI_GAIN_LOOP] = QK_GAIN_LOOP, [QI_GAIN_RATE] = QK_GAIN_RATE, [QI_GAIN_FLOW] = QK_GAIN_FLOW,
-                                              [QI_GAIN_LEVEL] = QK_GAIN_LEVEL, [QI_GAIN_NET] = QK_GAIN_NET };
+                                              [QI_GAIN_LEVEL] = QK_GAIN_LEVEL, [QI_GAIN_NET] = QK_GAIN_NET,
+                                              [QI_GAIN_TOL] = QK_GAIN_TOL };
             gains[r] = (QkRateGain) { kinds[gn->kind], gn->loop == QI_NONE ? QK_NONE : gn->loop, QK_NONE, QK_NONE, QK_NONE,
                                       gn->transfer == QI_NONE ? QK_NONE : gn->transfer, gn->minus };
             for (int end = 0; end < 2 && gn->kind == QI_GAIN_LOOP; end++) {

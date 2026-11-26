@@ -3723,8 +3723,8 @@ static void gains(Elab *e)
     for (size_t x = 0; x < terms.n; x++) l0[loop[terms.v[x].i] + 1]++;
     for (uint32_t l = 0; l < nloops; l++) l0[l + 1] += l0[l];
     for (size_t x = 0; x < terms.n; x++) by_loop[l0[loop[terms.v[x].i]] + fill[loop[terms.v[x].i]]++] = &terms.v[x];
-    /* the rates of the flows on the stocks of each loop: the kernel and the cell */
-    typedef struct { uint32_t k, cell; } GRate;
+    /* the rates of the flows on the stocks of each loop: the kernel, the cell of the rate, and the cell of the tolerance */
+    typedef struct { uint32_t k, cell, tol; } GRate;
     VEC(GRate) rates = { 0 };
     U32Vec rloop = { 0 };
     for (size_t k = 0; k < e->kernels.n; k++) {
@@ -3736,7 +3736,7 @@ static void gains(Elab *e)
             for (int end = 0; end < 2 && tr->rate != QI_NONE; end++) {
                 const uint32_t l = end ? b : a;
                 if (l == QI_NONE || (end && l == a)) continue;
-                GRate r = { (uint32_t) k, tr->rate };
+                GRate r = { (uint32_t) k, tr->rate, tr->tolerance };
                 VEC_PUSH(rates, r);
                 VEC_PUSH(rloop, l);
             }
@@ -3800,10 +3800,13 @@ static void gains(Elab *e)
             bool watch = false;
             const size_t before = rows.n;
             done.n = 0;
-            for (int pass = 0; pass < 2 && (!pass || rows.n > before); pass++) {
+            /* pass 0: the gains, 1: the rates, 2: the tolerances, for the floor of the second limit (quad-x50) */
+            for (int pass = 0; pass < 3 && (!pass || rows.n > before); pass++) {
                 const uint32_t n0 = pass ? r0[l] : l0[l], n1 = pass ? r0[l + 1] : l0[l + 1];
                 for (uint32_t x = n0; x < n1; x++) {
-                    const uint32_t from = pass ? by_rloop[x]->k : by_loop[x]->k, far = pass ? by_rloop[x]->cell : by_loop[x]->cell;
+                    const uint32_t from = pass ? by_rloop[x]->k : by_loop[x]->k;
+                    const uint32_t far = pass == 2 ? by_rloop[x]->tol : pass ? by_rloop[x]->cell : by_loop[x]->cell;
+                    if (far == QI_NONE) continue;
                     /* A gain or a rate of a flow of a model has a value only while that model is active. A gain that
                      * the owner cannot read makes it watch its flows on the loop (see gain_reads). */
                     int reads = gain_reads(ku, &e->kernels.v[from]);
@@ -3812,7 +3815,7 @@ static void gains(Elab *e)
                     if (pass) {
                         bool again = false;
                         for (size_t q = 0; q < done.n && !again; q++) again = done.v[q] == far;
-                        if (again) continue;                     /* the flows of a reaction have one rate */
+                        if (again) continue;                     /* the flows of a reaction have one rate and one tolerance */
                         VEC_PUSH(done, far);
                     }
                     uint32_t cell = far;
@@ -3823,7 +3826,8 @@ static void gains(Elab *e)
                         if (cell == QI_NONE && stated) {
                             Buf name = { 0 }, text = { 0 };
                             qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
-                            qf_buf_printf(&text, "the %s %s, for the loop of %s", pass ? "rate" : "gain", e->cells.v[far].path,
+                            qf_buf_printf(&text, "the %s %s, for the loop of %s", pass == 2 ? "tolerance" : pass ? "rate" : "gain",
+                                          e->cells.v[far].path,
                                           e->cells.v[at].path);
                             Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
                             qf_buf_free(&name);
@@ -3847,7 +3851,7 @@ static void gains(Elab *e)
                                        gain_stock_cell(e, &stocks.v[term->j].cells, ku), cell, QI_NONE, term->minus };
                         VEC_PUSH(rows, row);
                     } else {
-                        QiGain row = { QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
+                        QiGain row = { pass == 2 ? QI_GAIN_TOL : QI_GAIN_RATE, number, QI_NONE, QI_NONE, cell, QI_NONE, false };
                         VEC_PUSH(rows, row);
                     }
                 }

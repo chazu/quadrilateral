@@ -292,3 +292,39 @@ void test_loop_range_of_a_cut_gain(void)
     }
     qi_free(ir);
 }
+
+/* A swing of two stocks with little damping, x0' = -0.001 x0 - x1 and x1' =
+ * x0 - 0.001 x1, with the flows of x0 in p (a tolerance of 50 %) and the
+ * flows of x1 in q (1 %). The owner p has the tolerance of q through a copy
+ * (quad-x50), so the floor of the second limit takes 1 %: the swing gains at
+ * most half of 1 % in size for each radian, a factor e^0.5 for 100 radians.
+ * With the tolerance of the owner only, the size was 217 at 100 s. */
+void test_loop_range_of_two_tolerances(void)
+{
+    QIr *ir = compile("%coef: { dimension: \"s^-1\", scale: -7 }\n"
+                      "%q: { dimension: \"m^3\", scale: -9, conserved: true }\n"
+                      "#Wet: { x: %q }\n#WetPort: #Port & #Wet\n"
+                      "#Store: #Phenomenon & #Wet & { side: #WetPort & { x: .x } }\n"
+                      "#Flows: #Phenomenon & { me: #WetPort, other: #WetPort, am: %coef, ao: %coef, tol: %ratio,\n"
+                      "  r: %q / %time, b: %q / %time,\n"
+                      "  out: #Interaction & { source: .me.x, rate: .b, conserved: false, tolerance: .tol },\n"
+                      "  law: .r == .b + .am * .me.x + .ao * .other.x,\n"
+                      "  in: #Interaction & { sink: .me.x, rate: .r, conserved: false, tolerance: .tol } }\n"
+                      "s0: #Store & { x: 1m^3 }\ns1: #Store & { x: 0m^3 }\n"
+                      "p: #Flows & { me: s0.side, other: s1.side, am: -0.001Hz, ao: -1Hz, b: 100m^3/s, tol: 50pct }\n"
+                      "q: #Flows & { me: s1.side, other: s0.side, am: -0.001Hz, ao: 1Hz, b: 100m^3/s, tol: 1pct }\n");
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, "    loop 0: the tolerance p.tol\n    loop 0: the tolerance p.in.gain.sink.7\n");
+    HAS(text, "p.in.gain.sink.7 = q.tol\n");
+    free(text);
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, ticks(ir, 100)));
+        const double size = hypot(value(ir, w, "s0.x"), value(ir, w, "s1.x")), exact = exp(-0.1);
+        CHECK(size <= exact * exp(0.5) * 1.01);
+        CHECK(qw_boundaries(w) >= 9000 && qw_boundaries(w) <= 11000);  /* 100 s in steps of 0.01 s */
+        qw_free(w);
+    }
+    qi_free(ir);
+}

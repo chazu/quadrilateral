@@ -477,6 +477,7 @@ void test_rate_reaction_exact(void)
 #define LOOP(l, r, c, s, m) { QK_GAIN_LOOP, l, r, c, s, QK_NONE, m }
 #define RATE(l, s)          { QK_GAIN_RATE, l, QK_NONE, QK_NONE, s, QK_NONE, false }
 #define FLOW(t, s)          { QK_GAIN_FLOW, QK_NONE, QK_NONE, QK_NONE, s, t, false }
+#define TOL(l, s)           { QK_GAIN_TOL, l, QK_NONE, QK_NONE, s, QK_NONE, false }
 
 /* A tank with a tap and a leak, as in test_rate_balance, and a gain of the
  * leak that the caller gives: 0.01 per second, for a time constant of 100 s.
@@ -963,6 +964,69 @@ void test_rate_swing_floor(void)
     const QInterval damped[] = { PER(0.1), PER(1), PER(1), PER(0.1) };
     steps = loop_steps(e, 6, damped, 4, litre, 10, &v);
     CHECK(steps >= 101 && steps <= 125);                                   /* 101 steps of 0.099 s, and the doubling */
+}
+
+/* The floor of the second limit takes the smallest tolerance of the flows
+ * of the loop (quad-x50). The tap of the owner has a tolerance of 1 %, and a
+ * flow of another kernel on the loop has 0.1 %, in a slot of the scale -6.
+ * The swing of test_rate_swing_floor then has the floor 0.001 s: about 1000
+ * steps for 1 s, and not 100. */
+void test_rate_swing_floor_of_the_loop(void)
+{
+    static const QkSlot slots[] = {
+        { "rate", QK_IN, "m^3/s", -15, ANY }, { "tolerance", QK_IN, "", -9, { 1, 1000000000 } }, { "a", QK_STOCK, "m^3", -9, ANY },
+        { "g0", QK_IN, "s^-1", -12, ANY },    { "g1", QK_IN, "s^-1", -12, ANY },                  { "g2", QK_IN, "s^-1", -12, ANY },
+        { "g3", QK_IN, "s^-1", -12, ANY },    { "other", QK_IN, "", -6, ANY },
+    };
+    const QkRateTransfer tap = { "tap", 0, 1, QK_NONE, 2, QK_NONE };
+    const bool guarded[] = { true };
+    for (int with = 0; with < 2; with++) {
+        QkRateGain e[8] = { LOOP(0, 0, 0, 3, true), LOOP(0, 0, 1, 4, true), LOOP(0, 1, 0, 5, false), LOOP(0, 1, 1, 6, true),
+                            RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 1), TOL(0, 7) };
+        QWorld *w = qw_new(1, -6);
+        QwKind kv, kf, kr, kp, ko;
+        QwPhen p;
+        OK(qw_kind(w, "volume", "m^3", -9, true, &kv));
+        OK(qw_kind(w, "flow", "m^3/s", -15, false, &kf));
+        OK(qw_kind(w, "ratio", "", -9, false, &kr));
+        OK(qw_kind(w, "per", "s^-1", -12, false, &kp));
+        OK(qw_kind(w, "part", "", -6, false, &ko));
+        OK(qw_phenomenon(w, "loop", &p));
+        OK(qw_cell(w, "loop.a", kv, qi_point(0), NULL));
+        OK(qw_cell(w, "loop.rate", kf, qi_point(1000000000000), NULL));
+        OK(qw_cell(w, "loop.tolerance", kr, qi_point(10000000), NULL));          /* 1 % */
+        OK(qw_cell(w, "loop.g0", kp, PER(0.00001), NULL));
+        OK(qw_cell(w, "loop.g1", kp, PER(1), NULL));
+        OK(qw_cell(w, "loop.g2", kp, PER(1), NULL));
+        OK(qw_cell(w, "loop.g3", kp, PER(0.00001), NULL));
+        OK(qw_cell(w, "loop.other", ko, qi_point(1000), NULL));                 /* 0.1 % in units of 10^-6 */
+        QkKernel *k = qk_rate_new_gains(slots, 8, &tap, 1, e, with ? 8 : 6, guarded);
+        CHECK(k != NULL);
+        if (k) {
+            OK(qw_attach(w, p, k));
+            OK(qw_adopt_kernel(w, k, qk_rate_free));
+            OK(qw_run(w, TICKS(1)));
+            const uint64_t steps = qw_boundaries(w);
+            if (with) CHECK(steps >= 1000 && steps <= 1030);
+            else CHECK(steps >= 100 && steps <= 120);                           /* the tolerance of the owner only */
+        }
+        qw_free(w);
+    }
+    /* the constructor checks the new kind */
+    static const struct { QkRateGain e[5]; uint32_t n; } bad[] = {
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), TOL(1, 1) }, 4 },                   /* a loop with no gain */
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 2) }, 4 },                   /* a stock */
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), TOL(0, 9) }, 4 },                   /* no such slot */
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), { QK_GAIN_TOL, 0, 0, QK_NONE, 1, QK_NONE, false } }, 4 },
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), { QK_GAIN_TOL, 0, QK_NONE, QK_NONE, 1, 0, false } }, 4 },
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), { QK_GAIN_TOL, 0, QK_NONE, QK_NONE, 1, QK_NONE, true } }, 4 },
+        { { LOOP(0, 0, 0, 3, true), RATE(0, 0), FLOW(0, QK_NONE), { QK_GAIN_TOL, QK_NONE, QK_NONE, QK_NONE, 1, QK_NONE, false } }, 4 },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        QkKernel *k = qk_rate_new_gains(slots, 8, &tap, 1, bad[i].e, bad[i].n, guarded);
+        CHECK(k == NULL);
+        qk_rate_free(k);
+    }
 }
 
 /* R26 of a third hunt. A watched rate that turned once holds its step at

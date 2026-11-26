@@ -100,7 +100,7 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * gains of the loop and the rates of its flows. Each kernel gets the gains of
  * its own flows, to know when it must watch a flow.
  *
- * An entry is one of three kinds:
+ * An entry is one of four kinds:
  *
  * - QK_GAIN_LOOP: a gain of a loop of the owner. `loop` numbers the loop in
  *   this kernel, from 0. `row` and `column` number the stocks of the loop,
@@ -124,6 +124,9 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  *   QK_GAIN_LEVEL has one QK_GAIN_NET for the same stock, and the other way.
  *   `slot` is an IN slot, or a STOCK (a speed). The other fields are as for
  *   QK_GAIN_LEVEL.
+ * - QK_GAIN_TOL: a tolerance of a flow on a stock of the loop `loop`, also of
+ *   a flow of another kernel. `slot` is an IN slot with no dimension, of any
+ *   scale. `row`, `column` and `transfer` are QK_NONE, and `minus` is false.
  *
  * The limit of a loop. While each rate of the loop is zero, the loop gives no
  * limit, so a world at rest takes long steps. A gain with no bound counts as
@@ -136,10 +139,12 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * the step is also at most |T| / (2 D), with T and D the trace and the
  * determinant of the signed gains: explicit steps of a damped swing grow
  * above that step. That second limit is never shorter than tolerance /
- * root(D), for the smallest tolerance of the transfers of the owner: a swing
- * with little damping then gains at most half of the tolerance in size for
- * each radian. The owner cannot see the tolerances of other kernels. The
- * limit holds for each step, also the first step after a jump of a rate.
+ * root(D), for the smallest tolerance of the entries QK_GAIN_TOL of the loop:
+ * a swing with little damping then gains at most half of the tolerance in
+ * size for each radian. A loop with no such entry takes the smallest
+ * tolerance of the transfers of the kernel, because the owner cannot see the
+ * tolerances of other kernels then. The limit holds for each step, also the
+ * first step after a jump of a rate.
  *
  * The size rule. The kernel reads a gain at the start of a step, and a gain
  * can follow a stock: the gain of volume² / k is zero at an empty tank. For
@@ -163,10 +168,10 @@ QkKernel *qk_rate_new(const QkSlot *slots, uint32_t nslots, const QkRateTransfer
  * counts as one unit. A gain that is above 4 per tick after the balance
  * gives the loop a step of one tick. A sum stops at 4 per tick, and the step
  * is one tick then. No path makes a gain smaller than it is. */
-enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET };
+enum { QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW, QK_GAIN_LEVEL, QK_GAIN_NET, QK_GAIN_TOL };
 
 typedef struct {
-    uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE or QK_GAIN_FLOW */
+    uint32_t kind;       /* QK_GAIN_LOOP, QK_GAIN_RATE, QK_GAIN_FLOW or QK_GAIN_TOL */
     uint32_t loop;       /* the number of the loop in this kernel, or QK_NONE */
     uint32_t row;        /* the stocks of a loop, from 0, or QK_NONE */
     uint32_t column;
@@ -190,11 +195,11 @@ typedef struct {
  * with another dimension than "s^-1", a transfer that does not exist, a field
  * that is not QK_NONE where the kind has no use for it, a mark `minus` on
  * another kind than QK_GAIN_LOOP, two equal entries, numbers of loops or of
- * stocks that leave gaps, a loop with no gain, a loop with no rate, a rate of
- * a loop with no gain, a value or a net flow of a stock that is not in its
- * loop, or with no partner, two values or two net flows of one stock, a
- * transfer with an entry with no slot and an entry with a slot, and a
- * guarded transfer with no entry of its own.
+ * stocks that leave gaps, a loop with no gain, a loop with no rate, a rate or
+ * a tolerance of a loop with no gain, a value or a net flow of a stock that
+ * is not in its loop, or with no partner, two values or two net flows of one
+ * stock, a transfer with an entry with no slot and an entry with a slot, and
+ * a guarded transfer with no entry of its own.
  *
  * The kernel cannot see that the list of the rates of a loop is not
  * complete. A loop gives no limit while each rate in its list is zero, so a

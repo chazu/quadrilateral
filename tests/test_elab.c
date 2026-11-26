@@ -2547,6 +2547,10 @@ void test_gain_from_laws(void)
                       "    loop 0: the rate a.pass.gain.source.5\n"
                       "    loop 0: the rate a.pass.gain.source.6\n"
                       "    loop 0: the rate a.pass.gain.source.7\n"
+                      "    loop 0: the tolerance a.pass.tolerance\n"
+                      "    loop 0: the tolerance a.pass.gain.source.8\n"
+                      "    loop 0: the tolerance a.pass.gain.source.9\n"
+                      "    loop 0: the tolerance a.pass.gain.source.10\n"
                       "    transfer pass: its gain a.pass.gain.source\n"
                       "    transfer pass: its gain a.pass.gain.sink_1\n");
             /* The world gives a kernel only the cells of its phenomenon, so a gain of another phenomenon has a copy */
@@ -2562,9 +2566,13 @@ void test_gain_from_laws(void)
                       "with the gain bunker.move.gain.source\n"
                       "    loop 0: row bunker.coal, column bunker.coal, the gain bunker.move.gain.source, minus\n"
                       "    loop 0: the rate bunker.fed\n"
+                      "    loop 0: the tolerance bunker.move.tolerance\n"
                       "    loop 0: the value of bunker.coal, bunker.coal\n"
                       "    loop 0: the net flow on bunker.coal, bunker.fed\n"
                       "    transfer move: its gain bunker.move.gain.source\n");
+            /* the owner has the tolerance of each flow on the loop, through a copy for another phenomenon (quad-x50) */
+            HAS(text, "a.pass.gain.source.8 = b.leak.tolerance\n"
+                      "    law a.pass.gain.source: the tolerance b.leak.tolerance, for the loop of a.volume\n");
             /* no kernel has a copy for each kernel on a stock: only the owner of the loop has the gains of the loop */
             CHECK(!strstr(text, "pump.feed.gain.sink.1") && !strstr(text, "tap.give.gain"));
             HAS(text, "with the tolerance a.pass.tolerance, with the gain a.pass.gain.source, with the gain a.pass.gain.sink_1\n");
@@ -2648,6 +2656,7 @@ void test_gain_from_laws(void)
         HAS(text, "  inner tank.leak.gain.source: dim[s^-1]@-10 = any\n  inner tank.leak.gain.source.1: dim[m^3]@0 = 10\n");
         HAS(text, "    loop 0: row tank.volume, column tank.volume, the gain tank.leak.gain.source, minus\n"
                   "    loop 0: the rate tank.outflow\n"
+                  "    loop 0: the tolerance tank.leak.tolerance\n"
                   "    transfer leak: its gain tank.leak.gain.source\n");
         HAS(text, "    law tank.leak.gain.source: the gain of tank.leak and tank.volume\n");
         HAS(text, "    in leak.gain.source = tank.leak.gain.source\n");
@@ -2700,11 +2709,12 @@ void test_gain_that_bends(void)
     if (ir) {
         char *text = qi_text(ir);
         HAS(text, "    loop 0: the rate sq.outflow\n"
+                  "    loop 0: the tolerance sq.leak.tolerance\n"
                   "    loop 0: the value of sq.volume, sq.volume\n"
                   "    loop 0: the net flow on sq.volume, sq.outflow\n");
         HAS(text, "    loop 0: the value of sat.volume, drain.leak.size.source.1\n"
                   "    loop 0: the net flow on sat.volume, drain.leak.size.source.4\n");
-        HAS(text, "  propagator P7, in an epoch, one way: drain.leak.size.source.1 = sat.volume\n"
+        HAS(text, "  propagator P8, in an epoch, one way: drain.leak.size.source.1 = sat.volume\n"
                   "    law drain.leak.size.source: the size rule of the stock sat.volume\n");
         HAS(text, "one way: drain.leak.size.source.3 = drain.leak.size.source.2 - drain.outflow\n");
         HAS(text, "    in leak.size.source.1 = drain.leak.size.source.1\n");
