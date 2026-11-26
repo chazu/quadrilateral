@@ -3355,3 +3355,61 @@ void test_reaction_two_with_one_ratio(void)
         qi_free(ir);
     }
 }
+
+/* quad-14k: the balance of a chain of n stocks with couplings of 10^9 and 10^-9 per second for each pair (as
+ * tests/data/boundary/hunt6/chain12-9t.quad). The balance stopped after 8 rounds, a gain stayed above the unit of
+ * the sums, and the loop got a step of one tick: 5 million steps for 5 s with 12 stocks. It now runs until no
+ * exponent changes, at most 2 n + 8 rounds. With stops of 5 ms both kernels give 4.99978 × 10^-4 m^3 */
+static void chain_content(char *text, size_t len, int n)
+{
+    size_t at = (size_t) snprintf(text, len,
+                                  "%%q: { dimension: \"m^3\", scale: -9, conserved: true }\n%%cu: { dimension: \"s^-1\", scale: -3 }\n"
+                                  "%%cd: { dimension: \"s^-1\", scale: -18 }\n%%ck: { dimension: \"s^-1\", scale: -9 }\n"
+                                  "%%fu: { dimension: \"m^3/s\", scale: -12 }\n%%fd: { dimension: \"m^3/s\", scale: -24 }\n"
+                                  "%%fk: { dimension: \"m^3/s\", scale: -18 }\n"
+                                  "#C: #Phenomenon & { feed: %%fu, tap: #Interaction & { sink: .x0, rate: .feed, conserved: false },\n");
+    for (int i = 0; i < n; i++) {
+        at += (size_t) snprintf(text + at, len - at,
+                                "  x%d: %%q, k%d: %%ck, lr%d: %%fk, ll%d: .lr%d == .k%d * .x%d,\n"
+                                "  leak%d: #Interaction & { source: .x%d, rate: .lr%d, conserved: false },\n",
+                                i, i, i, i, i, i, i, i, i, i);
+        if (i + 1 < n)
+            at += (size_t) snprintf(text + at, len - at,
+                                    "  ua%d: %%cu, ur%d: %%fu, ul%d: .ur%d == .ua%d * .x%d,\n"
+                                    "  up%d: #Interaction & { sink: .x%d, rate: .ur%d, conserved: false },\n",
+                                    i, i, i, i, i, i + 1, i, i, i);
+        if (i > 0)
+            at += (size_t) snprintf(text + at, len - at,
+                                    "  da%d: %%cd, dr%d: %%fd, dl%d: .dr%d == .da%d * .x%d,\n"
+                                    "  dn%d: #Interaction & { sink: .x%d, rate: .dr%d, conserved: false },\n",
+                                    i, i, i, i, i, i - 1, i, i, i);
+    }
+    at += (size_t) snprintf(text + at, len - at, "}\nc: #C & { feed: 0.001m^3/s");
+    for (int i = 0; i < n; i++) {
+        at += (size_t) snprintf(text + at, len - at, ", x%d: 0m^3, k%d: 2Hz", i, i);
+        if (i + 1 < n) at += (size_t) snprintf(text + at, len - at, ", ua%d: 1000000000Hz", i);
+        if (i > 0) at += (size_t) snprintf(text + at, len - at, ", da%d: 0.000000001Hz", i);
+    }
+    snprintf(text + at, len - at, " }\n");
+}
+
+void test_gain_balance_of_a_long_chain(void)
+{
+    static const int sizes[2] = { 10, 12 };
+    for (int c = 0; c < 2; c++) {
+        static char text[20000];
+        chain_content(text, sizeof text, sizes[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "c.x0", "m^3", -9, 20000));   /* a stall fails at once */
+        if (w) {
+            OK(qw_run(w, 5 * SEC));
+            CHECK(qw_boundaries(w) <= 1500);
+            const int64_t x0 = stock(w, "c.x0");
+            CHECK(x0 >= 499960 && x0 <= 500000);              /* 4.99978e-4 m^3 */
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}

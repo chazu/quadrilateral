@@ -1649,3 +1649,75 @@ void test_rate_size_rule_planted(void)
         CHECK(qk_rate_new_gains(slots, 6, one, 1, minus, 5, guarded) == NULL);
     }
 }
+
+/* quad-14k: the second limit of a loop of two stocks with a small trace. The unit of the sums (10^-18 per tick)
+ * rounds a size below one unit up to one unit. For a trace of a few units that made |T| / (2 D) too long, and
+ * for a trace below one unit it could turn the sign of the trace and give the floor of a swing with no damping.
+ * The kernel now takes the trace from the gains on the diagonal in units of 10^-36 per tick. A mock host calls
+ * predict once, as tests/data/boundary/hunt6/bal.c does. */
+static QInterval mock_vals[8];
+static int64_t mock_now;
+static QInterval mock_read(QkCall *c, uint32_t s) { (void) c; return mock_vals[s]; }
+static int mock_transfer(QkCall *c, uint32_t t, int64_t a) { (void) c; (void) t; (void) a; return QK_HOST_OK; }
+static int64_t mock_clock(QkCall *c) { (void) c; return mock_now; }
+static int8_t mock_tick(QkCall *c) { (void) c; return -6; }
+static void mock_log(QkCall *c, const char *m) { (void) c; (void) m; }
+
+static int64_t mock_step(const int8_t scale[4], const int64_t value[4], const bool minus[4])
+{
+    static const QkHost host = { .abi_version = QK_ABI_VERSION, .size = sizeof(QkHost), .read = mock_read,
+                                 .transfer = mock_transfer, .now = mock_clock, .tick_scale = mock_tick, .log = mock_log };
+    QkSlot slots[8] = { { "rate", QK_IN, "m^3/s", -9, ANY }, { "tol", QK_IN, "", -9, { 1, 1000000000 } },
+                        { "s0", QK_STOCK, "m^3", -9, ANY },   { "s1", QK_STOCK, "m^3", -9, ANY } };
+    static const char *const names[4] = { "g00", "g01", "g10", "g11" };
+    QkRateGain e[6];
+    uint32_t ne = 0;
+    mock_vals[0] = qi_point(1000000000);
+    mock_vals[1] = qi_point(10000000);
+    mock_vals[2] = mock_vals[3] = qi_point(1000000000);
+    for (uint32_t i = 0; i < 4; i++) {
+        slots[4 + i] = (QkSlot) { names[i], QK_IN, "s^-1", scale[i], ANY };
+        mock_vals[4 + i] = qi_point(value[i]);
+        if (value[i]) e[ne++] = (QkRateGain) { QK_GAIN_LOOP, 0, i / 2, i % 2, 4 + i, QK_NONE, minus[i] };
+    }
+    e[ne++] = (QkRateGain) RATE(0, 0);
+    const QkRateTransfer t = { "t0", 0, 1, 2, QK_NONE, QK_NONE };
+    QkKernel *k = qk_rate_new_gains(slots, 8, &t, 1, e, ne, NULL);
+    CHECK(k != NULL);
+    if (!k) return 0;
+    QkInstance *inst = NULL;
+    int64_t step = 0;
+    if (k->create(k, &host, NULL, &inst) == QK_OK) {
+        mock_now = 0;
+        CHECK(k->advance(inst, NULL, 0) == QK_OK);
+        mock_now = (int64_t) 1 << 61;
+        QkPrediction p;
+        CHECK(k->predict(inst, NULL, &p) == QK_OK);
+        step = p.horizon - mock_now;
+        k->destroy(inst);
+    }
+    qk_rate_free(k);
+    return step;
+}
+
+void test_rate_swing_with_a_small_trace(void)
+{
+    /* T = -2.5 × 10^-18 per tick and D = 10^-28 per tick²: the limit |T| / (2 D) is 1.25 × 10^10 ticks. With a
+     * trace of 3 units it was 1.5 × 10^10 */
+    {
+        const int8_t scale[4] = { -13, -9, -9, 0 };
+        const int64_t value[4] = { 25, 10, 10, 0 };
+        const bool minus[4] = { true, false, true, false };
+        int64_t step = mock_step(scale, value, minus);
+        CHECK(step >= 12400000000 && step <= 12600000000);
+    }
+    /* case 3281 of bal.c: T = 1.3 × 10^-23 - 3.0 × 10^-21 per tick, two parts below one unit. Rounded up they
+     * were +1 and -1, the trace 0, and the step the floor of 1.5 × 10^14 ticks. The exact step is 3.517 × 10^11 */
+    {
+        const int8_t scale[4] = { -22, -22, -25, -15 };
+        const int64_t value[4] = { 130317, 301351560256, 1409278535919466, 3 };
+        const bool minus[4] = { false, false, true, true };
+        int64_t step = mock_step(scale, value, minus);
+        CHECK(step >= 330000000000 && step <= 352000000000);   /* 3.418e11: D rounds up, so the step is a little shorter */
+    }
+}

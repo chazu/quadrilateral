@@ -388,10 +388,18 @@ static bool gain_units(uint64_t a, int e, km_i128 *out)
  * largest gain for another stock and the largest gain of another stock for
  * it of like size, in powers of ten. For two stocks that makes the two cross
  * gains equal in one round. For more stocks the kernel repeats the rounds
- * until no p changes, at most BALANCE_ROUNDS times. A balance that is not
+ * until no p changes, at most balance_rounds times. A balance that is not
  * complete makes the bound less close, or the step one tick (see
  * loops_step). It never makes the bound too small. */
-enum { BALANCE_ROUNDS = 8 };
+/* The limit of the rounds of the balance for a loop of n stocks: 2 n + 8.
+ * Each round goes over the stocks in their order. A change of an exponent
+ * goes along a chain with that order in one round, and against it by one
+ * stock in each round, so it crosses a chain of n stocks and comes back in 2 n
+ * rounds at most. A ring is no longer than a chain of n, and in a star each
+ * stock is next to the center. The 8 more rounds are for the last places of
+ * the rounding (quad-14k). The balance stops at the first round that changes
+ * no exponent, so most loops take few rounds. */
+static int balance_rounds(uint32_t n) { return n > (uint32_t) (INT32_MAX - 8) / 2 ? INT32_MAX : (int) (2 * n + 8); }
 
 static void balance(QkInstance *inst, const Loop *lp)
 {
@@ -401,7 +409,8 @@ static void balance(QkInstance *inst, const Loop *lp)
     int *p = inst->p;
     memset(p, 0, lp->n * sizeof *p);
     if (lp->n < 2) return;
-    for (int round = 0; round < BALANCE_ROUNDS; round++) {
+    const int rounds = balance_rounds(lp->n);
+    for (int round = 0; round < rounds; round++) {
         bool changed = false;
         for (uint32_t s = 0; s < lp->n; s++) {
             int out = LG_NONE, in = LG_NONE;          /* the largest gain of s for another stock, and of another stock for s */
@@ -561,6 +570,33 @@ static int64_t least_tolerance(QkInstance *inst, QkCall *call, const Loop *lp)
  * a swing of one rate. The tolerance is the smallest tolerance of the flows
  * of the loop (least_tolerance). The root rounds up, so the floor is not
  * longer than its exact value. */
+/* The trace of the signed gains of a loop of two stocks in units of 10^-36
+ * per tick: the sum of the gains on the diagonal, each rounded toward zero.
+ * False if a term does not fit the arithmetic: then the caller keeps the
+ * trace in the unit of the sums. */
+static bool trace_fine(QkInstance *inst, QkCall *call, const Loop *lp, km_i128 *out)
+{
+    const LoopGain *gains = &inst->g->lgains[lp->gain0];
+    const Raw *raw = &inst->raw[lp->gain0];
+    const int tick = inst->host->tick_scale(call);
+    km_i128 sum = 0;
+    for (uint32_t i = 0; i < lp->ngain; i++) {
+        if (gains[i].row != gains[i].column || raw[i].lg == LG_NONE) continue;
+        const int e = raw[i].scale + tick + 36;
+        km_i128 v = raw[i].mid;
+        if (e >= 0) {
+            if (e > 36 || km_abs(v) > KM_I128_MAX / 4 / km_pow10(e)) return false;
+            v *= km_pow10(e);
+        } else {
+            v = -e > 36 ? 0 : v / km_pow10(-e);
+        }
+        sum += gains[i].minus ? -v : v;
+        if (km_abs(sum) > KM_I128_MAX / 4) return false;
+    }
+    *out = sum;
+    return true;
+}
+
 static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
 {
     const LoopGain *gains = &inst->g->lgains[lp->gain0];
@@ -574,11 +610,22 @@ static int64_t swing_step(QkInstance *inst, QkCall *call, const Loop *lp)
     }
     /* |J_ij| <= 2^62: T fits 2^63, each product 2^124, D 2^125, T^2 2^126 and 4 D 2^127 */
     km_i128 t = j[0][0] + j[1][1], d = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-    if (d <= 0 || (km_u128) (t * t) >= 4 * (km_u128) d) return QK_NO_TIME;
-    /* T < 0: |T| / (2 D) in ticks. The units of T are 10^-18 per tick, and of D 10^-36 per tick^2.
-     * T >= 0: tolerance / root(D) in ticks. The tolerance is in units of 10^-9, and root(D) of 10^-18 per tick */
-    const km_i128 step = t < 0 ? -t * GAIN_ONE / (2 * d)
-                               : (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d);
+    /* The trace comes again from the gains on the diagonal, in units of 10^-36 per tick, each rounded toward
+     * zero. The unit of the sums rounds a size below one unit up to one unit: for a trace of a few units that
+     * made the limit much too long, or turned its sign (quad-14k). A gain on the diagonal has no exponent of
+     * the balance. With the fine trace, T^2 < 4 D is T36^2 / 10^36 < 4 D */
+    km_i128 fine;
+    const bool have = trace_fine(inst, call, lp, &fine) && km_abs(fine) < ((km_i128) 1 << 62);
+    if (d <= 0) return QK_NO_TIME;
+    if (have ? (km_u128) (fine * fine) / ((km_u128) GAIN_ONE * GAIN_ONE) >= 4 * (km_u128) d : (km_u128) (t * t) >= 4 * (km_u128) d)
+        return QK_NO_TIME;
+    const bool damped = have ? fine < 0 : t < 0;
+    /* T < 0: |T| / (2 D) in ticks. The units of T are 10^-18 per tick (10^-36 for the fine trace), and of D
+     * 10^-36 per tick^2. T >= 0: tolerance / root(D) in ticks. The tolerance is in units of 10^-9, and root(D)
+     * of 10^-18 per tick */
+    const km_i128 step = !damped ? (km_i128) least_tolerance(inst, call, lp) * 1000000000 / (km_i128) root_up((km_u128) d)
+                         : have  ? -fine / (2 * d)
+                                 : -t * GAIN_ONE / (2 * d);
     return step < 1 ? 1 : step >= QK_NO_TIME ? QK_NO_TIME - 1 : (int64_t) step;
 }
 
