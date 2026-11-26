@@ -2735,3 +2735,98 @@ void test_gain_that_bends(void)
     }
     qi_free(ir);
 }
+
+/* quad-tdz: planted defects of the mark and of the net flow that the other tests did not see. Each part names
+ * its defect. */
+static uint32_t count_kind(const QIr *ir, QiGainKind kind, const char *row, bool plain)
+{
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t r = 0; r < ir->kernels[k].ngains && (!plain || ir->kernels[k].model == QI_NONE); r++) {
+            const QiGain *gn = &ir->kernels[k].gains[r];
+            n += gn->kind == kind && (!row || (gn->row != QI_NONE && !strcmp(ir->cells[gn->row].path, row)));
+        }
+    return n;
+}
+
+void test_gain_that_bends_planted(void)
+{
+    /* mark_cell0: the law computes t1 from a law in which t1 is not the first cell, and the outflow from a law
+     * in which it is not the first cell. The walk of the mark must go through the first cell of each
+     * propagator: else it does not reach the volume, and the leak that saturates gets no rule */
+    {
+        QIr *ir = compile_alone(GAIN_KINDS "#Tank: #Phenomenon & { volume: %volume, half: %length*%length*%length,\n"
+                                "  t1: %length*%length*%length, most: %volume / %time, outflow: %volume / %time,\n"
+                                "  sum: .t1 - .half == .volume, speed: .outflow * .t1 == .most * .volume,\n"
+                                "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                                "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s }\n");
+        if (ir) CHECK_I64(count_kind(ir, QI_GAIN_LEVEL, "tank.volume", false), 1);
+        qi_free(ir);
+    }
+    /* net_reads1: a drain with two models on a tank. The kernel of the model slow never runs with the kernel of
+     * the model fast, so its net flow has no flow of fast */
+    {
+        QIr *ir = compile_alone(GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
+                                "#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, side: #TankPort & { volume: .volume },\n"
+                                "  tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }\n"
+                                "#Sat: #Model & { tank: #TankPort, half: %length*%length*%length, most: %volume / %time,\n"
+                                "  outflow: %volume / %time, speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+                                "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+                                "#Drain: #Phenomenon & { tank: #TankPort, model: *\"slow\" | text, slow: #Sat & { tank: .tank },\n"
+                                "  fast: #Sat & { tank: .tank } }\n"
+                                "tank: #Tank & { volume: 1m^3, inflow: 0m^3/s }\n"
+                                "d: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s } }\n");
+        if (ir) {
+            uint32_t slow = 0;
+            for (uint32_t p = 0; p < ir->nprops; p++) {
+                const QiProp *pr = &ir->props[p];
+                if (!strstr(pr->name, ".size.")) continue;
+                if (!strncmp(pr->name, "d.slow.", 7)) {
+                    slow++;
+                    for (int c = 0; c < 3; c++) CHECK(pr->cell[c] == QI_NONE || strncmp(ir->cells[pr->cell[c]].path, "d.fast.", 7));
+                }
+            }
+            CHECK(slow > 0);
+        }
+        qi_free(ir);
+    }
+    /* copy_any: the drain reads a tank behind a port of a model. A copy of such a stock would follow one cell
+     * only, so the kernel gets no value and no rule for it */
+    {
+        QIr *ir = compile_alone(GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
+                                "#Hold: #Model & { volume: %volume, side: #TankPort & { volume: .volume } }\n"
+                                "#Two: #Phenomenon & { side: #TankPort, model: *\"a\" | text, a: #Hold, b: #Hold }\n"
+                                "#Drain: #Phenomenon & { tank: #TankPort, half: %length*%length*%length, most: %volume / %time,\n"
+                                "  outflow: %volume / %time, speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+                                "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+                                "t: #Two & { model: \"a\", a: { volume: 1m^3 }, b: {} }\n"
+                                "d: #Drain & { tank: t.side, half: 0.001m^3, most: 0.01m^3/s }\n");
+        if (ir) {
+            CHECK(count_kind(ir, QI_GAIN_LOOP, NULL, false) > 0);
+            CHECK_I64(count_kind(ir, QI_GAIN_LEVEL, NULL, false), 0);
+        }
+        qi_free(ir);
+    }
+    /* only_row: the stock x follows the stock y through a flow of a model of another phenomenon, and the owner
+     * cannot read the gain of that flow. A flow on y follows x², so x is only a column of the gains of the owner.
+     * The rule is for each stock that a gain follows, also a column */
+    {
+        QIr *ir = compile_alone(GAIN_KINDS "#TankPort: #Port & { volume: %volume }\n"
+                                "#X: #Phenomenon & { volume: %volume, side: #TankPort & { volume: .volume } }\n"
+                                "#Y: #Phenomenon & { volume: %volume, k: %volume * %time, side: #TankPort & { volume: .volume },\n"
+                                "  x: #TankPort, out: %volume / %time, law: .out == .x.volume * .x.volume / .k,\n"
+                                "  drain: #Interaction & { source: .volume, rate: .out, conserved: false } }\n"
+                                "#On: #Model & { x: #TankPort, y: #TankPort, k: %time, in: %volume / %time,\n"
+                                "  law: .in == .y.volume / .k, fill: #Interaction & { sink: .x.volume, rate: .in, conserved: false } }\n"
+                                "#Off: #Model & { x: #TankPort, y: #TankPort }\n"
+                                "#Feed: #Phenomenon & { x: #TankPort, y: #TankPort, model: *\"on\" | text, on: #On & { x: .x, y: .y },\n"
+                                "  off: #Off & { x: .x, y: .y } }\n"
+                                "x: #X & { volume: 1m^3 }\n"
+                                "y: #Y & { volume: 1m^3, k: 100m^3*s, x: x.side }\n"
+                                "f: #Feed & { x: x.side, y: y.side, on: { k: 100s } }\n");
+        /* the kernel of y owns the loop, and x is only a column of its gains. The kernel of the model gets a
+         * rule for x also, from a gain of its own on x */
+        if (ir) CHECK_I64(count_kind(ir, QI_GAIN_LEVEL, "x.volume", true), 1);
+        qi_free(ir);
+    }
+}

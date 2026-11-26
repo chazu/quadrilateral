@@ -2134,6 +2134,7 @@ void test_rate_balance_with_other_kernels(void)
     QIr *ir = compile(GRATE);
     if (!ir) return;
     QWorld *w = build(ir, 1);
+    if (w) CHECK(t_watch(w, "fire.bed", "kg", -6, 200000));   /* a stall fails at once (quad-tdz) */
     if (w) {
         /* a stop each second, so that a step of one tick ends the test and does not hold it */
         const uint64_t limit = 100000;
@@ -2271,6 +2272,7 @@ static void stays_at(const char *content, const char *cell, int64_t balance, int
     QIr *ir = compile(content);
     if (!ir) return;
     QWorld *w = build(ir, 1);
+    if (w) CHECK(t_watch(w, cell, "m^3", -9, 200000));   /* a stall fails at once (quad-tdz) */
     if (w) {
         for (int i = 1; i <= stops; i++) {
             OK(qw_run(w, (int64_t) i * every * SEC));
@@ -2872,6 +2874,7 @@ void test_size_rule_for_a_leak_that_saturates(void)
         QIr *ir = compile(content[c]);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 50000));   /* a stall fails at once */
         if (w) {
             int64_t v[6];
             volumes(w, "tank.volume", 50, 300, v);
@@ -2911,6 +2914,7 @@ void test_size_rule_for_a_leak_from_an_empty_tank(void)
         QIr *ir = compile(content[c]);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 100000 * SEC));
             CHECK_I64(stock(w, "tank.volume"), 0);
@@ -2944,6 +2948,7 @@ void test_size_rule_through_zero(void)
                       "cell: #Cell & { q: -1C, k: 1000000C*s, current: 0.01C/s }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "cell.q", "C", -9, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 200 * SEC));
             int64_t q = stock(w, "cell.q");
@@ -2961,6 +2966,7 @@ void test_size_rule_through_zero(void)
                  "bin: #Bin & { p: 0mol, k: 100000mol*s, inflow: 0.001mol/s }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "bin.p", "mol", 0, 50000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, 100000 * SEC));
             int64_t p = stock(w, "bin.p");
@@ -3037,6 +3043,7 @@ void test_size_rule_near_zero_with_a_coarse_rate(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -18, 100000));   /* a stall fails at once */
         if (w) {
             int64_t v[3];
             if (run_capped(w, "tank.volume", 100, 300, 20000, v))
@@ -3058,7 +3065,7 @@ static QkResult nothing_create(const QkKernel *self, const QkHost *host, QkCall 
     (void) self;
     (void) host;
     (void) call;
-    *out = calloc(1, 1);
+    *out = calloc(1, sizeof **out);
     return *out ? QK_OK : QK_ERROR;
 }
 
@@ -3110,6 +3117,7 @@ void test_size_rule_next_to_a_model(void)
             }
         CHECK(copies == 4);                            /* the tap in the net flow and in the rates: on and off for each */
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         QwPhen feed;
         if (w && qw_find_phenomenon(w, "feed", &feed) == QW_OK) {
             /* few stops: a stop limits a step, and many stops hide the defect */
@@ -3149,6 +3157,7 @@ void test_size_rule_next_to_a_model(void)
                       "0.02m^3/s } }\n");
     if (ir) {
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         if (w) {
             /* stops of 100 s: 0.02 m^3/s together, so the tank is empty after 50 s */
             for (int t = 100; t <= 300; t += 100) {
@@ -3187,6 +3196,7 @@ void test_size_rule_with_a_tap_of_a_fine_scale(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "tank.volume", "m^3", -9, 100000));   /* a stall fails at once */
         if (w) {
             OK(qw_run(w, (int64_t) cases[c].until * SEC));
             CHECK(stock(w, "tank.volume") >= -1 && stock(w, "tank.volume") < 1000);   /* one quantum below zero at most */
@@ -3221,6 +3231,7 @@ void test_reaction_whose_ratio_follows_a_stock(void)
         QIr *ir = compile(text);
         if (!ir) continue;
         QWorld *w = build(ir, 1);
+        if (w) CHECK(t_watch(w, "stove.wood", "kg", -6, 100000));   /* a stall fails at once */
         if (w) {
             int64_t v[60];
             const int every = c == 0 ? 500 : until[c] / 10;

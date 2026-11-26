@@ -27,6 +27,16 @@ extern int t_checks, t_failures;
         }                                                                            \
     } while (0)
 
+/* A watchdog for a test that a defect can stall at one step for each tick
+ * (quad-tdz). It adds a phenomenon with a one-way copy of the cell `path`
+ * (with its dimension and a scale), and a kernel that reads the copy. After
+ * `most` steps of the world the run stops with an error, so the test fails
+ * at once and does not hold the suite. The kernel changes no step. One
+ * watchdog for each world. False with a message if the world refuses a
+ * part. */
+struct QWorld;
+_Bool t_watch(struct QWorld *w, const char *path, const char *dimension, int scale, uint64_t most);
+
 /* A deterministic generator for property tests (SplitMix64). */
 static inline uint64_t t_rand(uint64_t *state)
 {
