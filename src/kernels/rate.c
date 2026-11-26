@@ -152,6 +152,19 @@ static QkResult too_large(QkInstance *inst, QkCall *call, uint32_t t)
 
 static int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
+/* True if the rate of the transfer t is `r` now and the kernel saw `old`, and
+ * the change is only the rounding of the rate around zero: the range of the
+ * rate has zero in it, and the change is not larger than the width of that
+ * range. Near an empty tank the rounding of an inner value can give the rate
+ * of a leak the range [-10^-9, 0] m^3/s on one side of zero and [0, 10^-9]
+ * on the other. Its middle then turns its sign at each step. As a real
+ * change, that turn made each step one tick, with no end (quad-nlg). */
+static bool rounding(QkInstance *inst, QkCall *call, uint32_t t, int64_t r, int64_t old)
+{
+    const QInterval v = inst->host->read(call, inst->g->uses[t].rate);
+    return v.lo <= 0 && v.hi >= 0 && km_abs((km_i128) r - old) <= (km_i128) v.hi - v.lo;
+}
+
 /* --- noise: a change of a rate that is not a turn (ADR 0020 section 5) --- */
 
 /* A stock and each cell of a law have quanta, so a rate that goes in one
@@ -499,6 +512,11 @@ static int64_t size_step(QkInstance *inst, QkCall *call, const Size *sz)
     const Gen *g = inst->g;
     QInterval v = h->read(call, sz->level), nv = h->read(call, sz->net);
     if (v.lo == Q_NINF || v.hi == Q_INF || nv.lo == Q_NINF || nv.hi == Q_INF) return QK_NO_TIME;
+    /* A net flow whose range has zero in it is zero for the rule: the stock is at its balance within the
+     * rounding of the rates. Near an empty tank the rounding of an inner value gives the rate a range such
+     * as [-10^-9, 0] m^3/s. Its middle is not zero, so with the rule each step was one tick, each tick moved
+     * more than the stock, and the sign turned with no end (quad-nlg). The gains still limit the step */
+    if (nv.lo <= 0 && nv.hi >= 0) return QK_NO_TIME;
     /* the amount that the flows can move in one step: in quanta of the stock, one at least */
     km_i128 part = km_abs((km_i128) km_mid(v)) / SIZE_PART, x = km_abs((km_i128) km_mid(nv));
     if (part < 1) part = 1;
@@ -617,7 +635,7 @@ static QkResult predict(QkInstance *inst, QkCall *call, QkPrediction *out)
         if (f->have) {
             int64_t span = now > f->since ? now - f->since : 1;
             int64_t twice = span > INT64_MAX / 2 ? INT64_MAX : 2 * span;
-            if (r == f->rate) {
+            if (r == f->rate || rounding(inst, call, t, r, f->rate)) {
                 step = span;
             } else {
                 /* span × tol × max(|r|, |old|) / |r − old|, with tol in units of 10^-9 */
@@ -655,7 +673,7 @@ static QkResult advance(QkInstance *inst, QkCall *call, int64_t to)
             f->have = true;
             f->rate = r;
             f->since = now;
-        } else if (r != f->rate) {
+        } else if (r != f->rate && !rounding(inst, call, t, r, f->rate)) {
             km_i128 diff = (km_i128) r - f->rate;
             const bool watch = watched(inst, call, t);
             if (watch && moves_stock(inst, call, t, diff, now - f->since)) {

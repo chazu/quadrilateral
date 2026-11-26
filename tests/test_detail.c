@@ -2988,3 +2988,55 @@ void test_size_rule_with_flows_that_cancel(void)
              "drain: #Drain & { tank: tank.side, base: 10m^3/s, k: 100m^3*s }\n",
              "tank.volume", 200000000, 600, 10, 2400);
 }
+
+/* Runs the world to `until` s in stops of `every` s, and stops early if the world takes more than `most` steps:
+ * a defect that makes each step one tick then fails fast and does not hold the suite. The volume of `cell` at
+ * each stop goes into `out` (one entry for each stop), or 0 after an early stop. False after an early stop. */
+static bool run_capped(QWorld *w, const char *cell, int every, int until, uint64_t most, int64_t *out)
+{
+    for (int i = 1; i * every <= until; i++) out[i - 1] = 0;
+    for (int i = 1; i * every <= until; i++) {
+        /* the stop in parts of 1 s, so that a stall cannot run long before the check */
+        for (int s = (i - 1) * every + 1; s <= i * every; s++) {
+            OK(qw_run(w, (int64_t) s * SEC));
+            if (qw_boundaries(w) > most) {
+                CHECK(qw_boundaries(w) <= most);
+                return false;
+            }
+        }
+        out[i - 1] = stock(w, cell);
+    }
+    return true;
+}
+
+/* quad-nlg: the leak that saturates, with a volume of scale -18. Near the empty tank the product most × volume
+ * rounds to an inner value of scale -12, so the rate is [-10^-9, 0] m^3/s on one side of zero and [0, 10^-9] on
+ * the other. Before, the size rule and then the tolerance rule made each step one tick from 104 s on: 197
+ * million steps for 300 s. A net flow whose range has zero in it is zero for the size rule, and a change of a
+ * rate within the rounding of its range around zero is no change for the tolerance rule. The volume stays
+ * within 10^-9 m^3 of zero, and the linear leak keeps its result also. */
+void test_size_rule_near_zero_with_a_coarse_rate(void)
+{
+    static const char *const law[2] = { ".most * .volume / (.volume + .half)", ".most * .volume / .half" };
+    static const char *const most[2] = { "0.01m^3/s", "0.001m^3/s" };
+    for (int c = 0; c < 2; c++) {
+        char text[2000];
+        snprintf(text, sizeof text,
+                 "%%volume: { dimension: \"m^3\", scale: -18, conserved: true }\n"
+                 "#Tank: #Phenomenon & { volume: %%volume, half: %%volume, most: %%volume / %%time, outflow: %%volume / %%time,\n"
+                 "  speed: .outflow == %s,\n"
+                 "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                 "tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: %s }\n",
+                 law[c], most[c]);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        QWorld *w = build(ir, 1);
+        if (w) {
+            int64_t v[3];
+            if (run_capped(w, "tank.volume", 100, 300, 20000, v))
+                for (int i = 1; i < 3; i++) CHECK(v[i] > -1000000000 && v[i] < 1000000000);    /* 10^-9 m^3 */
+        }
+        qw_free(w);
+        qi_free(ir);
+    }
+}
