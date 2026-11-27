@@ -185,7 +185,7 @@ A profile of the plant run for 10 h (2 s of samples, branch `implicit-lab`, fixe
 | Part | Rate kernel | Group step |
 |---|---|---|
 | Arithmetic of the cells (multiply, divide, convert, round) | 74 % | 63 % |
-| Of that, the division of 128 bits in the library of the compiler | 28 % | 25 % |
+| Of that, the division of 128 bits in the library of the compiler | 29 % | 26 % |
 | The arithmetic of the stepper's numbers of 18 digits | none | 18 % |
 | The bookkeeping of the network | 20 % | 17 % |
 
