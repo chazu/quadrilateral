@@ -468,10 +468,13 @@ void test_group_exact_mark(void)
     }
 }
 
-/* ADR 0027, the width of a range: noise/dose.quad. The inner value volume / empties has a quantum of 10^-9 m^3/s,
- * which is 1000 quanta of the basin for each second, so the laws know the net flow at the balance only to about
- * 500 quanta for each second. The leak and the tap are exact by their laws, so a trial allows half of the width of
- * their ranges. Without that the run needed 1165 steps (M4), with it 362 (2026-11-27). The balance is 0.001 m^3. */
+/* ADR 0027, the width of a range: noise/dose.quad. The leak and the tap are exact by their laws, so a trial allows
+ * half of the width of their ranges. The balance is 0.001 m^3.
+ *
+ * With the limits of ADR 0018 the inner value volume / empties had a quantum of 10^-9 m^3/s, which is 1000 quanta of
+ * the basin for each second. The run then rested at the balance after 362 steps, and left the exact curve early.
+ * The inner value has 18 digits now (ADR 0028), so the step follows the curve to its last quantum: about 1270 steps,
+ * as ADR 0028 measured with finer limits (1160), and the end is the balance to the quantum. */
 void test_group_rounding_width(void)
 {
     QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -12, conserved: true }\n"
@@ -485,8 +488,8 @@ void test_group_rounding_width(void)
     QWorld *w = group(ir);
     if (w) {
         for (int t = 4000; t <= 40000; t += 4000) OK(qw_run(w, t * SEC));
-        CHECK(llabs(stock(w, "basin.volume") - 1000000000) <= 1000000);    /* 0.001 m^3 within the rounding of the law */
-        CHECK(qw_boundaries(w) <= 600);
+        CHECK(llabs(stock(w, "basin.volume") - 1000000000) <= 1);          /* 0.001 m^3: at 40000 s the curve is there */
+        CHECK(qw_boundaries(w) <= 1400);
     }
     qw_free(w);
     qi_free(ir);

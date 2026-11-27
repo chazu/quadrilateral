@@ -87,6 +87,12 @@ QwStatus qw_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, Qn
  * inner expression of a law (ADR 0018). The same dimension and scale give the
  * same kind. An anonymous kind is not conserved. */
 QwStatus qw_anonymous_kind(QWorld *w, const char *dim, int scale, QwKind *out);
+/* An anonymous kind of 18 digits: the kind of a floating cell (ADR 0028), an
+ * inner value of a law whose scale follows its value. The same dimension
+ * gives the same kind. Its name is "anonymous <dimension>, 18 digits". A cell
+ * of this kind is derived, with the whole range as its base, and no kernel
+ * slot or flow of a group reads it. */
+QwStatus qw_float_kind(QWorld *w, const char *dim, QwKind *out);
 /* A derived cell: a value that the laws give. It is a derived field, such
  * as the temperature of a room whose state is its energy (ADR 0019), or an
  * inner value of a law, such as the difference in g * (a - b), or a constant
@@ -294,7 +300,9 @@ QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask);
 
 int64_t   qw_now(const QWorld *w);
 uint64_t  qw_boundaries(const QWorld *w);
-QInterval qw_get(const QWorld *w, const char *path);     /* through ports; the top interval if unknown */
+/* through ports; the top interval if unknown. A floating cell: rounded outward to whole units */
+QInterval qw_get(const QWorld *w, const char *path);
+QDecIv    qw_get_dec(const QWorld *w, const char *path); /* as numbers of 18 digits; exact for a fixed cell */
 uint64_t  qw_get_set(const QWorld *w, const char *path); /* through ports; 0 if not a set cell */
 uint64_t  qw_predicts(const QWorld *w, QwPhen p);        /* predict calls so far */
 uint64_t  qw_advances(const QWorld *w);                  /* advance calls so far */

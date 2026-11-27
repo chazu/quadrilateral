@@ -16,6 +16,19 @@ static void put_value(Buf *b, const QIr *ir, const QiCell *c)
             }
         return;
     }
+    if (c->domain == QI_FLOAT) {
+        /* an inner value of 18 digits has the whole range, and a condition on it has a sign range */
+        static const struct { int64_t lo, hi; const char *text; } signs[] = {
+            { Q_NINF, Q_INF, "any" }, { Q_NINF, -1, "< 0" }, { Q_NINF, 0, "<= 0" }, { 1, Q_INF, "> 0" }, { 0, Q_INF, ">= 0" }, { 0, 0, "0" },
+        };
+        for (size_t i = 0; i < sizeof signs / sizeof signs[0]; i++)
+            if (c->base.lo == signs[i].lo && c->base.hi == signs[i].hi) {
+                qf_buf_puts(b, signs[i].text);
+                return;
+            }
+        qf_buf_puts(b, "a range that is not a sign range");
+        return;
+    }
     int scale = ir->kinds[c->kind].scale;
     char lo[64], hi[64];
     q_format_decimal(c->base.lo, scale, lo, sizeof lo);
@@ -40,8 +53,10 @@ char *qi_text(const QIr *ir)
     for (uint32_t i = 0; i < ir->nbases; i++) qf_buf_printf(&b, "base %s\n", ir->bases[i]);
     for (uint32_t i = 0; i < ir->nkinds; i++) {
         const QiKind *k = &ir->kinds[i];
-        qf_buf_printf(&b, "kind %s: %s, scale %d%s%s", k->name, k->dimension, k->scale, k->conserved ? ", conserved" : "",
-                      k->anonymous ? ", anonymous" : "");
+        if (k->floating) qf_buf_printf(&b, "kind %s: %s, 18 digits, anonymous", k->name, k->dimension);
+        else
+            qf_buf_printf(&b, "kind %s: %s, scale %d%s%s", k->name, k->dimension, k->scale, k->conserved ? ", conserved" : "",
+                          k->anonymous ? ", anonymous" : "");
         if (k->rounding) qf_buf_printf(&b, ", %s", rounding[k->rounding & 3]);
         qf_buf_putc(&b, '\n');
     }
