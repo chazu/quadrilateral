@@ -24,6 +24,8 @@
  *   --set C=V@T     gives the cell C the value V at the time T, as an input of
  *                   the application: roomB.visible=true@200s. For a quantity,
  *                   V is a number in the coherent unit of its dimension
+ *   --group         the world steps the flows of the interactions with a rate
+ *                   as one group (a prototype, ADR 0009 section 9)
  *
  * Without --until, run prints each cell after propagation, with no time
  * step. A value is in the coherent unit of its dimension. */
@@ -34,7 +36,7 @@ static void usage(void)
           "       quad ir FILE...\n"
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
-          "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]...\n"
+          "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -264,8 +266,13 @@ int main(int argc, char **argv)
     size_t n = 0, nsw = 0;
     uint64_t seed = 1;
     Switch sw[16];
+    bool group = false;
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
+        if (run && !strcmp(a, "--group")) {
+            group = true;
+            continue;
+        }
         bool opt = !strncmp(a, "--", 2);
         if (opt && (!run || i + 1 >= argc)) {
             usage();
@@ -371,7 +378,7 @@ int main(int argc, char **argv)
 
     QWorld *w = NULL;
     char *error = NULL;
-    if (qi_instantiate(ir, seed, NULL, &w, &error) != QW_OK) {
+    if (qi_instantiate_group(ir, seed, NULL, group, &w, &error) != QW_OK) {
         fprintf(stderr, "quad: %s\n", error ? error : "cannot build the world");
         free(error);
         return 1;

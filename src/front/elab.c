@@ -618,7 +618,7 @@ static void add_cell(Walk *w, size_t first, const Leaf *l)
 {
     Elab *e = w->e;
     Front *f = e->f;
-    QiCell c = { keep(e, l->text), w->phen, l->model, QI_INTERVAL, 0, { 0, 0 }, 0, false, false, false };
+    QiCell c = { keep(e, l->text), w->phen, l->model, QI_INTERVAL, 0, { 0, 0 }, 0, false, false, false, { Q_NINF, Q_INF } };
     QType qt;
     memset(&qt, 0, sizeof qt);
     if (u64map_get(&e->paths, (uint64_t) (uintptr_t) l->text, NULL)) {
@@ -668,6 +668,13 @@ static void add_cell(Walk *w, size_t first, const Leaf *l)
      * exact value in pass 4. A derived field keeps only the range of its
      * types: the laws give its value in each epoch (ADR 0019). */
     QInterval start = c.base;
+    /* a stock keeps the range of its types: a floor such as >=0m^3 (ADR 0027 section 6) */
+    if (c.domain == QI_INTERVAL && c.stock) {
+        QInterval typed = qi_top();
+        for (size_t j = first; j < w->leaves.n; j++)
+            if (w->leaves.v[j].node == l->node) type_range(w, &w->leaves.v[j], qt.scale, &typed);
+        c.range = typed;
+    }
     if (c.domain == QI_INTERVAL && !c.stock) {
         QInterval typed = qi_top();
         for (size_t j = first; j < w->leaves.n; j++) {
@@ -1182,7 +1189,7 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
      * dimension and scale, and the world takes it as a derived cell. */
     bool stock = qt->kind && e->f->kinds.v[qt->kind - 1].conserved;
     uint32_t kind = stock ? use_anonymous(e, &qt->dim, qt->scale) : use_qtype(e, qt);
-    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, kind, base, 0, false, true, true };
+    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, kind, base, 0, false, true, true, { Q_NINF, Q_INF } };
     VEC_PUSH(e->cells, c);
     VEC_PUSH(e->ctypes, *qt);
     VEC_PUSH(e->start, base);
@@ -1195,7 +1202,7 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
  * epoch. */
 static uint32_t derived_set(Elab *e, Sym path, uint32_t phen, uint32_t model, uint32_t en, uint64_t mask, bool is_inner)
 {
-    QiCell c = { keep(e, path), phen, model, QI_SET, en, { 0, 0 }, mask, false, true, is_inner };
+    QiCell c = { keep(e, path), phen, model, QI_SET, en, { 0, 0 }, mask, false, true, is_inner, { Q_NINF, Q_INF } };
     QType none;
     memset(&none, 0, sizeof none);
     VEC_PUSH(e->cells, c);
@@ -1578,7 +1585,7 @@ static void kernel_use(Elab *e, uint32_t phen, uint32_t model)
         const QkTransfer *kt = &k->transfers[t];
         ku.transfers[t] = (QiTransfer) { keep(e, kt->name), kt->from == QK_NONE ? QI_NONE : ku.binds[kt->from].cell,
                                          kt->to == QK_NONE ? QI_NONE : ku.binds[kt->to].cell, kt->conserved, QI_NONE,
-                                         QI_NONE, NULL, QI_NONE, { QI_NONE, QI_NONE }, NULL, 0, false };
+                                         QI_NONE, NULL, QI_NONE, { QI_NONE, QI_NONE }, NULL, 0, false, NULL, false };
     }
     if (ok) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&who);
@@ -1923,7 +1930,7 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
             inter_bind(&ku, cap, e->cells.v[to.cell].phen == phen && to.mphen == QI_NONE ? QK_STOCK : QK_LINK, to);
         ku.transfers[ku.ntransfers++] =
             (QiTransfer) { keep(e, name), from.cell, to.cell, from.cell != QI_NONE && to.cell != QI_NONE, rate, tol,
-                           keep(e, in->text), ratio, { QI_NONE, QI_NONE }, NULL, 0, true };
+                           keep(e, in->text), ratio, { QI_NONE, QI_NONE }, NULL, 0, true, NULL, false };
     }
     if (ok && ku.ntransfers) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&evname);
@@ -3248,6 +3255,39 @@ static void bound_walk(GPass *g, const uint32_t *ineq0, const uint32_t *ineq, ui
     }
 }
 
+/* True if the cell c0 is exact by its laws (ADR 0027, the width of a range): a function of stocks, of constants
+ * and of fields with one value, by laws with a direction. Not exact: an inequality or a condition bounds a cell on
+ * the way (stuck), a law on the way has no direction (stuck), a kernel writes a cell on the way (opaque), a law of
+ * another model is on the way, or a field with a range or with no value is on the way. The range of such a cell
+ * is then the rounding of its inner values, and nothing else. Cells with the stamp of g->gen are done. */
+static bool exact_walk(GPass *g, uint32_t c0, uint32_t phen, uint32_t model, U32Vec *stack)
+{
+    Elab *e = g->e;
+    stack->n = 0;
+    VEC_PUSH(*stack, c0);
+    while (stack->n) {
+        const uint32_t c = stack->v[--stack->n];
+        if (c >= g->n) return false;
+        if (g->stamp[c] == g->gen) continue;
+        g->stamp[c] = g->gen;
+        const QiCell *cell = &e->cells.v[c];
+        if (cell->stock) continue;                                   /* a stock is a point at each read */
+        if (g->opaque[c] || g->stuck[c]) return false;
+        if (g->known[c] || g->comp[c] == QI_NONE) {
+            /* a leaf: a constant of the content is a point */
+            if (cell->domain != QI_INTERVAL || cell->base.lo != cell->base.hi || cell->base.lo == Q_NINF || cell->base.hi == Q_INF)
+                return false;
+            if (cell->derived && !cell->inner) return false;
+            continue;
+        }
+        const QiProp *p = &e->props.v[g->comp[c]];
+        if (p->model != QI_NONE && !(p->mphen == phen && p->model == model)) return false;
+        for (int k = 0; k < 3; k++)
+            if (p->cell[k] != QI_NONE && p->cell[k] != c) VEC_PUSH(*stack, p->cell[k]);
+    }
+    return true;
+}
+
 /* A stock for the pass. A stock behind a port of a model is one stock with
  * a cell for each model. */
 typedef struct { U32Vec cells; int64_t units; } GStock;
@@ -3782,6 +3822,9 @@ static void gains(Elab *e)
             }
             uint32_t *more = qf_alloc(e->mem, (2 * seen->n + 1) * sizeof *more), nmore = 0;
             uint32_t own[2] = { QI_NONE, QI_NONE };
+            /* the rows, the columns and the sizes of the gains, for the step of a group (see QiGainUse) */
+            QiGainUse *uses = qf_alloc(e->mem, (2 * seen->n + 3) * sizeof *uses);
+            uses[0] = uses[1] = (QiGainUse) { QI_NONE, QI_NONE, 0, 0 };
             for (size_t j = 0; j < seen->n; j++) {
                 /* Only a stock that the flow follows, and that is in a loop
                  * with a stock that the flow moves, or is that stock. Each
@@ -3846,7 +3889,7 @@ static void gains(Elab *e)
                         continue;
                     }
                     /* the kind and the scale come later, from the value at the start (see gain_start_scales) */
-                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, QI_NONE, qi_top(), 0, false, true, true };
+                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, QI_NONE, qi_top(), 0, false, true, true, { Q_NINF, Q_INF } };
                     VEC_PUSH(e->cells, c);
                     VEC_PUSH(e->ctypes, qt);
                     VEC_PUSH(e->start, qi_top());
@@ -3855,8 +3898,15 @@ static void gains(Elab *e)
                     emit_one_way(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
                     GScale gs = { gain, rel.cell, si->units, sj->units };
                     VEC_PUSH(scales, gs);
-                    if (at == j) own[i] = gain;
-                    else more[nmore++] = gain;
+                    const uint32_t column = jend >= 0 ? ends[jend] : seen->v[j].cell != QI_NONE ? seen->v[j].cell : sj->cells.v[0];
+                    const QiGainUse use = { ends[i], column, si->units, sj->units };
+                    if (at == j) {
+                        own[i] = gain;
+                        uses[i] = use;
+                    } else {
+                        uses[2 + nmore] = use;
+                        more[nmore++] = gain;
+                    }
                     GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain, i == 0 };
                     VEC_PUSH(terms, term);
                 }
@@ -3866,7 +3916,14 @@ static void gains(Elab *e)
             tr->gain[1] = own[1];
             tr->more = more;
             tr->nmore = nmore;
+            tr->uses = uses;
             tr->watched = watched;
+            g.gen++;
+            tr->exact = !watched && exact_walk(&g, rate, phen, model, &stack);
+            if (tr->exact && ratio != QI_NONE) {
+                g.gen++;
+                tr->exact = exact_walk(&g, ratio, phen, model, &stack);
+            }
         }
     }
 
@@ -3920,7 +3977,8 @@ static void gains(Elab *e)
                     if (u64map_get(&e->paths, (uint64_t) (uintptr_t) path, NULL)) continue;   /* a field has the path */
                     const int64_t units = stocks.v[sid[end]].units;
                     QType qt = qtype_make(0, per_second, gain_scale(units, units));
-                    QiCell c = { keep(e, path), ku->phen, ku->model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true };
+                    QiCell c = { keep(e, path), ku->phen, ku->model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true,
+                                 { Q_NINF, Q_INF } };
                     VEC_PUSH(e->cells, c);
                     VEC_PUSH(e->ctypes, qt);
                     VEC_PUSH(e->start, qi_top());
@@ -4549,6 +4607,10 @@ static QIr *finish(Elab *e)
             REMAP(e->kernels.v[i].transfers[t].gain[0]);
             REMAP(e->kernels.v[i].transfers[t].gain[1]);
             for (uint32_t m = 0; m < e->kernels.v[i].transfers[t].nmore; m++) REMAP(e->kernels.v[i].transfers[t].more[m]);
+            for (uint32_t m = 0; e->kernels.v[i].transfers[t].uses && m < 2 + e->kernels.v[i].transfers[t].nmore; m++) {
+                REMAP(e->kernels.v[i].transfers[t].uses[m].row);
+                REMAP(e->kernels.v[i].transfers[t].uses[m].column);
+            }
         }
         for (uint32_t r = 0; r < e->kernels.v[i].ngains; r++) {
             REMAP(e->kernels.v[i].gains[r].row);

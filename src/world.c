@@ -1,5 +1,7 @@
 #include "quad/world.h"
 
+#include "group.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,6 +61,18 @@ typedef struct {
     QnCell          cell;
 } Transition;
 typedef struct { char *type, *name; Cond cond; } TypeCond;         /* qw_override_type_condition */
+
+/* A flow of the group (qw_group): the flow, the model as an index, its stocks as indices into the stocks of the
+ * group, and the scales of its rate, its ratio, its tolerance and its stock. */
+typedef struct {
+    QwFlow  f;
+    int     model;
+    int32_t src, dst;
+    int8_t  rscale, qscale, tscale, sscale;
+} GFlow;
+/* A gain of the group: the flow, the stock of the group that it follows, the cell, the sizes, and the scales of
+ * the cell and of the stock that it follows */
+typedef struct { uint32_t flow; int32_t column; QnCell cell; int64_t rs, cs; int8_t gscale, cscale; } GGain;
 
 typedef struct {
     char    *name;
@@ -157,6 +171,27 @@ struct QWorld {
     int        depth;       /* inside a call of the application: a call from the world is not in the record */
     QwCall    *calls;
     size_t     ncalls, capcalls;
+
+    /* the group (qw_group) */
+    GFlow     *gflows;
+    size_t     ngflows;
+    GGain     *ggains;
+    size_t     nggains;
+    QnCell    *gstocks;     /* the stocks of the flows of the group */
+    size_t     ngstocks;
+    QgStepper *stepper;
+    QgWorld    gworld;      /* the callbacks of the stepper */
+    int64_t   *gq0, *gamount, *gmoved;
+    bool      *glimited;    /* for each flow: the limiter made it smaller in this step */
+    uint64_t  *gover;       /* for each flow: the steps in which the limiter overruled its law */
+    int64_t   *gover_first, *gover_last;
+    QnCell    *gover_stock;
+    uint8_t   *gactive, *gwas;   /* for each flow: it moves in this step, and in the step before */
+    bool       gfresh;      /* an input, a switch, a start or an end: the step before says nothing now */
+    bool       gaway;       /* the network is not at the committed state: a trial moved it */
+    uint64_t   trials;
+    void     (*on_boundary)(QWorld *, void *);
+    void      *on_ctx;
 
     bool       narrow_failed;
     char       narrow_msg[300];
@@ -501,6 +536,21 @@ QWorld *qw_new(uint64_t seed, int8_t tick_scale)
 void qw_free(QWorld *w)
 {
     if (!w) return;
+    for (size_t i = 0; i < w->ngflows; i++) free((char *) w->gflows[i].f.model);
+    free(w->gflows);
+    free(w->ggains);
+    free(w->gstocks);
+    qg_free(w->stepper);
+    free(w->gq0);
+    free(w->gamount);
+    free(w->gmoved);
+    free(w->gactive);
+    free(w->gwas);
+    free(w->glimited);
+    free(w->gover);
+    free(w->gover_first);
+    free(w->gover_last);
+    free(w->gover_stock);
     for (size_t i = 0; i < w->nphens; i++) {
         Phen *p = &w->phens[i];
         free_att(&p->base);
@@ -1467,6 +1517,311 @@ static void refresh_conditions(QWorld *w);
 static void record(QWorld *w, QwCallKind kind, const char *target, const char *name, QInterval value, uint64_t mask,
                    bool clear, const QwCondition *cond);
 
+/* --- the step of a group (ADR 0009 section 9, a prototype) ----------------------------- */
+
+uint64_t qw_trials(const QWorld *w) { return w->trials; }
+int64_t qw_group_moved(const QWorld *w, size_t flow) { return flow < w->ngflows ? w->gmoved[flow] : 0; }
+
+void qw_on_boundary(QWorld *w, void (*fn)(QWorld *, void *), void *ctx)
+{
+    w->on_boundary = fn;
+    w->on_ctx = ctx;
+}
+
+static int32_t group_stock(QWorld *w, QnCell c, bool add)
+{
+    if (c == QW_NO_CELL) return -1;
+    for (size_t i = 0; i < w->ngstocks; i++)
+        if (w->gstocks[i] == c) return (int32_t) i;
+    if (!add) return -1;
+    w->gstocks[w->ngstocks++] = c;
+    return (int32_t) w->ngstocks - 1;
+}
+
+static bool group_read(void *ctx, const int64_t *q, QgLaws *out);
+static bool group_path(void *ctx, const int64_t *lo, const int64_t *hi);
+
+QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGain *gains, size_t ngains, const QwFloor *floors,
+                  size_t nfloors)
+{
+    if (w->gflows) return fail(w, QW_EDUP, "the world has a group");
+    if (!nflows) return QW_OK;
+    w->gflows = calloc(nflows, sizeof *w->gflows);
+    w->ggains = calloc(ngains ? ngains : 1, sizeof *w->ggains);
+    w->gstocks = calloc(2 * nflows, sizeof *w->gstocks);
+    w->gamount = calloc(nflows, sizeof *w->gamount);
+    w->gmoved = calloc(nflows, sizeof *w->gmoved);
+    w->gactive = calloc(nflows, 1);
+    w->gwas = calloc(nflows, 1);
+    w->gq0 = calloc(2 * nflows, sizeof *w->gq0);
+    w->glimited = calloc(nflows, sizeof *w->glimited);
+    w->gover = calloc(nflows, sizeof *w->gover);
+    w->gover_first = calloc(nflows, sizeof *w->gover_first);
+    w->gover_last = calloc(nflows, sizeof *w->gover_last);
+    w->gover_stock = calloc(nflows, sizeof *w->gover_stock);
+    if (!w->gflows || !w->ggains || !w->gstocks || !w->gamount || !w->gmoved || !w->gactive || !w->gwas || !w->gq0 ||
+        !w->glimited || !w->gover || !w->gover_first || !w->gover_last || !w->gover_stock)
+        return fail(w, QW_ENOMEM, "no memory for the group");
+    const size_t nc = qn_ncells(w->net);
+    for (size_t k = 0; k < nflows; k++) {
+        const QwFlow *f = &flows[k];
+        GFlow *g = &w->gflows[k];
+        const QnCell moved = f->from != QW_NO_CELL ? f->from : f->to;
+        if (moved == QW_NO_CELL || f->rate >= nc || f->tolerance >= nc || (f->ratio != QW_NO_CELL && f->ratio >= nc) ||
+            (f->from != QW_NO_CELL && f->from >= nc) || (f->to != QW_NO_CELL && f->to >= nc) || f->phen >= w->nphens)
+            return fail(w, QW_ENAME, "the flow %zu of the group has no such cell", k);
+        g->f = *f;
+        g->f.model = NULL;
+        g->model = NO_MODEL;
+        if (f->model) {
+            g->model = find_model(&w->phens[f->phen], f->model, strlen(f->model));
+            if (g->model < 0) return fail(w, QW_ENAME, "the flow %zu of the group: no model '%s'", k, f->model);
+            g->f.model = dupstr(f->model);
+        }
+        g->src = group_stock(w, f->from, true);
+        g->dst = group_stock(w, f->to, true);
+        g->rscale = qn_type(w->net, f->rate)->scale;
+        g->qscale = f->ratio == QW_NO_CELL ? 0 : qn_type(w->net, f->ratio)->scale;
+        g->tscale = qn_type(w->net, f->tolerance)->scale;
+        g->sscale = qn_type(w->net, moved)->scale;
+    }
+    w->ngflows = nflows;
+    for (size_t i = 0; i < ngains; i++) {
+        const QwFlowGain *gn = &gains[i];
+        if (gn->flow >= nflows || gn->cell >= nc || gn->row_size <= 0 || gn->column_size <= 0) continue;
+        const int32_t col = group_stock(w, gn->column, false);
+        if (col < 0) continue;              /* a stock that the group does not move: an input for the step */
+        w->ggains[w->nggains++] = (GGain) { gn->flow, col, gn->cell, gn->row_size, gn->column_size,
+                                            qn_type(w->net, gn->cell)->scale, qn_type(w->net, gn->column)->scale };
+    }
+    int32_t *src = calloc(nflows, sizeof *src), *dst = calloc(nflows, sizeof *dst);
+    if (!src || !dst) {
+        free(src);
+        free(dst);
+        return fail(w, QW_ENOMEM, "no memory for the group");
+    }
+    for (size_t k = 0; k < nflows; k++) {
+        src[k] = w->gflows[k].src;
+        dst[k] = w->gflows[k].dst;
+    }
+    w->stepper = qg_new((uint32_t) w->ngstocks, (uint32_t) nflows, src, dst, w->tick);
+    free(src);
+    free(dst);
+    if (!w->stepper) return fail(w, QW_ENOMEM, "no memory for the group");
+    for (size_t i = 0; i < nfloors; i++) {
+        const int32_t at = group_stock(w, floors[i].stock, false);
+        if (at >= 0) qg_floor(w->stepper, (uint32_t) at, floors[i].floor);
+    }
+    w->gworld = (QgWorld) { group_read, group_path, w };
+    w->gfresh = true;
+    return QW_OK;
+}
+
+void qw_group_stats(const QWorld *w, QwGroupStats *out)
+{
+    memset(out, 0, sizeof *out);
+    out->trial_epochs = w->trials;
+    if (!w->stepper) return;
+    QgStats st;
+    qg_stats(w->stepper, &st);
+    *out = (QwGroupStats) { st.steps, st.trials, st.plain, st.reads, st.probes, st.paths, w->trials, st.fail_read, st.fail_solve,
+                            st.fail_agree, st.fail_rounds, st.fail_accuracy, st.fail_path, st.one_tick, st.limited, st.at_limit };
+}
+
+bool qw_group_overruled(const QWorld *w, size_t flow, uint64_t *steps, int64_t *first, int64_t *last, QnCell *stock)
+{
+    if (flow >= w->ngflows || !w->gover[flow]) return false;
+    *steps = w->gover[flow];
+    *first = w->gover_first[flow];
+    *last = w->gover_last[flow];
+    *stock = w->gover_stock[flow];
+    return true;
+}
+
+/* A flow of the group moves while its phenomenon is alive and, for a flow of a model, while its model is active */
+static bool flow_moves(const QWorld *w, const GFlow *g)
+{
+    const Phen *p = &w->phens[g->f.phen];
+    return p->alive && (g->model == NO_MODEL || p->active == g->model);
+}
+
+static int64_t mid_of(QInterval v)
+{
+    __int128 s = (__int128) v.lo + v.hi, m = s / 2;
+    if (s < 0 && s % 2) m -= 1;
+    return (int64_t) m;
+}
+
+/* Puts the network at the stocks q of the group: a trial epoch with the same number as the epoch now, so that
+ * nothing that reads the number of the epoch sees it. A trial makes no entry of the change log. False if the
+ * laws have no state there. */
+static bool group_at(QWorld *w, const int64_t *q)
+{
+    bool same = !w->gaway;
+    for (size_t i = 0; i < w->ngstocks && same; i++) same = qn_base(w->net, w->gstocks[i]).lo == q[i];
+    if (same) return true;
+    for (size_t i = 0; i < w->ngstocks; i++)
+        if (qn_stage(w->net, w->gstocks[i], qi_point(q[i])) != QN_OK) return false;
+    if (qn_restore_epoch(w->net, qn_epoch(w->net)) != QN_OK) return false;
+    w->trials++;
+    bool start = true;
+    for (size_t i = 0; i < w->ngstocks && start; i++) start = q[i] == w->gq0[i];
+    w->gaway = !start;
+    if (settle(w) != QW_OK) {
+        w->gaway = true;            /* a contradiction: the next read makes a new epoch */
+        return false;
+    }
+    return true;
+}
+
+/* The laws over the box lo .. hi of the stocks of the group: one epoch with a range for each stock (ADR 0027,
+ * the path check). False if a rate or a ratio of a flow that moves has no bound there, or the laws have a
+ * contradiction. */
+static bool group_path(void *ctx, const int64_t *lo, const int64_t *hi)
+{
+    QWorld *w = ctx;
+    for (size_t i = 0; i < w->ngstocks; i++)
+        if (qn_stage(w->net, w->gstocks[i], (QInterval) { lo[i], hi[i] }) != QN_OK) return false;
+    if (qn_restore_epoch(w->net, qn_epoch(w->net)) != QN_OK) return false;
+    w->trials++;
+    w->gaway = true;
+    if (settle(w) != QW_OK) return false;
+    for (size_t k = 0; k < w->ngflows; k++) {
+        if (!w->gactive[k]) continue;
+        const QInterval rv = qn_get(w->net, w->gflows[k].f.rate);
+        if (rv.lo == Q_NINF || rv.hi == Q_INF) return false;
+        if (w->gflows[k].f.ratio == QW_NO_CELL) continue;
+        const QInterval qv = qn_get(w->net, w->gflows[k].f.ratio);
+        if (qv.lo == Q_NINF || qv.hi == Q_INF) return false;
+    }
+    return true;
+}
+
+static bool group_read(void *ctx, const int64_t *q, QgLaws *out)
+{
+    QWorld *w = ctx;
+    if (!group_at(w, q)) return false;
+    const uint32_t n = (uint32_t) w->ngstocks;
+    for (size_t k = 0; k < w->ngflows; k++) {
+        if (!w->gactive[k]) continue;
+        const GFlow *g = &w->gflows[k];
+        const QInterval rv = qn_get(w->net, g->f.rate);
+        if (rv.lo == Q_NINF || rv.hi == Q_INF) return false;
+        const int64_t r = mid_of(rv);
+        /* the flow in quanta of its stock for each second: the rate, times the ratio for a flow of a reaction */
+        QgNum rate = qg_num(r, g->rscale - g->sscale), width = qg_num(5, g->rscale - g->sscale - 1);
+        if (g->f.ratio != QW_NO_CELL) {
+            const QInterval qv = qn_get(w->net, g->f.ratio);
+            if (qv.lo == Q_NINF || qv.hi == Q_INF) return false;
+            const int64_t a = mid_of(qv);
+            rate = qg_mul(rate, qg_num(a, g->qscale));
+            width = qg_add(qg_mul(width, qg_abs(qg_num(a, g->qscale))),
+                           qg_abs(qg_mul(qg_num(r, g->rscale - g->sscale), qg_num(5, g->qscale - 1))));
+        }
+        out->rate[k] = rate;
+        /* A flow that is exact by its laws: the width of its range is the rounding of the inner values of its laws,
+         * and a trial allows half of it, if that is more than half a quantum of the rate cell (ADR 0027). For a
+         * flow of a reaction, the width of the product of the two ranges */
+        if (g->f.exact) {
+            QgNum lo = qg_num(rv.lo, g->rscale - g->sscale), hi = qg_num(rv.hi, g->rscale - g->sscale);
+            if (g->f.ratio != QW_NO_CELL) {
+                const QInterval qv = qn_get(w->net, g->f.ratio);
+                const QgNum a = qg_num(qv.lo, g->qscale), b = qg_num(qv.hi, g->qscale);
+                const QgNum p[4] = { qg_mul(lo, a), qg_mul(lo, b), qg_mul(hi, a), qg_mul(hi, b) };
+                lo = hi = p[0];
+                for (int i = 1; i < 4; i++) {
+                    if (qg_cmp(p[i], lo) < 0) lo = p[i];
+                    if (qg_cmp(p[i], hi) > 0) hi = p[i];
+                }
+            }
+            const QgNum half = qg_mul(qg_sub(hi, lo), qg_num(5, -1));
+            if (qg_cmp(half, width) > 0) width = half;
+        }
+        const QInterval tv = qn_get(w->net, g->f.tolerance);
+        const QgNum tol = tv.lo == Q_NINF || tv.lo <= 0 ? qg_num(1, -9) : qg_num(tv.lo, g->tscale);
+        const int32_t ends[2] = { g->src, g->dst };
+        for (int e = 0; e < 2; e++) {
+            if (ends[e] < 0) continue;
+            out->width[ends[e]] = qg_add(out->width[ends[e]], width);
+            if (!out->on[ends[e]] || qg_cmp(tol, out->tol[ends[e]]) < 0) out->tol[ends[e]] = tol;
+            out->on[ends[e]]++;
+        }
+    }
+    /* the gains: in quanta of the stock of the flow for each second, for one quantum of the stock that it follows */
+    for (size_t i = 0; i < w->nggains; i++) {
+        const GGain *gn = &w->ggains[i];
+        if (!w->gactive[gn->flow]) continue;
+        QgNum *at = &out->gain[(size_t) gn->flow * n + (size_t) gn->column];
+        if (at->m) continue;                                 /* the gain of the other end of the flow is the same */
+        const QInterval v = qn_get(w->net, gn->cell);
+        if (v.lo == Q_NINF || v.hi == Q_INF) continue;       /* a gain with no bound counts as none */
+        const GFlow *g = &w->gflows[gn->flow];
+        const QgNum x = qg_num(mid_of(v), gn->gscale + gn->cscale - g->sscale);
+        *at = qg_div(qg_mul(x, qg_num(gn->rs, 0)), qg_num(gn->cs, 0));
+    }
+    return true;
+}
+
+/* The step of the group from now, of at most `b` - now: the end of the step in *end, and the amount of each
+ * flow in w->gamount. After the trials the network is at the start of the step again, because the other kernels
+ * read the start in advance. */
+static QwStatus group_step(QWorld *w, int64_t b, int64_t *end)
+{
+    *end = b;
+    bool any = false, changed = false;
+    for (size_t k = 0; k < w->ngflows; k++) {
+        w->gactive[k] = flow_moves(w, &w->gflows[k]);
+        any |= w->gactive[k];
+        changed |= w->gactive[k] != w->gwas[k];
+        w->gwas[k] = w->gactive[k];
+        w->gamount[k] = 0;
+    }
+    if (changed || w->gfresh) qg_forget(w->stepper);
+    w->gfresh = false;
+    if (!any) return QW_OK;
+    for (size_t i = 0; i < w->ngstocks; i++) w->gq0[i] = qn_base(w->net, w->gstocks[i]).lo;
+    w->gaway = false;
+    const int64_t ticks = qg_step(w->stepper, &w->gworld, w->gq0, b - w->now, w->gamount, w->glimited);
+    if (w->gaway && !group_at(w, w->gq0)) return fail(w, QW_ECONTRADICTION, "the group: the start of the step has no state now");
+    if (!ticks) {
+        QwStatus st = settle(w);
+        return st ? st : fail(w, QW_EKERNEL, "the group: the laws have no state at the start of the step");
+    }
+    *end = w->now + ticks;
+    /* the report of a law that the limiter overruled (ADR 0027 section 6): the run goes on */
+    for (size_t k = 0; k < w->ngflows; k++) {
+        if (!w->glimited[k]) continue;
+        if (!w->gover[k]) w->gover_first[k] = w->now;
+        w->gover[k]++;
+        w->gover_last[k] = w->now;
+        const GFlow *g = &w->gflows[k];
+        w->gover_stock[k] = w->gamount[k] >= 0 && g->f.from != QW_NO_CELL ? g->f.from : g->f.to;
+    }
+    return QW_OK;
+}
+
+/* Stages the amounts of the step of the group, through the same checks as a transfer of a kernel */
+static QwStatus group_stage(QWorld *w)
+{
+    for (size_t k = 0; k < w->ngflows; k++) {
+        const int64_t a = w->gamount[k];
+        if (!w->gactive[k] || !a) continue;
+        const GFlow *g = &w->gflows[k];
+        if (g->f.from != QW_NO_CELL) {
+            touch(w, g->f.from);
+            if (qp_sub(w->delta[g->f.from], a, &w->delta[g->f.from]) != Q_OK)
+                return fail(w, QW_ESTOCK, "the flow %zu of the group is out of range", k);
+        }
+        if (g->f.to != QW_NO_CELL) {
+            touch(w, g->f.to);
+            if (qp_add(w->delta[g->f.to], a, &w->delta[g->f.to]) != Q_OK)
+                return fail(w, QW_ESTOCK, "the flow %zu of the group is out of range", k);
+        }
+        w->gmoved[k] += a;
+    }
+    return QW_OK;
+}
+
 static QwStatus run_to(QWorld *w, int64_t until)
 {
     if (until < w->now) return fail(w, QW_ETIME, "cannot run back to %lld from %lld", (long long) until, (long long) w->now);
@@ -1485,6 +1840,8 @@ static QwStatus run_to(QWorld *w, int64_t until)
                 if (a->pred.event_lo < b) b = a->pred.event_lo;
             }
 
+        /* the group finds its step, at most to b, and the other kernels advance to its end */
+        if (w->stepper && (st = group_step(w, b, &b))) return st;
         for (size_t i = 0; i < w->nphens; i++)
             for (int which = 0; which < 2; which++) {
                 Att *a = running(w, i, which);
@@ -1504,6 +1861,10 @@ static QwStatus run_to(QWorld *w, int64_t until)
                     return kernel_failed(w, p, a, "advance", &call, r);
                 }
             }
+        if (w->stepper && (st = group_stage(w))) {
+            clear_staging(w);
+            return st;
+        }
         size_t logged = w->nlog;
         if ((st = commit(w))) return st;
         w->now = b;
@@ -1514,6 +1875,7 @@ static QwStatus run_to(QWorld *w, int64_t until)
         invalidate(w);
         if ((st = lifecycle(w))) return st;
         if ((st = transitions_step(w))) return st;
+        if (w->on_boundary) w->on_boundary(w, w->on_ctx);
     }
     return QW_OK;
 }
@@ -1533,6 +1895,7 @@ typedef struct { QnCell *bind; QConv *ts, *tc; bool via; } Binding;
 
 QwStatus qw_switch(QWorld *w, QwPhen pid, const char *model, const QkKernel *map)
 {
+    w->gfresh = true;
     if (pid >= w->nphens) return fail(w, QW_ENAME, "no such phenomenon");
     Phen *p = &w->phens[pid];
     const char *pn = p->name;
@@ -1864,6 +2227,7 @@ static void stage_alive(QWorld *w, const Phen *p, bool alive)
  * changes. */
 static QwStatus do_start(QWorld *w, QwPhen pid)
 {
+    w->gfresh = true;
     Phen *p = &w->phens[pid];
     for (size_t i = 0; i < p->nports; i++) {
         QwPhen q;
@@ -1906,6 +2270,7 @@ static int cmp_change(const void *a, const void *b)
  * connect to this one are already ending. */
 static QwStatus do_end(QWorld *w, QwPhen pid, bool cascade)
 {
+    w->gfresh = true;
     Phen *p = &w->phens[pid];
     const char *pn = p->name;
     if (!cascade)
@@ -2468,6 +2833,7 @@ QwStatus qw_replay(QWorld *w, const QwCall *calls, size_t n)
 
 QwStatus qw_input(QWorld *w, const char *path, QInterval v)
 {
+    w->gfresh = true;
     QnCell c;
     if (qw_find(w, path, &c) != QW_OK) return fail(w, QW_ENAME, "no cell '%s'", path);
     if (w->kinds[w->cells[c].kind].conserved)
@@ -2489,6 +2855,7 @@ QwStatus qw_input(QWorld *w, const char *path, QInterval v)
 
 QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask)
 {
+    w->gfresh = true;
     QnCell c;
     if (qw_find(w, path, &c) != QW_OK) return fail(w, QW_ENAME, "no cell '%s'", path);
     if (!set_cell(w, c)) return fail(w, QW_ETYPE, "'%s' is not a set cell", path);
@@ -2735,6 +3102,20 @@ QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
         put_str(&o, w->tconds[k].name);
         put_cond(&o, &w->tconds[k].cond);
     }
+    /* the state of the group (ADR 0027 section 8): the stepper, the flows that moved, and the change from outside */
+    if (w->stepper) {
+        const size_t need = qg_save(w->stepper, NULL, 0);
+        void *buf = malloc(need);
+        if (!buf) o.oom = true;
+        else {
+            qg_save(w->stepper, buf, need);
+            put(&o, need);
+            put_bytes(&o, buf, need);
+            free(buf);
+        }
+        for (size_t k = 0; k < w->ngflows; k++) put(&o, w->gwas[k]);
+        put(&o, w->gfresh);
+    }
     if (o.oom) {
         free(o.p);
         return fail(w, QW_ENOMEM, "out of memory");
@@ -2813,6 +3194,12 @@ static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len)
         free(get_str(&in));
         Cond c = get_cond(&in);
         free(c.path);
+    }
+    if (w->stepper) {
+        const uint64_t need = get(&in);
+        if (in.bad || need != qg_save(w->stepper, NULL, 0) || need > in.n - in.at) return false;
+        in.at += (size_t) need;
+        for (size_t k = 0; k <= w->ngflows; k++) (void) get(&in);
     }
     return !in.bad && in.at == in.n;
 }
@@ -2940,6 +3327,14 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
         tc->name = get_str(&in);
         tc->cond = get_cond(&in);
     }
+    if (w->stepper) {
+        const uint64_t need = get(&in);
+        if (!qg_restore(w->stepper, in.p + in.at, (size_t) need)) return fail(w, QW_ESNAPSHOT, "the state of the group does not fit");
+        in.at += (size_t) need;
+        for (size_t k = 0; k < w->ngflows; k++) w->gwas[k] = (uint8_t) get(&in);
+        w->gfresh = get(&in) != 0;
+        w->gaway = false;
+    }
     refresh_conditions(w);
     return in.bad ? fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged") : QW_OK;
 }
@@ -2972,5 +3367,11 @@ uint64_t qw_hash(const QWorld *w)
         sum += fnv(fnv(fnv(seed ^ 1, name_hash(w->tconds[k].type)), name_hash(w->tconds[k].name)), cond_hash(&w->tconds[k].cond));
     uint64_t h = fnv(seed, (uint64_t) w->now);
     h = fnv(h, qn_epoch(w->net));
+    /* the state of the group (ADR 0027 section 8) */
+    if (w->stepper) {
+        uint64_t g = qg_hash(w->stepper, seed);
+        for (size_t k = 0; k < w->ngflows; k++) g = fnv(g, w->gwas[k]);
+        h = fnv(fnv(h, g), w->gfresh);
+    }
     return fnv(h, sum);
 }

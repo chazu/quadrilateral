@@ -77,6 +77,9 @@ typedef struct {
     bool        derived;     /* the laws give its value in each epoch: not state. A derived field of a type
                                 (ADR 0019), or an inner value of a law */
     bool        inner;       /* derived, with no field in source: an inner value or a constant of a law (ADR 0018) */
+    QInterval   range;       /* a stock: the range that the types of its field state, as >=0m^3 gives [0, +inf), in
+                                quanta of its kind (ADR 0027 section 6). The top interval for no range, and for each
+                                cell that is not a stock. The text form does not have it */
 } QiCell;
 
 /* A second path for a cell of the same phenomenon. A port that is a view of
@@ -150,6 +153,16 @@ typedef struct {
     uint32_t   *mcells;      /* for each model of mphen: index into cells. NULL if mphen is QI_NONE */
 } QiBind;
 
+/* A gain of a flow as the step of a group reads it (ADR 0009 section 9): the
+ * stock `row` of the flow, the stock `column` that the gain follows, and the
+ * sizes Si and Sj of the two stocks in whole units. The gain is the change
+ * of the flow for a change of `column` by Sj, divided by Si (ADR 0024).
+ * The text form does not have it. */
+typedef struct {
+    uint32_t row, column;    /* indices into cells */
+    int64_t  row_size, column_size;
+} QiGainUse;
+
 /* A transfer of a kernel. An interaction with a rate in source (ADR 0020)
  * gives a transfer of the kernel native.rate: `rate` and `tolerance` are then
  * the cells that give its rate and the accuracy of its steps. A flow of a
@@ -178,6 +191,11 @@ typedef struct {
                                 moves. The kernel then watches the rate for turns (ADR 0020 section 5). False
                                 for a flow that follows no stock, and for a flow whose gains show each stock
                                 that it follows */
+    QiGainUse  *uses;        /* for gain[0], gain[1] and each gain of `more`, in that order: 2 + nmore entries.
+                                An entry of a gain that is QI_NONE has the row QI_NONE. NULL if the flow has none */
+    bool        exact;       /* the rate, and the ratio, are functions of stocks, constants and fields with one value,
+                                by laws with a direction (ADR 0027): the width of their range is rounding only. The
+                                text form does not have it */
 } QiTransfer;
 
 /* One entry of the gains of a kernel native.rate (ADR 0025, quad/kernels.h
@@ -324,6 +342,12 @@ const char *qi_unit(const char *dimension);
  * On an error, *out is NULL and `error`, if not NULL, gets a message that the
  * caller frees. */
 QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWorld **out, char **error);
+
+/* qi_instantiate, and with `group` the world steps each flow of an
+ * interaction with a rate as one group (qw_group, a prototype of ADR 0009
+ * section 9): no kernel native.rate is attached. */
+#define QI_HAS_GROUP 1
+QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error);
 
 /* Switches the phenomenon `phen` of a world from the IR to `model`, at the
  * current time (ADR 0021 section 5). It finds the map from the active model
