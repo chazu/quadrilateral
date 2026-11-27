@@ -263,11 +263,22 @@ Shown, in the lab and in the runtime:
 
 Not shown:
 
-- A stock with 16 or more decimals with no floor in the content: the prototype stalls.
-- A cost near the rate kernel: the plant is 6 times slower, and three ordinary inputs need 5 to 44 times the steps.
+- A stock with 16 or more decimals with no floor in the content: the prototype stalled. ADR 0028 ends the stall (see the next section).
+- A cost near the rate kernel: the plant was 6 times slower, and three ordinary inputs needed 5 to 44 times the steps. The next section has the numbers of today.
 - Models with a stock behind a port of the active model, and a kernel in C inside a group.
 
 So the acceptance tests 1 to 6 hold in the prototype for the content that it supports. Test 8 fails for three inputs with no floor.
+
+## After ADR 0028 and the speed work (2026-11-27)
+
+The build of ADR 0028 and three speed changes are on `main`. The stepper did not change. `docs/step-method-open-problems.md` has the full results.
+
+- The three inputs with 16 or more decimals end at exactly 0, with no floor in the content. So acceptance test 8 holds for them.
+- `gain/multi3.quad` needs 1037 steps (17922 before). `noise/dose.quad` needs 1268 steps (362 before): the step follows the curve to its end.
+- The heater input (18089 steps) and the plant (143191 steps) keep their step counts. Their cost is the kernel in C next to the group.
+- The plant for 10 h needs 12.0 s with the group step (22.2 s before). The rate kernel needs 3.13 s. So the group step is 3.8 times slower, where it was 6 times.
+- An epoch now runs only the laws that a changed cell can reach. For the plant that saves 27 % of the law runs: most laws read a stock that moves in each step.
+- A step reads the laws about 6 times. The path check and the read after it are the large ones: each runs about 85 % of the laws.
 
 ## Open points
 

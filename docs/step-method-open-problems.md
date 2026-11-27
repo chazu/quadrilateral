@@ -1,6 +1,6 @@
 # Open problems of the new step method
 
-Date: 2026-11-27. Branch: `implicit-lab`. This file is the work list. An ADR changes only after a fix ships, or after a decision not to ship one.
+Date: 2026-11-27. Branch: `main`. This file is the work list. An ADR changes only after a fix ships, or after a decision not to ship one.
 
 The proposed solution has two parts: the new step method (ADR 0027) and 18-digit parts of a law (ADR 0028). No known case gives a wrong result. The open problems are speed, missing coverage, and the fact that no independent check has attacked it yet.
 
@@ -8,8 +8,8 @@ The proposed solution has two parts: the new step method (ADR 0027) and 18-digit
 
 | # | Problem | Best guess for the cure | How sure | State |
 |---|---|---|---|---|
-| A | Three inputs with many decimals never finish | ADR 0028: the parts of a law have 18 digits. | Measured. | Built on 2026-11-27. The three inputs end at exactly 0. |
-| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Built on 2026-11-27. The plant with the group step now needs 12.0 s. The rate kernel needed 3.66 s before and needs 3.13 s now. The rest is in the count of the reads for each step: see the results. |
+| A | Three inputs with many decimals never finish | ADR 0028: the parts of a law have 18 digits. | Measured. | Done, on `main`. The three inputs end at exactly 0. |
+| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Done, on `main`. The plant with the group step now needs 12.0 s. The rate kernel needed 3.66 s before and needs 3.13 s now. The rest is in the count of the reads for each step: see the results. |
 | C | Walls and other parts in C are outside the method. This costs the heater, the pipe and the plant most of their steps. | A wall reports its rate to the stepper (ADR 0009 section 9). | Medium to high. Not built. | Open (step 2) |
 | D | Smooth runs take about 1000 steps where the rate kernel takes about 150 | Accept it for now: the runs are more exact. A larger tolerance gives fewer steps. A method of the second order can come later. | High that it is only cost. | Parked |
 | E | The input with two ponds takes 110000 steps, 10 times the expected count | Not known. It needs a look. | Low. | Open |
@@ -28,19 +28,19 @@ A worry that is gone: the experiment with finer fixed limits made the rate kerne
 3. Make it fast: changed laws only, and a faster division.
 4. Retire the rate kernel with its five guards.
 
-The owner asked for steps 1 and 3 on 2026-11-27. Steps 2 and 4 wait.
+Steps 1 and 3 are done, and the owner merged them to `main` on 2026-11-27. ADR 0028 is accepted with that merge. Steps 2 and 4 wait.
 
 ## The checks for each step
 
 - Each test passes, also with the sanitizers. A fresh build directory for each check.
-- The 35 cases and the hunt inputs, with the group step on and off: end values, steps, and stocks below zero.
+- `tests/regress/run.sh`: 61 cases of whole runs, with the group step on and off: end values, steps, stocks below zero, and hashes.
 - The run time of the plant for 10 h, with the group step on and off.
 
 ## Results
 
 ### Steps 1 and 3, 2026-11-27
 
-The code is on branch `implicit-lab`. The base for each comparison is commit 74e28f5.
+The code is on `main`. The base for each comparison is commit 74e28f5.
 
 **What was built**
 
@@ -91,6 +91,6 @@ A step of the group step needs about 6 reads of the laws. Two of them are large:
 
 **Open after these steps**
 
-- ADR 0028 differs from the build in three small points. They go into the ADR when the fix ships: a bound that is too large on the inward side becomes the largest number; the number type of the cells is separate from the type of the stepper, because it rounds outward; a condition on an 18-digit part compares the sign of a difference.
+- ADR 0028 differed from the build in three small points. The ADR has them now.
 - Two inner cells stay fixed because the rate kernel reads them: the product of a ratio and a rate, and the last sum of the net flow of a stock.
 - `proto/scale/limits.patch` applies only to commits before the 18-digit parts.

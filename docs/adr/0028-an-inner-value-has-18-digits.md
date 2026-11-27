@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # An inner value of a law is a number of 18 digits, and its scale follows the value
@@ -62,6 +62,7 @@ So the short form is: **the parts of a law get enough decimals.** How they get t
 - A number in a law does not change. It is a point with the scale that makes it exact (ADR 0018 section 3).
 - A field does not change. A field with a kind has the scale of its kind. A field with a dimension and no kind has the default scale (ADR 0018 section 4), or the scale of a rate (ADR 0020).
 - The result cell of a gain does not change in this ADR. A kernel and the stepper read it, and it keeps its fixed scale (ADR 0025).
+- Two inner values stay fixed for the same reason, because the rate kernel reads them: the product of a ratio and a rate, and the last sum of the net flow of a stock.
 - The checks of dimensions and kinds in the front end do not change. An inner sum or difference still has the kind of its operands for those checks.
 
 ### 2. The form of the number
@@ -69,8 +70,8 @@ So the short form is: **the parts of a law get enough decimals.** How they get t
 - A bound is `m × 10^e`. `m` is a whole number of exactly 18 digits, and `e` is a whole number. Zero is `m = 0`. So one value has one form.
 - A cell can have no bound on a side, as today.
 - The two bounds of one cell have two exponents. A range from 10^-20 to 1 then keeps its lower bound. With one exponent for the cell the lower bound is 0, and a division by that range has no bound.
-- The exponent has a fixed range. A bound that is too small rounds outward within that range. A bound that is too large becomes no bound. Each result stays sound.
-- This is the number form of the stepper of ADR 0027 (`QgNum` in `src/group.h`). The runtime then has one form for a value that is not state.
+- The exponent has a fixed range of 16 bits. A bound that is too small rounds outward within that range. A bound that is too large becomes no bound on the outward side, and the largest number on the inward side. Each result stays sound.
+- This is the number form of the stepper of ADR 0027 (`QgNum` in `src/group.h`). A cell has its own type for it (`QDec` in `include/quad/decimal.h`), because a cell rounds outward and the stepper rounds toward zero.
 
 ### 3. The arithmetic
 
@@ -92,7 +93,7 @@ So the short form is: **the parts of a law get enough decimals.** How they get t
 
 - `a <= b` lowers the upper bound of `a` and raises the lower bound of `b`, as in ADR 0018 section 5.
 - `a < b` removes one quantum from a fixed cell. From a floating cell it removes one unit of the 18th digit of the bound.
-- A condition of ADR 0022 compares two bounds exactly.
+- A condition of ADR 0022 on a floating cell compares the sign of a difference with 0, exactly. The form "cell op number" makes one more inner value for that difference.
 
 ### 6. What does not change
 
@@ -197,6 +198,22 @@ With the rate kernel and the finer quotient, the heater input needs 2279297 step
 
 The run did not find the cause. The input has a stiff loop at a balance, as `quad-a43` has, where the rate kernel is known to take short steps. The coarse quotient probably hid small changes from the guards of the kernel.
 
+The build with the real floating cells does not show this effect: see "The build".
+
+## The build
+
+The owner asked for the build on 2026-11-27, and merged it to `main` on the same day. The work list `docs/step-method-open-problems.md` has the full results.
+
+- The code: `src/decimal.c`, `include/quad/decimal.h`, a third domain in `src/network.c`, and the elaborator. The limits of ADR 0018 section 3 are gone.
+- 301 tests pass, also with the sanitizers. 21 are new, and six old tests have new expected values, each with its reason in the test.
+- The three inputs that stalled end at exactly 0 and never go below 0, with the group step and with the rate kernel.
+- `gain/multi3.quad` needs 1037 steps with the group step, where it needed 17922.
+- With the rate kernel, 10 balances that ended a little off now end at the exact value.
+- The basin in nanolitres and the slow basin need 3 times the steps with the group step (1268 and 1071), as the experiment said.
+- The heater input keeps its 1603 steps with the rate kernel. The 2.3 million steps of the experiment with finer fixed limits do not come back. So this ADR does not need ADR 0027.
+- The cost: the plant for 10 h needs 3.13 s with the rate kernel and 12.0 s with the group step. With the same code and fixed arithmetic it needs 2.48 s and 10.1 s. So the floating arithmetic costs 20 % to 26 %.
+- The acceptance tests 1 to 9 hold. Test 7 ran on one platform.
+
 ## Acceptance tests
 
 1. `sat18.quad` at a volume of one quantum: the law gives an outflow within one quantum of the rate cell of 10^-17 m^3/s.
@@ -218,16 +235,20 @@ Shown, with finer fixed limits:
 - A coarse inner quotient is the cause of the 17922 steps of the input with three drains.
 - No fixed limit serves each content: 18 decimals break an input, three tests, and the range of a quotient.
 
+Shown by the build:
+
+- The floating cell works in the network, with its border to a field, in each direction of a propagator.
+- Its cost is 20 % to 26 % of the run time of the plant.
+- The rate kernel does not get slower on the heater input.
+
 Not shown:
 
-- **The floating cell.** No code has it. Its arithmetic in the network, its border with a field, and its cost are not measured.
-- **The cost.** A floating operation counts digits and rounds. The plant has 108 inner values and 59 fields, and arithmetic is three quarters of its run time today. The build must measure the cost, and a faster division by a power of ten is a part of that work.
-- **The step counts of the heater, the plant and the ponds.** Finer inner values do not change them.
-- **The rate kernel with finer values.** One input needs 1400 times the steps.
+- **The step counts of the heater, the plant and the ponds.** The 18-digit parts do not change them.
+- **Two platforms.** The hash of a run is tested on one platform.
 
 ## Open points
 
-- **The order of the work.** The group step of ADR 0027 needs this ADR to end its stall. The rate kernel gets slower on the heater input with this ADR. So the two ADRs are a pair, and this ADR alone on the rate kernel is a risk.
+- **The order of the work.** The group step of ADR 0027 needs this ADR to end its stall. This ADR does not need the group step: the build shows no loss for the rate kernel.
 - **A rate with no more decimals than its stock.** A rate cell has the scale of its stock with 6 more decimals, and at most 18 (ADR 0020). For a stock with 18 decimals the rate has the decimals of the stock. `lin18.quad` with the rate kernel still passes zero by 5 × 10^-17 m^3. A rate cell is a field, so this ADR does not change it. A derived field with no kind can float in a later step.
 - **The result cell of a gain.** It has a fixed scale from the sizes of two stocks (ADR 0025). The stepper turns it into a number of 18 digits. A gain that floats is the next step, and it is not in this ADR.
 - **The relative form of the gain pass.** ADR 0025 computes each gain in a relative form with a size for each stock, so that the fixed scales of the inner values fit. With floating inner values that form is not necessary. This ADR does not remove it.

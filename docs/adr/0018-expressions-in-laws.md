@@ -28,6 +28,7 @@ ADR 0016 section 4 lowered a law of one shape: `a == b` or `a == b op c`, with r
 - The scale of an inner product is the sum of the scales of its operands, which is exact. But it is at most 12 decimals. Without that limit, a long product gets a scale so fine that no value fits: `sigma * area * T * T * T * T` gave "power >= 0 W".
 - The scale of an inner quotient is the difference of the scales, which can be coarse: `.energy / .capacity` in whole kelvin. So it has at least 6 decimals more than the default scale of its dimension, and at most 12 decimals.
 - Where a limit applies, the propagator rounds outward by less than one step of that scale. The result stays sound.
+- ADR 0028 replaces the two limits above: the value of an inner operation has 18 digits, and its scale follows the value.
 - A number has an anonymous kind with the scale that makes it exact. `273.15K` is 27315 with the scale -2, and `100K` is 1 with the scale 2. So a number is exact in every law.
 - An anonymous kind converts to every kind of its dimension, as ADR 0001 says for an intermediate value. The world has `qw_anonymous_kind` for it.
 
@@ -60,7 +61,7 @@ Two comparisons with the same text are the same value. So one law that a type an
 ## Consequences
 
 - The wall law of the stage 2 fixture elaborates, and the world narrows the power to 200 W.
-- An inner value holds at most about 9 million units at 12 decimals, and it cannot hold a value below 10^-12. A law can have a very large or a very small inner value, such as the product of the Planck constant and a frequency. That value needs a field with a kind. A fixed scale cannot serve every magnitude. A scale that follows the value is the full answer, and it is `quad-qx3`.
+- An inner value holds at most about 9 million units at 12 decimals, and it cannot hold a value below 10^-12. A law can have a very large or a very small inner value, such as the product of the Planck constant and a frequency. That value needs a field with a kind. A fixed scale cannot serve every magnitude. A scale that follows the value is the full answer, and it is `quad-qx3`. ADR 0028 has that answer, and this consequence is gone.
 - The IR has anonymous kinds with names such as `dim[K]@-6`, and cells with the mark "derived".
 - A message of the world names an anonymous kind as "anonymous K, scale -6".
 - ADR 0015 section 3 and ADR 0016 sections 2 and 4 change with this ADR.
