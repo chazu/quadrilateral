@@ -9,7 +9,7 @@ The proposed solution has two parts: the new step method (ADR 0027) and 18-digit
 | # | Problem | Best guess for the cure | How sure | State |
 |---|---|---|---|---|
 | A | Three inputs with many decimals never finish | ADR 0028: the parts of a law have 18 digits. | Measured. | Built on 2026-11-27. The three inputs end at exactly 0. |
-| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Built on 2026-11-27. The plant is now 3.3 times slower than the rate kernel of before. The rest is in the count of the reads for each step: see the results. |
+| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Built on 2026-11-27. The plant with the group step now needs 12.0 s. The rate kernel needed 3.66 s before and needs 3.13 s now. The rest is in the count of the reads for each step: see the results. |
 | C | Walls and other parts in C are outside the method. This costs the heater, the pipe and the plant most of their steps. | A wall reports its rate to the stepper (ADR 0009 section 9). | Medium to high. Not built. | Open (step 2) |
 | D | Smooth runs take about 1000 steps where the rate kernel takes about 150 | Accept it for now: the runs are more exact. A larger tolerance gives fewer steps. A method of the second order can come later. | High that it is only cost. | Parked |
 | E | The input with two ponds takes 110000 steps, 10 times the expected count | Not known. It needs a look. | Low. | Open |
@@ -32,7 +32,7 @@ The owner asked for steps 1 and 3 on 2026-11-27. Steps 2 and 4 wait.
 
 ## The checks for each step
 
-- Each of the 280 tests passes, also with the sanitizers. A fresh build directory for each check.
+- Each test passes, also with the sanitizers. A fresh build directory for each check.
 - The 35 cases and the hunt inputs, with the group step on and off: end values, steps, and stocks below zero.
 - The run time of the plant for 10 h, with the group step on and off.
 
@@ -68,9 +68,9 @@ The code is on branch `implicit-lab`. The base for each comparison is commit 74e
 | A slow basin (`noise/through-slow.quad`) | 460 steps | 1071 steps | 237 steps | 236 steps |
 
 - No input has a time-out or a failure. A stock is below zero only in the four inputs whose stocks have a sign.
-- With the rate kernel, 8 balances that ended one quantum off (0.199999999) now end at the exact value (0.2).
+- With the rate kernel, 10 balances that ended a little off (for example 0.199999999) now end at the exact value (0.2).
 - The two basins need 3 times the steps with the group step, as the experiment said: the step follows the curve to its end.
-- 19 of the 35 cases and 13 of the 25 hunt rows do not change at all. The others change by less than 5 % in their steps.
+- 19 of the 35 cases and 13 of the 25 hunt rows do not change at all. Most of the others change by less than 5 % in their steps. Three hunt rows change more: `netscale0` needs 111 steps where it needed 74 (group step), and `q2bal` and `q2band` need 10 % and 16 % more steps with the rate kernel.
 
 **Speed: the plant for 10 h**
 
