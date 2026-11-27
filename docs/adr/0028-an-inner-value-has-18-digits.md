@@ -178,6 +178,19 @@ The 35 cases of the earlier checks, with the group step. "Finer" is 18 decimals 
 
 So each fixed limit trades the small values for the large values. That is the reason for a scale that follows the value.
 
+### Where the time goes
+
+A profile of the plant run for 10 h (2 s of samples, branch `implicit-lab`, fixed scales as today):
+
+| Part | Rate kernel | Group step |
+|---|---|---|
+| Arithmetic of the cells (multiply, divide, convert, round) | 74 % | 63 % |
+| Of that, the division of 128 bits in the library of the compiler | 28 % | 25 % |
+| The arithmetic of the stepper's numbers of 18 digits | none | 18 % |
+| The bookkeeping of the network | 20 % | 17 % |
+
+So the arithmetic decides the speed of a run today, and most of it is the division by a power of ten after each operation. A floating cell has the same kind of work: an exact result, and a division by a power of ten. The routine for the stepper's numbers takes 18 % of the run, and nobody wrote it for speed.
+
 ### The rate kernel and finer values
 
 With the rate kernel and the finer quotient, the heater input needs 2279297 steps. Today it needs 1603. The group step needs 18361 with both limits.
@@ -208,7 +221,7 @@ Shown, with finer fixed limits:
 Not shown:
 
 - **The floating cell.** No code has it. Its arithmetic in the network, its border with a field, and its cost are not measured.
-- **The cost.** A floating operation counts digits and rounds. The plant has 108 inner values and 59 fields.
+- **The cost.** A floating operation counts digits and rounds. The plant has 108 inner values and 59 fields, and arithmetic is three quarters of its run time today. The build must measure the cost, and a faster division by a power of ten is a part of that work.
 - **The step counts of the heater, the plant and the ponds.** Finer inner values do not change them.
 - **The rate kernel with finer values.** One input needs 1400 times the steps.
 
@@ -229,7 +242,10 @@ Not shown:
 - **The compiler gives each inner value the scale that its law needs.** For `sat18.quad` the exact scale of the product is 21 decimals. A cell then holds at most 0.0092 m^6/s, and the product at the start is 0.01. The compiler does not know the sizes of the values, so it cannot choose a scale that fits. We rejected it.
 - **Inner values of 128 bits.** ADR 0001 reserves that width. It moves the limit from 18 digits to 38, and a product of three values needs 256 bits. The limit stays, and the Planck constant is still outside it. We rejected it.
 - **One propagator for a whole law, with exact arithmetic inside.** The result of the law is then exact. The inner cells stay coarse for a message, for a gain, and for the other directions of the law. It is a second way to compute the same law. We rejected it.
-- **The floating point of the machine.** It has 15 to 16 digits, and its rounding differs between platforms and compilers. An inner value decides a rate, and a rate decides state (ADR 0004). We rejected it.
+- **The floating point of the machine (binary, 64 bits).** It is the fastest form: the section "Where the time goes" shows that arithmetic is three quarters of a run. We rejected it for three reasons.
+  - A binary number cannot hold 0.01 or 0.1 exactly. With outward rounding, each value that the content states becomes a small range, and an exact result becomes a range of 3 quanta in its field. The report of 2026-11-26 names a range that is only rounding as a cause of the defects of the rate kernel. A decimal number keeps a stated value as a point.
+  - It has 15 to 16 digits, and a field has 18. A law on large values then loses up to 3 digits of its fields.
+  - The four basic operations give the same bits on each modern platform, but only if the compiler does not join or reorder them. That depends on the flags of each build, and a breach is silent: two machines get two hashes. An inner value decides a rate, and a rate decides state (ADR 0004).
 - **Exact fractions.** The numbers grow with each operation, with no bound. We rejected it.
 - **The author names each inner value.** This is the way out of today. Each author then has to know the limits of the compiler. We rejected it as the answer.
 - **One exponent for a cell.** It is smaller. A small lower bound next to a large upper bound becomes 0, and a division by that range has no bound. We rejected it.
