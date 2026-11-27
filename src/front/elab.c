@@ -1578,7 +1578,7 @@ static void kernel_use(Elab *e, uint32_t phen, uint32_t model)
         const QkTransfer *kt = &k->transfers[t];
         ku.transfers[t] = (QiTransfer) { keep(e, kt->name), kt->from == QK_NONE ? QI_NONE : ku.binds[kt->from].cell,
                                          kt->to == QK_NONE ? QI_NONE : ku.binds[kt->to].cell, kt->conserved, QI_NONE,
-                                         QI_NONE, NULL, QI_NONE, { QI_NONE, QI_NONE }, NULL, 0, false };
+                                         QI_NONE, NULL, QI_NONE, { QI_NONE, QI_NONE }, NULL, 0, false, NULL };
     }
     if (ok) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&who);
@@ -1923,7 +1923,7 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
             inter_bind(&ku, cap, e->cells.v[to.cell].phen == phen && to.mphen == QI_NONE ? QK_STOCK : QK_LINK, to);
         ku.transfers[ku.ntransfers++] =
             (QiTransfer) { keep(e, name), from.cell, to.cell, from.cell != QI_NONE && to.cell != QI_NONE, rate, tol,
-                           keep(e, in->text), ratio, { QI_NONE, QI_NONE }, NULL, 0, true };
+                           keep(e, in->text), ratio, { QI_NONE, QI_NONE }, NULL, 0, true, NULL };
     }
     if (ok && ku.ntransfers) VEC_PUSH(e->kernels, ku);
     qf_buf_free(&evname);
@@ -3782,6 +3782,9 @@ static void gains(Elab *e)
             }
             uint32_t *more = qf_alloc(e->mem, (2 * seen->n + 1) * sizeof *more), nmore = 0;
             uint32_t own[2] = { QI_NONE, QI_NONE };
+            /* the rows, the columns and the sizes of the gains, for the step of a group (see QiGainUse) */
+            QiGainUse *uses = qf_alloc(e->mem, (2 * seen->n + 3) * sizeof *uses);
+            uses[0] = uses[1] = (QiGainUse) { QI_NONE, QI_NONE, 0, 0 };
             for (size_t j = 0; j < seen->n; j++) {
                 /* Only a stock that the flow follows, and that is in a loop
                  * with a stock that the flow moves, or is that stock. Each
@@ -3855,8 +3858,15 @@ static void gains(Elab *e)
                     emit_one_way(&gi.l, QI_QUOTIENT, gain, rel.cell, size);
                     GScale gs = { gain, rel.cell, si->units, sj->units };
                     VEC_PUSH(scales, gs);
-                    if (at == j) own[i] = gain;
-                    else more[nmore++] = gain;
+                    const uint32_t column = jend >= 0 ? ends[jend] : seen->v[j].cell != QI_NONE ? seen->v[j].cell : sj->cells.v[0];
+                    const QiGainUse use = { ends[i], column, si->units, sj->units };
+                    if (at == j) {
+                        own[i] = gain;
+                        uses[i] = use;
+                    } else {
+                        uses[2 + nmore] = use;
+                        more[nmore++] = gain;
+                    }
                     GTerm term = { (uint32_t) k, t, seen->v[at].sid, seen->v[j].sid, gain, i == 0 };
                     VEC_PUSH(terms, term);
                 }
@@ -3866,6 +3876,7 @@ static void gains(Elab *e)
             tr->gain[1] = own[1];
             tr->more = more;
             tr->nmore = nmore;
+            tr->uses = uses;
             tr->watched = watched;
         }
     }
@@ -4549,6 +4560,10 @@ static QIr *finish(Elab *e)
             REMAP(e->kernels.v[i].transfers[t].gain[0]);
             REMAP(e->kernels.v[i].transfers[t].gain[1]);
             for (uint32_t m = 0; m < e->kernels.v[i].transfers[t].nmore; m++) REMAP(e->kernels.v[i].transfers[t].more[m]);
+            for (uint32_t m = 0; e->kernels.v[i].transfers[t].uses && m < 2 + e->kernels.v[i].transfers[t].nmore; m++) {
+                REMAP(e->kernels.v[i].transfers[t].uses[m].row);
+                REMAP(e->kernels.v[i].transfers[t].uses[m].column);
+            }
         }
         for (uint32_t r = 0; r < e->kernels.v[i].ngains; r++) {
             REMAP(e->kernels.v[i].gains[r].row);

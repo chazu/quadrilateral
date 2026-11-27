@@ -150,6 +150,16 @@ typedef struct {
     uint32_t   *mcells;      /* for each model of mphen: index into cells. NULL if mphen is QI_NONE */
 } QiBind;
 
+/* A gain of a flow as the step of a group reads it (ADR 0009 section 9): the
+ * stock `row` of the flow, the stock `column` that the gain follows, and the
+ * sizes Si and Sj of the two stocks in whole units. The gain is the change
+ * of the flow for a change of `column` by Sj, divided by Si (ADR 0024).
+ * The text form does not have it. */
+typedef struct {
+    uint32_t row, column;    /* indices into cells */
+    int64_t  row_size, column_size;
+} QiGainUse;
+
 /* A transfer of a kernel. An interaction with a rate in source (ADR 0020)
  * gives a transfer of the kernel native.rate: `rate` and `tolerance` are then
  * the cells that give its rate and the accuracy of its steps. A flow of a
@@ -178,6 +188,8 @@ typedef struct {
                                 moves. The kernel then watches the rate for turns (ADR 0020 section 5). False
                                 for a flow that follows no stock, and for a flow whose gains show each stock
                                 that it follows */
+    QiGainUse  *uses;        /* for gain[0], gain[1] and each gain of `more`, in that order: 2 + nmore entries.
+                                An entry of a gain that is QI_NONE has the row QI_NONE. NULL if the flow has none */
 } QiTransfer;
 
 /* One entry of the gains of a kernel native.rate (ADR 0025, quad/kernels.h
