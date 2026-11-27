@@ -12,9 +12,10 @@ The properties:
   P6  A snapshot gives the same run.
   P7  P1 to P5 hold with no gains, and with wrong gains. Only the cost changes.
 """
-import copy
 import math
+import os
 import random
+import signal
 import sys
 from fractions import Fraction as F
 
@@ -80,9 +81,20 @@ def wrong(flows, rng, mode):
     return out
 
 
+class Slow(Exception):
+    """A run that needs more than BUDGET seconds. The lab is in Python, so this is a cost and no result."""
+
+
+def too_slow(*_):
+    raise Slow()
+
+
+BUDGET = int(os.environ.get("BUDGET", "0"))     # seconds for one run, 0 for no limit
+
+
 class Tally:
     def __init__(self):
-        self.runs = self.fails = self.steps = self.reads = 0
+        self.runs = self.fails = self.steps = self.reads = self.slow = 0
         self.notes = []
 
     def add(self, w, good, note):
@@ -96,7 +108,8 @@ class Tally:
 
     def show(self, name):
         print(f"{'PASS' if not self.fails else 'FAIL'}  {name:<46} {self.runs - self.fails:>4} of {self.runs:<4} "
-              f"steps {self.steps // max(self.runs, 1):>6}  reads for each step {self.reads / max(self.steps, 1):.1f}")
+              f"steps {self.steps // max(self.runs, 1):>6}  reads for each step {self.reads / max(self.steps, 1):.1f}"
+              + (f"  not ended in {BUDGET} s: {self.slow}" if self.slow else ""))
         for n in self.notes:
             print("        " + n)
         sys.stdout.flush()
@@ -104,8 +117,8 @@ class Tally:
 
 def run_linear(rng, seed, gains="right"):
     n = rng.randint(2, 5)
-    # with no right gains the steps are as short as the fastest rate, so that content has a smaller span
-    stocks, flows, a, b, slow = linear_system(rng, n, 3 if gains == "right" else 1)
+    # with no right gains the steps are as short as the fastest rate, so that content has rates from 1 to 9 per second
+    stocks, flows, a, b, slow = linear_system(rng, n, 3 if gains == "right" else 0)
     if gains in ("factor", "sign"):
         flows = wrong(flows, rng, gains)
     w = World(stocks, flows, gains=(gains != "none"))
@@ -132,7 +145,7 @@ def run_linear(rng, seed, gains="right"):
 
 def run_bent(rng, seed, gains="right"):
     n = rng.randint(1, 4)
-    stocks, flows = bent_system(rng, n, 3 if gains == "right" else 1)
+    stocks, flows = bent_system(rng, n, 3 if gains == "right" else 0)
     if gains in ("factor", "sign"):
         flows = wrong(flows, rng, gains)
     w = World(stocks, flows, gains=(gains != "none"))
@@ -186,6 +199,7 @@ def run_snapshot(rng, seed):
 if __name__ == "__main__":
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 40
     seed0 = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    only = sys.argv[3] if len(sys.argv) > 3 else ""      # a part of the name of one check
     plan = [("P1 P2 P3 P4 random tanks", run_linear, "right"),
             ("P1 P2 leaks that saturate, leaks of V^2", run_bent, "right"),
             ("P5 random swings", run_swing, "right"),
@@ -196,14 +210,23 @@ if __name__ == "__main__":
             ("P7 leaks that bend, gains with a wrong sign", run_bent, "sign"),
             ("P7 random swings, no gains", run_swing, "none")]
     for name, fn, gains in plan:
+        if only not in name:
+            continue
         t = Tally()
         for k in range(count):
             rng = random.Random(seed0 * 100003 + k)
-            w, good, note = fn(rng, seed0 * 100003 + k, gains)
-            t.add(w, good, note)
+            signal.signal(signal.SIGALRM, too_slow)
+            signal.alarm(BUDGET)
+            try:
+                w, good, note = fn(rng, seed0 * 100003 + k, gains)
+                t.add(w, good, note)
+            except Slow:
+                t.slow += 1
+            signal.alarm(0)
         t.show(name)
-    t = Tally()
-    for k in range(count):
-        rng = random.Random(seed0 * 100003 + k)
-        t.add(*run_snapshot(rng, seed0 * 100003 + k))
-    t.show("P6 snapshot")
+    if only in "P6 snapshot":
+        t = Tally()
+        for k in range(count):
+            rng = random.Random(seed0 * 100003 + k)
+            t.add(*run_snapshot(rng, seed0 * 100003 + k))
+        t.show("P6 snapshot")

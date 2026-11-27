@@ -188,7 +188,7 @@ class World:
         return [self.tol / 2 * abs(move[i]) + (SLACK + self.on[i]) * s.quantum + h * width[i] for i, s in enumerate(self.stocks)]
 
     # --- one trial ----------------------------------------------------
-    def trial(self, ticks):
+    def trial(self, ticks, plain=False):
         """Finds the state at the end of a step of `ticks`. Returns (rates to move, state at the end,
         half widths), or None if no state holds.
 
@@ -203,7 +203,11 @@ class World:
         fail, and the step shorter. It does not make a flow that the laws do not show.
 
         A fast stock at its balance needs the part e: one quantum of it changes its flows by more
-        than a long step allows."""
+        than a long step allows.
+
+        plain: a trial with no gains at all. step() tries it after a trial with the gains failed. A
+        gain that is too large by a factor K made each step K times shorter than no gain does. With
+        this second trial, wrong gains cost at most what no gains cost."""
         self.trials += 1
         n = len(self.stocks)
         h = F(ticks, SEC)
@@ -211,6 +215,8 @@ class World:
         if self.cache is None:
             self.cache = self.read(self.q)
         r, g, wd = self.cache
+        if plain:
+            g = [{} for _ in g]
         q, vq = list(self.q), v0
         e = [F(0)] * n
         sure = set()
@@ -264,6 +270,8 @@ class World:
                 continue
             vn = self.units(qn)
             rn, gn, wn = self.read(qn)
+            if plain:
+                gn = [{} for _ in gn]
             fn = self.net(rn)
             act = [vn[i] - vq[i] for i in range(n)]
             wide = [max(wd[i], wn[i]) for i in range(n)]
@@ -300,6 +308,8 @@ class World:
         ticks = first = max(1, min(self.h, limit))
         while True:
             got = self.trial(ticks)
+            if got is None and self.gains:
+                got = self.trial(ticks, plain=True)
             worst = self.error(ticks, got) if got is not None else None
             if (got is not None and worst <= 1) or ticks == 1:
                 break
