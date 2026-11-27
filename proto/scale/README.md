@@ -2,6 +2,8 @@
 
 Status: a throwaway experiment for ADR 0028, on branch `implicit-lab`. It is not a part of the runtime.
 
+The patch applies to commit 74e28f5 and to the commits before it. Later commits have the 18-digit parts of ADR 0028, and the limits that the patch changes are gone.
+
 `limits.patch` changes `inner_scale` in `src/front/elab.c`. The three limits of ADR 0018 section 3 then come from the environment:
 
 - `QUAD_PFINEST`: the finest scale of an inner product. The default is -12.

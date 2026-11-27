@@ -8,8 +8,8 @@ The proposed solution has two parts: the new step method (ADR 0027) and 18-digit
 
 | # | Problem | Best guess for the cure | How sure | State |
 |---|---|---|---|---|
-| A | Three inputs with many decimals never finish | ADR 0028. Finer decimals end the stall in a test with fixed limits. | High for the cause. The 18-digit form is not built. | In work (step 1) |
-| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Medium. Not measured. | In work (step 3) |
+| A | Three inputs with many decimals never finish | ADR 0028: the parts of a law have 18 digits. | Measured. | Built on 2026-11-27. The three inputs end at exactly 0. |
+| B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Built on 2026-11-27. The plant is now 3.3 times slower than the rate kernel of before. The rest is in the count of the reads for each step: see the results. |
 | C | Walls and other parts in C are outside the method. This costs the heater, the pipe and the plant most of their steps. | A wall reports its rate to the stepper (ADR 0009 section 9). | Medium to high. Not built. | Open (step 2) |
 | D | Smooth runs take about 1000 steps where the rate kernel takes about 150 | Accept it for now: the runs are more exact. A larger tolerance gives fewer steps. A method of the second order can come later. | High that it is only cost. | Parked |
 | E | The input with two ponds takes 110000 steps, 10 times the expected count | Not known. It needs a look. | Low. | Open |
@@ -17,10 +17,9 @@ The proposed solution has two parts: the new step method (ADR 0027) and 18-digit
 | G | A group of 100 stocks is slow to solve | A sparse solve. | High. Not urgent. | Parked |
 | H | No independent check has attacked the new method | Decided on 2026-11-27: no hunt. Each step gets a test for regressions and for speed. | | Decided |
 
-Two smaller points need no work now:
+One smaller point needs no work now: a stock of whole pieces is at 49 or at 51 around a balance of 50 (`quad-txi`).
 
-- A stock of whole pieces is at 49 or at 51 around a balance of 50 (`quad-txi`).
-- ADR 0027 and ADR 0028 go in together. Finer decimals make the rate kernel very slow on the heater input (1603 steps become 2.3 million).
+A worry that is gone: the experiment with finer fixed limits made the rate kernel very slow on the heater input (1603 steps became 2.3 million). With the real 18-digit parts the heater input keeps its 1603 steps. So ADR 0028 does not need ADR 0027 to go in.
 
 ## The order of the work
 
@@ -39,4 +38,59 @@ The owner asked for steps 1 and 3 on 2026-11-27. Steps 2 and 4 wait.
 
 ## Results
 
-Nothing yet.
+### Steps 1 and 3, 2026-11-27
+
+The code is on branch `implicit-lab`. The base for each comparison is commit 74e28f5.
+
+**What was built**
+
+- The parts of a law have 18 digits and a decimal point that follows the value (ADR 0028 sections 1 to 7). New files: `src/decimal.c`, `include/quad/decimal.h`. The network has a third kind of cell.
+- One division where the cell arithmetic made two or more. The stepper counts digits with one comparison.
+- An epoch runs only the laws that a changed cell can reach.
+- A defect that the build found: an input or a switch that the world refused changed the state hash. It is corrected.
+
+**Regressions**
+
+- 301 tests pass (280 old, 21 new), also with the sanitizers.
+- The speed changes alone change no result: each end value, step count and hash of the 35 cases and of the hunt inputs is the same, with the rate kernel and with the group step. 60 million random cases of the arithmetic give the same bits as the old code.
+- A test build (`QN_CHECK_EPOCH`) runs each epoch in part again as a whole and compares each cell. It finds no difference in the tests, the 35 cases and the hunt inputs.
+- Six tests have new expected values. Each has its reason in the test. Two of them tested a fallback for arithmetic that did not fit: that arithmetic fits now.
+
+**What the 18-digit parts change**
+
+| Input | Group step, before | Group step, now | Rate kernel, before | Rate kernel, now |
+|---|---|---|---|---|
+| `hunt5/sat18.quad` | does not end | ends at 0, never below 0, 3073 steps | ends at 5.5 × 10^-12, below 0 on the way | ends at 0, never below 0 |
+| `hunt5/sat-16.quad` | does not end | ends at 0, never below 0, 2498 steps | ends at 5.4 × 10^-12, below 0 on the way | ends at 0, never below 0 |
+| `hunt5/lin18.quad` | does not end | ends at 0, never below 0, 3938 steps | ends at 8.8 × 10^-11, below 0 on the way | ends at 0, never below 0 |
+| Three drains (`gain/multi3.quad`) | 17922 steps | 1037 steps | 409 steps | 406 steps |
+| A basin in nanolitres (`noise/dose.quad`) | 362 steps | 1268 steps | 110 steps | 112 steps |
+| A slow basin (`noise/through-slow.quad`) | 460 steps | 1071 steps | 237 steps | 236 steps |
+
+- No input has a time-out or a failure. A stock is below zero only in the four inputs whose stocks have a sign.
+- With the rate kernel, 8 balances that ended one quantum off (0.199999999) now end at the exact value (0.2).
+- The two basins need 3 times the steps with the group step, as the experiment said: the step follows the curve to its end.
+- 19 of the 35 cases and 13 of the 25 hunt rows do not change at all. The others change by less than 5 % in their steps.
+
+**Speed: the plant for 10 h**
+
+| | Rate kernel | Group step |
+|---|---|---|
+| Before | 3.66 s | 22.2 s |
+| With the speed changes only | 2.48 s | 10.1 s |
+| With the speed changes and the 18-digit parts | 3.13 s | 12.0 s |
+
+- The division gave the most: 30 % in both modes. The stepper numbers gave 12 % more for the group step.
+- The epochs in part gave less than expected: 27 % fewer law runs with the group step, and 10 % with the rate kernel. In the plant most laws read a stock that moves in each step, so most laws must run again.
+- The 18-digit arithmetic costs 20 % to 26 % against the fixed arithmetic.
+- All 35 cases together run in half the time, in both modes.
+
+**What limits the speed now**
+
+A step of the group step needs about 6 reads of the laws. Two of them are large: the path check stages a range on each stock that moved, and the next read stages the points again. Each of the two runs about 85 % of the laws. The trials between them run about 35 % each. Fewer reads for each step is a change in the stepper, and it is not in steps 1 and 3.
+
+**Open after these steps**
+
+- ADR 0028 differs from the build in three small points. They go into the ADR when the fix ships: a bound that is too large on the inward side becomes the largest number; the number type of the cells is separate from the type of the stepper, because it rounds outward; a condition on an 18-digit part compares the sign of a difference.
+- Two inner cells stay fixed because the rate kernel reads them: the product of a ratio and a rate, and the last sum of the net flow of a stock.
+- `proto/scale/limits.patch` applies only to commits before the 18-digit parts.
