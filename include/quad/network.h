@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "quad/decimal.h"
 #include "quad/quantity.h"
 
 typedef struct QNet QNet;
@@ -121,6 +122,32 @@ QnStatus qn_and(QNet *net, QnCell r, QnCell a, QnCell b);
 QnStatus qn_or(QNet *net, QnCell r, QnCell a, QnCell b);
 QnStatus qn_not(QNet *net, QnCell r, QnCell a);
 
+/* --- floating cells (ADR 0028) ------------------------------------------------------ */
+
+/* A floating cell holds an interval of numbers of 18 digits, each bound with
+ * its own exponent (quad/decimal.h). It is a derived cell: it has no base
+ * value, it takes no stage, and each epoch starts it with no bound. The
+ * type gives its dimension and its kind for the checks of a propagator. The
+ * scale of the type has no meaning for the cell.
+ *
+ * A propagator whose cells are all fixed computes as before. A propagator
+ * with a floating cell takes each fixed cell as an exact number, quanta ×
+ * 10^scale, and computes with numbers of 18 digits. A floating cell gets the
+ * result as it is, and a fixed cell gets it rounded outward to its scale.
+ * For a floating cell, a < b removes one unit of the 18th digit of the bound.
+ * qn_reify_in takes a sign range for a floating cell: each finite bound is
+ * -1, 0 or 1, where -1 is the largest number below 0 and 1 the smallest
+ * number above 0. So `x < 0` is the range up to -1. qn_element and a custom
+ * propagator do not take a floating cell. */
+QnStatus qn_float_cell(QNet *net, const QType *type, QnCell *out);
+bool     qn_is_float(const QNet *net, QnCell c);
+/* The value of a cell as numbers of 18 digits: exact for a fixed cell (a
+ * bound of 19 digits rounds outward). Top for a set cell. */
+QDecIv   qn_get_dec(const QNet *net, QnCell c);
+/* Narrows a floating cell to its meet with v, with no rounding. A fixed cell
+ * gets v rounded outward to its scale. Otherwise as qn_tell. */
+QnStatus qn_tell_dec(QNet *net, QnCell c, QDecIv v);
+
 /* --- groups ------------------------------------------------------------------ */
 
 /* A group of propagators can be disabled, for example the propagators of an
@@ -138,6 +165,7 @@ bool     qn_group_enabled(const QNet *net, QnGroup g);
 /* --- inside an epoch (monotonic) ------------------------------------------ */
 
 size_t       qn_ncells(const QNet *net);
+/* For a floating cell: the value rounded outward to the scale of its type */
 QInterval    qn_get(const QNet *net, QnCell c);
 QInterval    qn_base(const QNet *net, QnCell c);
 const QType *qn_type(const QNet *net, QnCell c);
