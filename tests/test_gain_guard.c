@@ -411,10 +411,11 @@ static char *read_file(const char *path)
     return s;
 }
 
-/* The arithmetic of a gain does not fit: the change of the rate has the
- * scale 120, and the quotient by a time in 10^-9 s needs the scale 129. The
- * pass gives "unknown" (G_FAIL). It cannot tell what the rate follows, so the
- * flow is watched, and it has no gain. */
+/* The arithmetic of a gain did not fit: the change of the rate had the
+ * scale 120, and the quotient by a time in 10^-9 s needed the scale 129. The
+ * pass gave "unknown" (G_FAIL), so the flow was watched, and it had no gain.
+ * An inner value of the gain has 18 digits now (ADR 0028), so the arithmetic
+ * fits, and the flow has its gain: k^2 / empties, which is 0. */
 void test_gain_unknown_makes_a_flow_watched(void)
 {
     QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
@@ -428,7 +429,7 @@ void test_gain_unknown_makes_a_flow_watched(void)
                       "tank: #Tank & { volume: 0m^3, empties: 100s, k: 0 }\n");
     if (!ir) return;
     const QiTransfer *leak = transfer(ir, "leak");
-    CHECK(leak && leak->watched && leak->gain[0] == QI_NONE);
+    CHECK(leak && !leak->watched && leak->gain[0] != QI_NONE);
     qi_free(ir);
 }
 

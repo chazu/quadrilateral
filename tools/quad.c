@@ -90,6 +90,10 @@ static void format_value(const QIr *ir, QWorld *w, const QiCell *c, char *out, s
             if (mask >> a & 1) n += (size_t) snprintf(out + n, len - n, "%s%s", n ? " | " : "", en->atoms[a]);
         return;
     }
+    if (c->domain == QI_FLOAT) {
+        qd_format_interval(qw_get_dec(w, c->path), out, len);    /* a value of 18 digits (ADR 0028) */
+        return;
+    }
     qi_format_interval(qw_get(w, c->path), ir->kinds[c->kind].scale, out, len);
 }
 

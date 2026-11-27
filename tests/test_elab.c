@@ -563,7 +563,7 @@ void test_elab_expressions(void)
             HAS(text, "kind dim[m^2 kg s^-3]@-3: m^2 kg s^-3, scale -3, anonymous\n");
             HAS(text, "phenomenon wall: #Wall\n"
                       "  cell wall.conductance: %conductance = 20\n"
-                      "  inner wall.laws.first.1: %temperature = any\n"
+                      "  inner wall.laws.first.1: dim[K], 18 digits = any\n"
                       "  cell wall.power: dim[m^2 kg s^-3]@-3 = any\n"
                       "  port cold: #ThermalPort, connected to roomB.west\n"
                       "  port hot: #ThermalPort, connected to roomA.west\n"
@@ -576,7 +576,9 @@ void test_elab_expressions(void)
             QWorld *w = build(ir, 1);
             if (w) {
                 OK(qw_run(w, 0));
-                CHECK_I64(qw_get(w, "wall.laws.first.1").lo, 10000000);     /* 10 K */
+                /* the inner difference has 18 digits (ADR 0028): exactly 10 K */
+                QDecIv diff = qw_get_dec(w, "wall.laws.first.1");
+                CHECK(qd_cmp(diff.lo, qd_make(10, 0, 0)) == 0 && qd_cmp(diff.hi, qd_make(10, 0, 0)) == 0);
                 CHECK_I64(qw_get(w, "wall.power").lo, 200000);              /* 20 W/K × 10 K = 200 W, in mW */
                 CHECK_I64(qw_get(w, "wall.power").hi, 200000);
             }
@@ -674,10 +676,12 @@ void test_elab_expressions(void)
     }
     qi_free(ir);
 
-    /* The scale of an inner value has limits (ADR 0018 section 3). A long
-     * product keeps its range: the radiated power is sigma × area × T^4, and
-     * the exact scale of T^4 would hold no value. An inner quotient keeps
-     * its digits: the exact scale of energy / capacity is whole kelvin. */
+    /* An inner value has 18 digits, and its scale follows its value (ADR
+     * 0028). A long product keeps its range: the radiated power is sigma ×
+     * area × T^4, and the exact scale of T^4 would hold no value. An inner
+     * quotient keeps its digits: the exact scale of energy / capacity is
+     * whole kelvin. Acceptance test 3: the power is a point, as with the
+     * limits of ADR 0018. */
     for (int fine = 0; fine < 2; fine++) {
         snprintf(src, sizeof src,
                  "%%area: { dimension: \"m^2\" }\n%%power: { dimension: \"W\" }\n%%heat: { dimension: \"J\" }\n"
@@ -712,8 +716,8 @@ void test_elab_expressions(void)
     qi_free(ir);
 
     /* An inner sum or difference of a conserved kind is a derived cell, and
-     * not a stock (quad-ma2). It has an anonymous kind with the dimension and
-     * the scale of the kind. Before, the compile passed and the world refused
+     * not a stock (quad-ma2). It has the anonymous kind of 18 digits of its
+     * dimension (ADR 0028). Before, the compile passed and the world refused
      * the cell: "a stock is state, so it cannot be derived". */
     ir = compile("#Pair: #Phenomenon & { a: %energy, b: %energy, part: %ratio, spare: %ratio,\n"
                  "  share: .part == .a / (.a + .b), rest: .spare == (.b - .a) / .b }\n"
@@ -722,9 +726,9 @@ void test_elab_expressions(void)
     if (ir) {
         char *text = qi_text(ir);
         HAS(text, "kind %energy: m^2 kg s^-2, scale -3, conserved\n");
-        HAS(text, "kind dim[m^2 kg s^-2]@-3: m^2 kg s^-2, scale -3, anonymous\n");
+        HAS(text, "kind dim[m^2 kg s^-2], 18 digits: m^2 kg s^-2, 18 digits, anonymous\n");
         HAS(text, "  stock pair.a: %energy = 30\n  stock pair.b: %energy = 70\n");
-        HAS(text, "  inner pair.rest.1: dim[m^2 kg s^-2]@-3 = any\n  inner pair.share.1: dim[m^2 kg s^-2]@-3 = any\n");
+        HAS(text, "  inner pair.rest.1: dim[m^2 kg s^-2], 18 digits = any\n  inner pair.share.1: dim[m^2 kg s^-2], 18 digits = any\n");
         free(text);
         w = build(ir, 1);
         if (w) {
@@ -733,8 +737,10 @@ void test_elab_expressions(void)
             CHECK_I64(qw_get(w, "pair.part").hi, 300000000);
             CHECK(qw_get(w, "pair.spare").lo <= 571428571 && qw_get(w, "pair.spare").hi >= 571428572);   /* 40 / 70 */
             CHECK(qw_get(w, "pair.spare").hi - qw_get(w, "pair.spare").lo <= 2);
-            CHECK_I64(qw_get(w, "pair.share.1").lo, 100000);                  /* 100 J, in mJ */
-            CHECK_I64(qw_get(w, "pair.rest.1").lo, 40000);
+            QDecIv share = qw_get_dec(w, "pair.share.1"), rest = qw_get_dec(w, "pair.rest.1");
+            CHECK(qd_cmp(share.lo, qd_make(100, 0, 0)) == 0 && qd_cmp(share.hi, share.lo) == 0);   /* 100 J */
+            CHECK(qd_cmp(rest.lo, qd_make(40, 0, 0)) == 0 && qd_cmp(rest.hi, rest.lo) == 0);
+            CHECK_I64(qw_get(w, "pair.share.1").lo, 100);                     /* qw_get: rounded outward to whole units */
         }
         qw_free(w);
     }

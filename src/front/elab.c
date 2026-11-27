@@ -469,7 +469,7 @@ static uint32_t use_kind(Elab *e, uint32_t kindix)
         if (!e->kinds.v[i].anonymous && !strcmp(e->kinds.v[i].name, k->name)) return (uint32_t) i;
     Buf dim = { 0 };
     qf_dim_format(e->f, &dim, &e->f->dims.v[k->dimix].dim);
-    QiKind qk = { keep(e, k->name), keep(e, dim.s), k->scale, k->conserved, k->rounding, false };
+    QiKind qk = { keep(e, k->name), keep(e, dim.s), k->scale, k->conserved, k->rounding, false, false };
     qf_buf_free(&dim);
     VEC_PUSH(e->kinds, qk);
     return (uint32_t) e->kinds.n - 1;
@@ -485,7 +485,27 @@ static uint32_t use_anonymous(Elab *e, const QDim *dim, int8_t scale)
     for (size_t i = 0; i < e->kinds.n && at == QI_NONE; i++)
         if (e->kinds.v[i].anonymous && !strcmp(e->kinds.v[i].name, name.s)) at = (uint32_t) i;
     if (at == QI_NONE) {
-        QiKind qk = { keep(e, name.s), keep(e, d.s), scale, false, Q_ROUND_HALF_EVEN, true };
+        QiKind qk = { keep(e, name.s), keep(e, d.s), scale, false, Q_ROUND_HALF_EVEN, true, false };
+        VEC_PUSH(e->kinds, qk);
+        at = (uint32_t) e->kinds.n - 1;
+    }
+    qf_buf_free(&d);
+    qf_buf_free(&name);
+    return at;
+}
+
+/* The anonymous kind of 18 digits for a dimension: the kind of a floating
+ * cell (ADR 0028). */
+static uint32_t use_float(Elab *e, const QDim *dim)
+{
+    Buf d = { 0 }, name = { 0 };
+    qf_dim_format(e->f, &d, dim);
+    qf_buf_printf(&name, "dim[%s], 18 digits", d.s);
+    uint32_t at = QI_NONE;
+    for (size_t i = 0; i < e->kinds.n && at == QI_NONE; i++)
+        if (e->kinds.v[i].floating && !strcmp(e->kinds.v[i].name, name.s)) at = (uint32_t) i;
+    if (at == QI_NONE) {
+        QiKind qk = { keep(e, name.s), keep(e, d.s), 0, false, Q_ROUND_HALF_EVEN, true, true };
         VEC_PUSH(e->kinds, qk);
         at = (uint32_t) e->kinds.n - 1;
     }
@@ -1197,6 +1217,28 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
     return (uint32_t) e->cells.n - 1;
 }
 
+/* An inner value of 18 digits: the value of an inner operation of a law
+ * (ADR 0028). Its scale follows its value, so the type has no scale: the
+ * scale of qt is 0. The type keeps the kind of the operands of a sum for the
+ * checks of the front end, and the cell gets the anonymous kind of 18
+ * digits of its dimension. */
+static uint32_t inner_float(Law *l, const QType *qt)
+{
+    Elab *e = l->e;
+    Sym path = inner_path(l);
+    if (!path) return QI_NONE;
+    QType t = *qt;
+    t.scale = 0;
+    QiCell c = { keep(e, path), l->phen, l->own, QI_FLOAT, use_float(e, &t.dim), qi_top(), 0, false, true, true, { Q_NINF, Q_INF } };
+    VEC_PUSH(e->cells, c);
+    VEC_PUSH(e->ctypes, t);
+    VEC_PUSH(e->start, qi_top());
+    u64map_put(&e->paths, (uint64_t) (uintptr_t) path, e->cells.n);
+    return (uint32_t) e->cells.n - 1;
+}
+
+static bool is_float(const Elab *e, uint32_t c) { return c != QI_NONE && e->cells.v[c].domain == QI_FLOAT; }
+
 /* A set cell with the path `path`: the cell of a condition, or an inner
  * value with atoms (ADR 0022 section 3). The laws give its value in each
  * epoch. */
@@ -1267,19 +1309,13 @@ static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t m
 
 static uint32_t cell_of(Law *l, const X *x);
 
-/* The limits of the scale of an inner value: at most 12 decimals, and for a
- * quotient at least 6 decimals more than the default scale of its dimension. */
-#define DERIVED_FINEST (-12)
-#define DERIVED_DIGITS 6
-
-static void inner_scale(Elab *e, QiOp op, QType *t)
+/* The type of the value of a op b, for a new inner value: the dimension,
+ * and for a sum the kind of its operands. The scale has no meaning (see
+ * inner_float), so the scales of the operands do not count. */
+static QStatus inner_type(QiOp op, QType ta, QType tb, QType *t)
 {
-    if (op == QI_PRODUCT && t->scale < DERIVED_FINEST) t->scale = DERIVED_FINEST;
-    if (op == QI_QUOTIENT) {
-        int fine = qdim_default_scale(&t->dim, e->f->tick_scale) - DERIVED_DIGITS;
-        if (t->scale > fine) t->scale = (int8_t) fine;
-        if (t->scale < DERIVED_FINEST) t->scale = DERIVED_FINEST;
-    }
+    ta.scale = tb.scale = 0;
+    return op == QI_PRODUCT ? qtype_mul(&ta, &tb, t) : op == QI_QUOTIENT ? qtype_div(&ta, &tb, t) : qtype_sum(&ta, &tb, t);
 }
 
 /* z = a op b for an expression. z is the cell of the result, or QI_NONE:
@@ -1296,15 +1332,13 @@ static uint32_t lower_arith(Law *l, const X *x, uint32_t z)
     QStatus why = Q_OK;
     if (z == QI_NONE) {
         QType t;
-        why = op == QI_PRODUCT ? qtype_mul(&ta, &tb, &t) : op == QI_QUOTIENT ? qtype_div(&ta, &tb, &t) : qtype_sum(&ta, &tb, &t);
+        why = inner_type(op, ta, tb, &t);
         if (why) { misfit(l, why, QI_NONE, a, b); return QI_NONE; }
-        /* The scale of an inner product or quotient (ADR 0018 section 3). The
-         * exact scale of a product is the sum of the scales, and a long
-         * product gets a scale so fine that no value fits. The exact scale of
-         * a quotient is the difference, which can be coarse. So the scale has
-         * limits, and the propagator rounds outward. */
-        inner_scale(e, op, &t);
-        z = inner(l, &t, qi_top());
+        /* The value of an inner operation has 18 digits, and its scale
+         * follows its value (ADR 0028). A fixed scale cannot serve each
+         * size: a long product needs a scale so fine that no value fits, and
+         * a small value rounds to nothing in a coarse scale (ADR 0018). */
+        z = inner_float(l, &t);
         if (z == QI_NONE) return QI_NONE;
     } else {
         QType tz = e->ctypes.v[z];
@@ -2071,10 +2105,10 @@ static uint32_t sum_cells(Law *l, QiOp op, uint32_t a, uint32_t b)
 {
     Elab *e = l->e;
     QType ta = e->ctypes.v[a], tb = e->ctypes.v[b], t;
-    QStatus why = qtype_sum(&ta, &tb, &t);
+    QStatus why = inner_type(QI_SUM, ta, tb, &t);
     if (why) { misfit(l, why, QI_NONE, a, b); return QI_NONE; }
     t.kind = 0;                                      /* not state */
-    uint32_t z = inner(l, &t, qi_top());
+    uint32_t z = inner_float(l, &t);
     if (z == QI_NONE) return QI_NONE;
     if (!fits(&t, &ta, &tb, op, &why)) { misfit(l, why, z, a, b); return QI_NONE; }
     emit(l, op, z, a, b);
@@ -2180,7 +2214,8 @@ static uint32_t truth_compare(Law *l, const X *x, uint32_t z)
     }
     int64_t lo = 0, hi = 0;
     if (bad) {
-    } else if (live == 2 && num && ref && num->coef == -ref->coef && (ref->coef == 1 || ref->coef == -1)) {
+    } else if (live == 2 && num && ref && num->coef == -ref->coef && (ref->coef == 1 || ref->coef == -1) && !is_float(e, ref->cell)) {
+        /* (a floating cell has no quanta: it compares through the difference below) */
         /* cell op number: a range of the cell. With the cell on the right, the order turns */
         int o = ref->coef > 0 ? op : op == '<' ? '>' : op == '>' ? '<' : op == 'l' ? 'g' : op == 'g' ? 'l' : op;
         if (!literal_quanta(e, &num->x->u.num, ref->cell, &lo, &hi, why, sizeof why)) {
@@ -2623,7 +2658,8 @@ static void phen_maps(Elab *e, uint32_t phen)
  * the size of the stock at the start and one unit more, as a power of ten.
  * The change of a cell c is rel(c) = S × dc/ds: the change of c for a change
  * of s by S. rel(c) has the dimension of c and about its size, so the scales
- * of an inner value fit (ADR 0018 section 3). rel(s) is S. The gain of a
+ * of an inner value fitted the limits of ADR 0018 section 3. An inner value
+ * has 18 digits now (ADR 0028), and the form stays. rel(s) is S. The gain of a
  * flow on the stock i for the stock j is then rel_j(rate) / S_i, in 1/s.
  * For i = j the size is not in the result. The rules are those of a
  * derivative, because rel is a derivative times one factor:
@@ -2679,11 +2715,10 @@ static uint32_t gain_arith(Gain *g, QiOp op, uint32_t a, uint32_t b)
     Elab *e = g->e;
     QType ta = e->ctypes.v[a], tb = e->ctypes.v[b], xa = ta, xb = tb, t;
     xa.kind = xb.kind = 0;
-    QStatus why = op == QI_PRODUCT ? qtype_mul(&xa, &xb, &t) : op == QI_QUOTIENT ? qtype_div(&xa, &xb, &t) : qtype_sum(&xa, &xb, &t);
+    QStatus why = inner_type(op, xa, xb, &t);
     if (why) return QI_NONE;
-    inner_scale(e, op, &t);
     if (!fits(&t, &ta, &tb, op, &why)) return QI_NONE;
-    uint32_t z = inner(&g->l, &t, qi_top());
+    uint32_t z = inner_float(&g->l, &t);
     if (z != QI_NONE) emit_one_way(&g->l, op, z, a, b);
     return z;
 }
@@ -2793,6 +2828,19 @@ static void gain_start_scales(Elab *e, const GScales *list)
         QType *qt = &e->ctypes.v[gs->gain];
         qt->scale = gain_scale(gs->sj, gs->si);
         QInterval v = ran ? qn_get(net, id[gs->rel]) : qi_top();
+        if (ran && is_float(e, gs->rel)) {
+            /* the place of the first digit of a number of 18 digits is its exponent plus 17 */
+            const QDecIv d = qn_get_dec(net, id[gs->rel]);
+            if (!qd_is_inf(d.lo) && !qd_is_inf(d.hi) && (d.lo.m || d.hi.m)) {
+                const QDec alo = { d.lo.m < 0 ? -d.lo.m : d.lo.m, d.lo.e }, ahi = { d.hi.m < 0 ? -d.hi.m : d.hi.m, d.hi.e };
+                const QDec big = qd_cmp(alo, ahi) > 0 ? alo : ahi;       /* the bound with the larger size */
+                int lg = big.e + 17;
+                for (int64_t si = gs->si; si > 1; si /= 10) lg--;
+                int scale = lg - (GAIN_DIGITS - 1);
+                qt->scale = (int8_t) (scale < -100 ? -100 : scale > 100 ? 100 : scale);
+            }
+            v = qi_top();
+        }
         if (v.lo != Q_NINF && v.hi != Q_INF) {
             uint64_t lo = v.lo < 0 ? 0 - (uint64_t) v.lo : (uint64_t) v.lo, hi = v.hi < 0 ? 0 - (uint64_t) v.hi : (uint64_t) v.hi;
             uint64_t a = lo > hi ? lo : hi;
@@ -3592,6 +3640,9 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
                 }
             }
         }
+    /* The kernel reads the net flow, so it has a fixed scale (see net_start_scales). The sums and the
+     * products before it are inner values of 18 digits. */
+    if (sum.k == G_CELL && is_float(e, sum.cell)) e->cells.v[sum.cell].domain = QI_INTERVAL;
     if (sum.k == G_CELL && rec.made.n) VEC_PUSH(*nets, rec);
     else {
         VEC_FREE(rec.terms);
@@ -3600,8 +3651,10 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
     return sum.k == G_CELL ? sum.cell : QI_NONE;
 }
 
-/* The scale of each net flow (quad-4tl). A sum of cells takes the finest
- * scale of its terms. A tap of the scale -18 and a drain of 10 m^3/s then
+/* The scale of each net flow (quad-4tl). The kernel reads the net flow, so
+ * it has a fixed scale. The sums and the products before it have 18 digits
+ * (ADR 0028), and they need no scale. Before that, a sum of cells took the
+ * finest scale of its terms. A tap of the scale -18 and a drain of 10 m^3/s then
  * made a sum that does not fit: 10^19 quanta. The sum had no bound, and the
  * size rule gave no limit. So the pass runs the laws with the values of the
  * world at the start, as for a gain (see gain_start_scales). The scale of a
@@ -3646,6 +3699,7 @@ static void net_start_scales(Elab *e, const GNets *list)
         if (scale < fine) scale = fine;
         if (scale > coarse) scale = coarse;
         for (size_t m = 0; m < nf->made.n; m++) {
+            if (is_float(e, nf->made.v[m])) continue;              /* a value of 18 digits has no scale */
             QType *qt = &e->ctypes.v[nf->made.v[m]];
             qt->scale = (int8_t) (scale < -100 ? -100 : scale > 100 ? 100 : scale);
             e->cells.v[nf->made.v[m]].kind = use_qtype(e, qt);
@@ -4331,6 +4385,15 @@ static void put_value(Elab *e, Buf *b, uint32_t cell, QInterval v)
     qf_buf_printf(b, "%s%s%s", text, *unit ? " " : "", unit);
 }
 
+static void put_dec(Elab *e, Buf *b, uint32_t cell, QDecIv v)
+{
+    const QiKind *k = &e->kinds.v[e->cells.v[cell].kind];
+    char text[160];
+    qd_format_interval(v, text, sizeof text);
+    const char *unit = qi_unit(k->dimension);
+    qf_buf_printf(b, "%s%s%s", text, *unit ? " " : "", unit);
+}
+
 static void put_atoms(Elab *e, Buf *b, uint32_t cell, uint64_t mask)
 {
     const QiEnum *en = &e->enums.v[e->cells.v[cell].kind];
@@ -4354,10 +4417,10 @@ static QNet *law_net(Elab *e, const QInterval *values, QnCell *id, uint32_t *whi
     bool ok = net != NULL;
     size_t added = 0;
     for (size_t i = 0; ok && i < e->cells.n; i++)
-        ok = (e->cells.v[i].domain == QI_INTERVAL
-                  ? qn_cell(net, &e->ctypes.v[i], values[i], &id[i])
-                  : qn_set_cell(net, e->cells.v[i].kind + 1, e->enums.v[e->cells.v[i].kind].natoms, e->cells.v[i].mask, &id[i])) ==
-             QN_OK;
+        ok = (e->cells.v[i].domain == QI_INTERVAL ? qn_cell(net, &e->ctypes.v[i], values[i], &id[i])
+              : e->cells.v[i].domain == QI_FLOAT  ? qn_float_cell(net, &e->ctypes.v[i], &id[i])
+                                                  : qn_set_cell(net, e->cells.v[i].kind + 1, e->enums.v[e->cells.v[i].kind].natoms,
+                                                                e->cells.v[i].mask, &id[i])) == QN_OK;
     for (size_t i = 0; i < e->props.n; i++) which[i] = QI_NONE;
     for (size_t i = 0; ok && i < e->props.n; i++) {
         const QiProp *p = &e->props.v[i];
@@ -4388,6 +4451,7 @@ static bool settle(Elab *e, QNet *net, const QnCell *id, const uint32_t *which)
             if (vals.len) qf_buf_puts(&vals, ", ");
             qf_buf_printf(&vals, "%s = ", e->cells.v[p->cell[k]].inner ? "an inner value" : e->cells.v[p->cell[k]].path);
             if (e->cells.v[p->cell[k]].domain == QI_SET) put_atoms(e, &vals, p->cell[k], qn_get_set(net, id[p->cell[k]]));
+            else if (is_float(e, p->cell[k])) put_dec(e, &vals, p->cell[k], qn_get_dec(net, id[p->cell[k]]));
             else put_value(e, &vals, p->cell[k], qn_get(net, id[p->cell[k]]));
         }
         err(e, inst_loc(&f->insts.v[e->insts.v[p->phen]]), "the values of %s at the start contradict the law %s: %s (%s)",

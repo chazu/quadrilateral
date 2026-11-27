@@ -186,11 +186,11 @@ void test_loop_range_of_the_largest_ratios(void)
     }
 }
 
-/* A gain that still has no bound. With a of 1.5 × 10^17 m^3 and k in
- * 10^-5 per second, the change k S_a = 10^14 m^3/s of the rate does not fit
- * its inner value, so the gain on b for a has no bound. The loop keeps the
- * limit of its other gains: the drain still has steps of 5 ms. The kernel of
- * the pipe watches the pipe while that gain has no bound. */
+/* With a of 1.5 × 10^17 m^3 and k in 10^-5 per second, the change k S_a =
+ * 10^14 m^3/s of the rate did not fit its inner value of a fixed scale, so
+ * the gain on b for a had no bound. An inner value has 18 digits now (ADR
+ * 0028), and the gain has a bound: k S_a / S_b = 10^13 per second. The
+ * drain still has steps of 5 ms. */
 void test_loop_range_gain_with_no_bound(void)
 {
     char *content = pond("150000000000000000m^3", "1m^3", 0, -5);
@@ -201,7 +201,8 @@ void test_loop_range_gain_with_no_bound(void)
     if (w) {
         OK(qw_run(w, 0));
         QInterval g = qw_get(w, "ab.move.gain.sink_1");
-        CHECK(g.hi == Q_INF);
+        CHECK(g.lo != Q_NINF && g.hi != Q_INF);
+        CHECK(near(value(ir, w, "ab.move.gain.sink_1"), 1e13, 1e-9));
         QInterval leak = qw_get(w, "d.leak.gain.source");
         CHECK(leak.lo != Q_NINF && leak.hi != Q_INF);
         qw_free(w);

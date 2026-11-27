@@ -11,7 +11,8 @@
 
 #define NO_MODEL (-1)
 
-typedef struct { char *name; QType type; bool conserved; char **atoms; unsigned natoms; } Kind;   /* natoms 0: a quantity */
+/* natoms 0: a quantity. floating: the kind of a floating cell, with 18 digits and no scale (ADR 0028) */
+typedef struct { char *name; QType type; bool conserved; char **atoms; unsigned natoms; bool floating; } Kind;
 typedef struct {
     char     *path;
     uint64_t  hash;        /* of the path, for qw_hash */
@@ -682,6 +683,7 @@ QwStatus qw_kind(QWorld *w, const char *name, const char *dim, int scale, bool c
     k->conserved = conserved;
     k->atoms = NULL;
     k->natoms = 0;
+    k->floating = false;
     *out = (QwKind) w->nkinds++;
     return QW_OK;
 }
@@ -693,7 +695,7 @@ QwStatus qw_anonymous_kind(QWorld *w, const char *dim, int scale, QwKind *out)
     if (scale < INT8_MIN || scale > INT8_MAX) return fail(w, QW_ETYPE, "anonymous kind of '%s': scale out of range", dim);
     for (size_t i = 0; i < w->nkinds; i++) {
         const Kind *k = &w->kinds[i];
-        if (!k->natoms && k->type.kind == 0 && k->type.scale == scale && qdim_eq(&k->type.dim, &d)) {
+        if (!k->natoms && !k->floating && k->type.kind == 0 && k->type.scale == scale && qdim_eq(&k->type.dim, &d)) {
             *out = (QwKind) i;
             return QW_OK;
         }
@@ -705,6 +707,27 @@ QwStatus qw_anonymous_kind(QWorld *w, const char *dim, int scale, QwKind *out)
     snprintf(name, sizeof name, "anonymous %s, scale %d", dim[0] ? dim : "1", scale);
     if (!(k->name = dupstr(name))) return QW_ENOMEM;
     k->type = qtype_make(0, d, (int8_t) scale);
+    *out = (QwKind) w->nkinds++;
+    return QW_OK;
+}
+
+QwStatus qw_float_kind(QWorld *w, const char *dim, QwKind *out)
+{
+    QDim d;
+    if (parse_dim(w, dim, &d) != Q_OK) return fail(w, QW_ETYPE, "anonymous kind of 18 digits: cannot read dimension '%s'", dim);
+    for (size_t i = 0; i < w->nkinds; i++)
+        if (w->kinds[i].floating && qdim_eq(&w->kinds[i].type.dim, &d)) {
+            *out = (QwKind) i;
+            return QW_OK;
+        }
+    if (!grow((void **) &w->kinds, &w->capkinds, w->nkinds + 1, sizeof *w->kinds)) return QW_ENOMEM;
+    Kind *k = &w->kinds[w->nkinds];
+    memset(k, 0, sizeof *k);
+    char name[160];
+    snprintf(name, sizeof name, "anonymous %s, 18 digits", dim[0] ? dim : "1");
+    if (!(k->name = dupstr(name))) return QW_ENOMEM;
+    k->type = qtype_make(0, d, 0);
+    k->floating = true;
     *out = (QwKind) w->nkinds++;
     return QW_OK;
 }
@@ -863,7 +886,7 @@ QwStatus qw_find(const QWorld *w, const char *path, QnCell *out)
 const char *qw_cell_path(const QWorld *w, QnCell c) { return c < w->ncells ? w->cells[c].path : "?"; }
 
 static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, QInterval base, uint64_t mask,
-                         bool host_only, QnCell *out)
+                         bool host_only, bool derived, QnCell *out)
 {
     const char *dot = strchr(path, '.');
     QwPhen owner;
@@ -883,6 +906,8 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
     if (is_set != (k->natoms > 0))
         return fail(w, QW_ETYPE, "cell '%s': kind '%s' %s", path, k->name,
                     is_set ? "is not an enumeration" : "is an enumeration; use qw_set_cell");
+    if (k->floating && (!derived || base.lo != Q_NINF || base.hi != Q_INF))
+        return fail(w, QW_ETYPE, "cell '%s': a cell of the kind '%s' is derived, and its base is the whole range", path, k->name);
     if (k->conserved && (!qi_is_point(base) || base.lo == Q_NINF || base.hi == Q_INF))
         return fail(w, QW_ESTOCK, "stock '%s' needs an exact value", path);
     if (k->conserved && model != NO_MODEL && model != p->active && base.lo != 0)
@@ -902,7 +927,9 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
         w->capstage = c1;
     }
     QnCell c;
-    QnStatus s = is_set ? qn_set_cell(w->net, k->type.kind, k->natoms, mask, &c) : qn_cell(w->net, &k->type, base, &c);
+    QnStatus s = is_set       ? qn_set_cell(w->net, k->type.kind, k->natoms, mask, &c)
+                 : k->floating ? qn_float_cell(w->net, &k->type, &c)
+                               : qn_cell(w->net, &k->type, base, &c);
     if (s == QN_EVALUE) return fail(w, QW_ETYPE, "cell '%s': invalid value", path);
     if (s) return fail(w, QW_ENOMEM, "cell '%s': %s", path, qn_status_str(s));
     CellInfo *ci = &w->cells[w->ncells];
@@ -913,7 +940,7 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
     ci->model = model;
     ci->init = qn_base(w->net, c);
     ci->host_only = host_only;
-    ci->derived = false;
+    ci->derived = derived;
     p->cells[p->ncells++] = c;
     w->delta[c] = w->wval[c] = 0;
     w->written[c] = false;
@@ -925,7 +952,7 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
 
 QwStatus qw_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out)
 {
-    return add_cell(w, path, kind, false, base, 0, false, out);
+    return add_cell(w, path, kind, false, base, 0, false, false, out);
 }
 
 QwStatus qw_derived_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out)
@@ -933,24 +960,22 @@ QwStatus qw_derived_cell(QWorld *w, const char *path, QwKind kind, QInterval bas
     if (kind < w->nkinds && w->kinds[kind].conserved)
         return fail(w, QW_ESTOCK, "derived cell '%s': a stock is state, so it cannot be derived", path);
     QnCell c;
-    QwStatus s = add_cell(w, path, kind, false, base, 0, false, &c);
+    QwStatus s = add_cell(w, path, kind, false, base, 0, false, true, &c);
     if (s) return s;
-    w->cells[c].derived = true;
     if (out) *out = c;
     return QW_OK;
 }
 
 QwStatus qw_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, QnCell *out)
 {
-    return add_cell(w, path, kind, true, qi_top(), base, false, out);
+    return add_cell(w, path, kind, true, qi_top(), base, false, false, out);
 }
 
 QwStatus qw_derived_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, QnCell *out)
 {
     QnCell c;
-    QwStatus s = add_cell(w, path, kind, true, qi_top(), base, false, &c);
+    QwStatus s = add_cell(w, path, kind, true, qi_top(), base, false, true, &c);
     if (s) return s;
-    w->cells[c].derived = true;
     if (out) *out = c;
     return QW_OK;
 }
@@ -1147,6 +1172,11 @@ static QwStatus bind_kernel(QWorld *w, QwPhen pid, int m, const QkKernel *k, con
         if (!qdim_eq(&d, &kind->type.dim)) {
             st = fail(w, QW_ETYPE, "%s: slot '%s' has dimension '%s', but '%s' is a %s", pn, s->name, s->dimension,
                       path, kind->name);
+            goto out;
+        }
+        if (kind->floating) {
+            st = fail(w, QW_ETYPE, "%s: slot '%s' of kernel '%s' binds to '%s', which has 18 digits and no scale: a kernel "
+                      "reads a cell of a fixed scale", pn, s->name, k->name, path);
             goto out;
         }
         if (!qi_valid(s->valid)) {
@@ -1578,6 +1608,11 @@ QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGai
             if (g->model < 0) return fail(w, QW_ENAME, "the flow %zu of the group: no model '%s'", k, f->model);
             g->f.model = dupstr(f->model);
         }
+        const QnCell read[3] = { f->rate, f->tolerance, f->ratio };
+        for (int r = 0; r < 3; r++)
+            if (read[r] != QW_NO_CELL && qn_is_float(w->net, read[r]))
+                return fail(w, QW_ETYPE, "the flow %zu of the group reads '%s', which has 18 digits: the step reads a cell of "
+                            "a fixed scale", k, w->cells[read[r]].path);
         g->src = group_stock(w, f->from, true);
         g->dst = group_stock(w, f->to, true);
         g->rscale = qn_type(w->net, f->rate)->scale;
@@ -2075,7 +2110,7 @@ QwStatus qw_instance(QWorld *w, const char *key, QwPhen *out)
     if (qn_new_group(w->net, false, &p->group) != QN_OK) return QW_ENOMEM;
     char path[300];
     snprintf(path, sizeof path, "%s.alive", key);
-    if ((st = add_cell(w, path, w->boolean, true, qi_top(), 1, true, &p->alive_cell))) return st;
+    if ((st = add_cell(w, path, w->boolean, true, qi_top(), 1, true, false, &p->alive_cell))) return st;
     *out = pid;
     return QW_OK;
 }
@@ -2884,6 +2919,16 @@ uint64_t qw_get_set(const QWorld *w, const char *path)
     QnCell c;
     if (qw_find(w, resolved, &c) != QW_OK) return 0;
     return qn_get_set(w->net, c);
+}
+
+QDecIv qw_get_dec(const QWorld *w, const char *path)
+{
+    char resolved[512];
+    bool via = false;
+    resolve_ports(w, path, resolved, sizeof resolved, &via);
+    QnCell c;
+    if (qw_find(w, resolved, &c) != QW_OK) return qd_top();
+    return qn_get_dec(w->net, c);
 }
 
 QInterval qw_get(const QWorld *w, const char *path)

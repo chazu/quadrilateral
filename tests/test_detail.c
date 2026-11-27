@@ -1724,7 +1724,8 @@ void test_truth_when(void)
         /* the port of the active model gives a copy, and the comparison is a range of a difference */
         HAS(text, "  propagator P8, in an epoch, in the model roomB.coarse: roomB.refine.when.1 = roomB.coarse.temperature\n");
         HAS(text, "  propagator P11, in an epoch: roomB.refine.when.4 = roomB.refine.when.1 - roomB.refine.when.3\n");
-        HAS(text, "  propagator P12, in an epoch: roomB.refine.when.5 <=> roomB.refine.when.4 is >= 0.000001\n");
+        /* the difference has 18 digits (ADR 0028), and the condition compares its bound with 0 exactly */
+        HAS(text, "  propagator P12, in an epoch: roomB.refine.when.5 <=> roomB.refine.when.4 is > 0\n");
         HAS(text, "  propagator P13, in an epoch: roomB.refine.when <=> roomB.visible || roomB.refine.when.5\n"
                   "    law roomB.refine.when: .visible || (.west.temperature > (.limit + 1K))\n");
         HAS(text, "  propagator P6, in an epoch: roomB.laws.first.1 <=> roomB.door is open\n");
@@ -1903,7 +1904,7 @@ void test_truth_compare(void)
         /* a difference and its range */
         HAS(text, "  propagator P1, in an epoch: box.laws.first.3 = box.t - box.laws.first.2\n"
                   "    law box.laws.first: .more == (.t > (.u + 1K))\n"
-                  "  propagator P2, in an epoch: box.more <=> box.laws.first.3 is >= 0.000001\n");
+                  "  propagator P2, in an epoch: box.more <=> box.laws.first.3 is > 0\n");
         /* the same text on the two sides goes away: a number is left, or nothing */
         HAS(text, "  inner box.laws.rest.first.1: dim[K]@0 = 1\n");
         HAS(text, "  propagator P3, in an epoch: box.always <=> box.laws.rest.first.1 is >= 1\n");

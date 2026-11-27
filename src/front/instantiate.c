@@ -190,6 +190,10 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
             s = QW_ETYPE;
             break;
         }
+        if (k->floating) {
+            s = qw_float_kind(w, k->dimension, &kinds[i]);       /* an inner value of 18 digits (ADR 0028) */
+            continue;
+        }
         if (k->anonymous) {
             s = qw_anonymous_kind(w, k->dimension, k->scale, &kinds[i]);
             continue;

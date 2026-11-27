@@ -33,14 +33,16 @@
 
 /* A quantity kind that a cell uses. An anonymous kind has a dimension and a
  * scale, and no name in source (ADR 0001, ADR 0018): a field with a dimension
- * and no kind has one, and so does the value of an inner expression of a law. */
+ * and no kind has one. The value of an inner operation of a law has an
+ * anonymous kind of 18 digits: its scale follows its value (ADR 0028). */
 typedef struct {
-    const char *name;        /* as in source: %energy, shop.%coin. Anonymous: dim[K]@-6 */
+    const char *name;        /* as in source: %energy, shop.%coin. Anonymous: dim[K]@-6, or dim[K], 18 digits */
     const char *dimension;   /* in the grammar of ADR 0009 section 10 */
-    int8_t      scale;
+    int8_t      scale;       /* 0 for a kind of 18 digits */
     bool        conserved;
     uint8_t     rounding;    /* QRound */
     bool        anonymous;
+    bool        floating;    /* the kind of a floating cell: numbers of 18 digits, and no scale */
 } QiKind;
 
 /* An enumeration that a set cell uses (ADR 0012): the atoms that the field
@@ -62,7 +64,11 @@ typedef struct {
     uint32_t     start;      /* index into models, or QI_NONE */
 } QiPhen;
 
-typedef enum { QI_INTERVAL, QI_SET } QiDomain;
+/* An interval of quanta of a fixed scale, a set of atoms (ADR 0012), or a
+ * floating cell: an interval of numbers of 18 digits (ADR 0028). A floating
+ * cell is an inner value of a law, with a kind of 18 digits and the whole
+ * range as its base. */
+typedef enum { QI_INTERVAL, QI_SET, QI_FLOAT } QiDomain;
 
 typedef struct {
     const char *path;        /* roomA.energy */
@@ -135,7 +141,7 @@ typedef struct {
     const char *law;         /* the text of the law */
     const char *file;
     int         line, col;
-    QInterval   range;       /* QI_IN_RANGE */
+    QInterval   range;       /* QI_IN_RANGE: for a floating cell, a sign range (see qn_reify_in) */
     uint64_t    mask;        /* QI_IN_SET */
     bool        oneway;      /* it computes cell[0] from cell[1] and cell[2], and never narrows cell[1] or cell[2].
                               * Only QI_EQUAL and + - * /. A gain of a stock has such propagators (ADR 0025) */
