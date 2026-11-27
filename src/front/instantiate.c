@@ -162,6 +162,11 @@ QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, Q
 
 QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWorld **out, char **error)
 {
+    return qi_instantiate_group(ir, seed, opt, false, out, error);
+}
+
+QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error)
+{
     *out = NULL;
     if (error) *error = NULL;
     QWorld *w = qw_new(seed, ir->tick_scale);
@@ -244,10 +249,32 @@ QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWor
         for (uint32_t m = 0; pt->state == QI_PORT_MODEL && m < ir->phens[pt->phen].nmodels && !s; m++)
             s = qw_port(w, phens[pt->phen], pt->name, ir->phens[pt->phen].models[m], pt->targets[m]);
     }
+    /* With the group (ADR 0009 section 9), the world steps each flow of native.rate, and no kernel native.rate
+     * is attached */
+    VEC(QwFlow) gflows = { 0 };
+    VEC(QwFlowGain) ggains = { 0 };
     for (uint32_t i = 0; i < ir->nkernels && !s; i++) {
         const QiKernelUse *ku = &ir->kernels[i];
         const char *model = ku->model == QI_NONE ? NULL : ir->phens[ku->phen].models[ku->model];
         const QkKernel *k;
+        if (group && ku->ntransfers && ku->transfers[0].rate != QI_NONE) {
+            for (uint32_t t = 0; t < ku->ntransfers; t++) {
+                const QiTransfer *tr = &ku->transfers[t];
+                const uint32_t flow = (uint32_t) gflows.n;
+                QwFlow f = { tr->from == QI_NONE ? QW_NO_CELL : cells[tr->from], tr->to == QI_NONE ? QW_NO_CELL : cells[tr->to],
+                             cells[tr->rate], tr->ratio == QI_NONE ? QW_NO_CELL : cells[tr->ratio], cells[tr->tolerance],
+                             phens[ku->phen], model };
+                VEC_PUSH(gflows, f);
+                for (uint32_t m = 0; tr->uses && m < 2 + tr->nmore; m++) {
+                    const uint32_t cell = m < 2 ? tr->gain[m] : tr->more[m - 2];
+                    const QiGainUse *u = &tr->uses[m];
+                    if (cell == QI_NONE || u->row == QI_NONE || u->column == QI_NONE) continue;
+                    QwFlowGain g = { flow, cells[u->column], cells[cell], u->row_size, u->column_size };
+                    VEC_PUSH(ggains, g);
+                }
+            }
+            continue;
+        }
         if (ku->ntransfers && ku->transfers[0].rate != QI_NONE) {
             /* interactions with a rate: the kernel comes from the IR, and the world frees it */
             QkKernel *made = rate_kernel(ir, ku);
@@ -269,6 +296,9 @@ QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWor
         }
         if (!s) s = model ? qw_model_attach(w, phens[ku->phen], model, k) : qw_attach(w, phens[ku->phen], k);
     }
+    if (!s && group) s = qw_group(w, gflows.v, gflows.n, ggains.v, ggains.n);
+    VEC_FREE(gflows);
+    VEC_FREE(ggains);
     for (uint32_t i = 0; i < ir->nmaps && !s; i++) {
         const QiMap *mp = &ir->maps[i];
         const QiPhen *ph = &ir->phens[mp->phen];

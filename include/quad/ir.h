@@ -337,6 +337,12 @@ const char *qi_unit(const char *dimension);
  * caller frees. */
 QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWorld **out, char **error);
 
+/* qi_instantiate, and with `group` the world steps each flow of an
+ * interaction with a rate as one group (qw_group, a prototype of ADR 0009
+ * section 9): no kernel native.rate is attached. */
+#define QI_HAS_GROUP 1
+QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error);
+
 /* Switches the phenomenon `phen` of a world from the IR to `model`, at the
  * current time (ADR 0021 section 5). It finds the map from the active model
  * to `model` and switches with the kernel of that map. If the phenomenon has

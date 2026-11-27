@@ -301,6 +301,46 @@ uint64_t  qw_advances(const QWorld *w);                  /* advance calls so far
 uint64_t  qw_switches(const QWorld *w);
 int64_t   qw_total(const QWorld *w, QwKind kind);        /* the sum of every cell of a kind */
 
+/* --- the step of a group (ADR 0009 section 9, a prototype) ----------------------- */
+
+/* With a group, the world steps a set of flows as one system: the host finds
+ * a step with trials of the laws at the state at the end of the step, and it
+ * moves the flows (see src/group.h). Kernels in C still predict and advance,
+ * and the world stops each one at the end of the step of the group.
+ *
+ * A flow moves the stock `from` to the stock `to` (one of them can be
+ * QW_NO_CELL) at the rate of the cell `rate`, times the ratio of the cell
+ * `ratio` for a flow of a reaction (or QW_NO_CELL). `tolerance` is the cell
+ * of its tolerance, a part of one. A flow of a model moves only while that
+ * model of the phenomenon `phen` is active. A flow of an instance moves only
+ * while the instance is alive.
+ *
+ * A gain is the change of the flow `flow` for a change of the stock
+ * `column` by its size: the cell `cell` times row_size / column_size is the
+ * change of the flow in units of the stock of the flow for each second, for
+ * one unit of `column`. A gain that is missing costs steps, and no result:
+ * the laws decide each step. */
+#define QW_NO_CELL UINT32_MAX
+typedef struct {
+    QnCell      from, to, rate, ratio, tolerance;
+    QwPhen      phen;
+    const char *model;     /* NULL: the flow is not in a model */
+} QwFlow;
+typedef struct {
+    uint32_t flow;
+    QnCell   column, cell;
+    int64_t  row_size, column_size;
+} QwFlowGain;
+
+/* Makes the group of the world, once, before the first run. The world copies the arrays. */
+QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGain *gains, size_t ngains);
+uint64_t qw_trials(const QWorld *w);                   /* the epochs of the trials of the group so far */
+int64_t  qw_group_moved(const QWorld *w, size_t flow); /* what the flow moved so far, in quanta of its stock */
+
+/* For tests and tools: `fn` runs after each boundary, when the world has
+ * settled. NULL turns it off. */
+void qw_on_boundary(QWorld *w, void (*fn)(QWorld *w, void *ctx), void *ctx);
+
 /* A hash of all authoritative state: the clock, the epoch, each active
  * model, and every cell's base with its path. It does not depend on the
  * order in which phenomena, models and cells were declared (ADR 0013). Two runs with
