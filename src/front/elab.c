@@ -2658,7 +2658,8 @@ static void phen_maps(Elab *e, uint32_t phen)
  * the size of the stock at the start and one unit more, as a power of ten.
  * The change of a cell c is rel(c) = S × dc/ds: the change of c for a change
  * of s by S. rel(c) has the dimension of c and about its size, so the scales
- * of an inner value fit (ADR 0018 section 3). rel(s) is S. The gain of a
+ * of an inner value fitted the limits of ADR 0018 section 3. An inner value
+ * has 18 digits now (ADR 0028), and the form stays. rel(s) is S. The gain of a
  * flow on the stock i for the stock j is then rel_j(rate) / S_i, in 1/s.
  * For i = j the size is not in the result. The rules are those of a
  * derivative, because rel is a derivative times one factor:
@@ -3650,8 +3651,10 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
     return sum.k == G_CELL ? sum.cell : QI_NONE;
 }
 
-/* The scale of each net flow (quad-4tl). A sum of cells takes the finest
- * scale of its terms. A tap of the scale -18 and a drain of 10 m^3/s then
+/* The scale of each net flow (quad-4tl). The kernel reads the net flow, so
+ * it has a fixed scale. The sums and the products before it have 18 digits
+ * (ADR 0028), and they need no scale. Before that, a sum of cells took the
+ * finest scale of its terms. A tap of the scale -18 and a drain of 10 m^3/s then
  * made a sum that does not fit: 10^19 quanta. The sum had no bound, and the
  * size rule gave no limit. So the pass runs the laws with the values of the
  * world at the start, as for a gain (see gain_start_scales). The scale of a
