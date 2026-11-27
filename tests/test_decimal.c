@@ -405,3 +405,128 @@ void test_dec_net_compute(void)
     (void) f;
     qn_free(net);
 }
+
+/* --- a second form of the arithmetic, in __int128, as a reference ------------------------------ */
+
+/* The arithmetic of src/decimal.c works in 64 bits where it can. This is
+ * the first form of it: the exact value in __int128, then a rounding. Two
+ * correct forms give the same bits. */
+static i128 ref_p10(int k)
+{
+    i128 v = 1;
+    while (k-- > 0) v *= 10;
+    return v;
+}
+
+static int ref_digits(i128 a)
+{
+    int d = 1;
+    while (d < 39 && a >= ref_p10(d)) d++;
+    return d;
+}
+
+/* v × 10^e, or with `inexact` the value truncated toward zero, rounded by dir */
+static QDec ref_round(i128 v, int64_t e, bool inexact, int dir)
+{
+    if (v == 0) return qd_zero();
+    const bool neg = v < 0;
+    i128 a = neg ? -v : v;
+    if (a >= (i128) E18) {
+        const int d = ref_digits(a) - 18;
+        inexact |= a % ref_p10(d) != 0;
+        a /= ref_p10(d);
+        e += d;
+    } else if (a < (i128) E17) {
+        const int d = 18 - ref_digits(a);
+        a *= ref_p10(d);
+        e -= d;
+    }
+    if (inexact && ((dir < 0 && neg) || (dir > 0 && !neg)) && ++a == (i128) E18) {
+        a = E17;
+        e++;
+    }
+    return (QDec) { neg ? -(int64_t) a : (int64_t) a, (int32_t) e };
+}
+
+static QDec ref_add(QDec a, QDec b, int dir)
+{
+    if (a.e < b.e) {
+        QDec t = a;
+        a = b;
+        b = t;
+    }
+    const int64_t d = (int64_t) a.e - b.e;
+    if (d <= 18) return ref_round((i128) a.m * ref_p10((int) d) + b.m, b.e, false, dir);
+    int64_t w;
+    i128 v;
+    if (d <= 37) {
+        w = (int64_t) b.e + 18;
+        v = (i128) a.m * ref_p10((int) d - 18);
+    } else {
+        w = (int64_t) a.e - 19;
+        v = (i128) a.m * ref_p10(19);
+    }
+    if ((v < 0) != (b.m < 0)) v += v < 0 ? 1 : -1;
+    return ref_round(v, w, true, dir);
+}
+
+static QDec ref_mul(QDec a, QDec b, int dir) { return ref_round((i128) a.m * b.m, (int64_t) a.e + b.e, false, dir); }
+
+static QDec ref_div(QDec a, QDec b, int dir)
+{
+    const i128 n = (i128) a.m * ref_p10(19);
+    return ref_round(n / b.m, (int64_t) a.e - b.e - 19, n % b.m != 0, dir);
+}
+
+static QDec random_dec(uint64_t *st)
+{
+    int64_t m;
+    switch (t_rand(st) % 4) {
+    case 0: m = E17; break;                                           /* the edges of the mantissa */
+    case 1: m = E18 - 1; break;
+    default: m = t_range(st, E17, E18 - 1); break;
+    }
+    if (t_rand(st) % 2) m = -m;
+    return (QDec) { m, (int32_t) t_range(st, -60, 60) };
+}
+
+static bool same_dec(QDec a, QDec b) { return a.m == b.m && a.e == b.e; }
+
+void test_dec_reference(void)
+{
+    uint64_t st = 0xd3c;
+    for (int i = 0; i < 200000; i++) {
+        const QDec a = random_dec(&st), b = random_dec(&st);
+        const QDecIv pa = qd_point(a), pb = qd_point(b);
+        const QDecIv s = qd_add(pa, pb), p = qd_mul(pa, pb), q = qd_div(pa, pb);
+        CHECK(same_dec(s.lo, ref_add(a, b, -1)) && same_dec(s.hi, ref_add(a, b, 1)));
+        CHECK(same_dec(p.lo, ref_mul(a, b, -1)) && same_dec(p.hi, ref_mul(a, b, 1)));
+        CHECK(same_dec(q.lo, ref_div(a, b, -1)) && same_dec(q.hi, ref_div(a, b, 1)));
+        /* intervals: each corner, against the hull of the reference corners */
+        const QDec c = random_dec(&st), d = random_dec(&st);
+        const QDecIv ia = qd_cmp(a, c) <= 0 ? (QDecIv) { a, c } : (QDecIv) { c, a };
+        const QDecIv ib = qd_cmp(b, d) <= 0 ? (QDecIv) { b, d } : (QDecIv) { d, b };
+        const QDecIv im = qd_mul(ia, ib);
+        QDec lo = ref_mul(ia.lo, ib.lo, -1), hi = ref_mul(ia.lo, ib.lo, 1);
+        const QDec xs[2] = { ia.lo, ia.hi }, ys[2] = { ib.lo, ib.hi };
+        for (int x = 0; x < 2; x++)
+            for (int y = 0; y < 2; y++) {
+                if (qd_cmp(ref_mul(xs[x], ys[y], -1), lo) < 0) lo = ref_mul(xs[x], ys[y], -1);
+                if (qd_cmp(ref_mul(xs[x], ys[y], 1), hi) > 0) hi = ref_mul(xs[x], ys[y], 1);
+            }
+        CHECK(same_dec(im.lo, lo) && same_dec(im.hi, hi));
+        if (qd_sign(ib.lo) == qd_sign(ib.hi)) {
+            const QDecIv iq = qd_div(ia, ib);
+            lo = ref_div(ia.lo, ib.lo, -1);
+            hi = ref_div(ia.lo, ib.lo, 1);
+            for (int x = 0; x < 2; x++)
+                for (int y = 0; y < 2; y++) {
+                    if (qd_cmp(ref_div(xs[x], ys[y], -1), lo) < 0) lo = ref_div(xs[x], ys[y], -1);
+                    if (qd_cmp(ref_div(xs[x], ys[y], 1), hi) > 0) hi = ref_div(xs[x], ys[y], 1);
+                }
+            CHECK(same_dec(iq.lo, lo) && same_dec(iq.hi, hi));
+        }
+        const QDecIv is = qd_add(ia, ib);
+        CHECK(same_dec(is.lo, ref_add(ia.lo, ib.lo, -1)) && same_dec(is.hi, ref_add(ia.hi, ib.hi, 1)));
+    }
+}

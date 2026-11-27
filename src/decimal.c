@@ -4,14 +4,21 @@
 #include <string.h>
 
 /* Numbers of 18 digits and intervals of them (docs/adr/0028). Each
- * operation computes the exact result in __int128, or the exact result
- * truncated toward zero with a mark that it is not exact. Then round_to
- * rounds it to 18 digits in the direction of the bound. */
+ * operation gives an Exact: the exact result, or the exact result truncated
+ * toward zero with a mark that a rest is left. Then round_ex rounds it to 18
+ * digits in the direction of the bound.
+ *
+ * The arithmetic uses 64 bits where it can: a product of two mantissas is
+ * two numbers in base 10^18 from parts of 9 digits, and a sum splits the
+ * smaller number at the place of the unit. Only a quotient divides 128 bits
+ * by 64 bits. A division of 128 bits was most of the time of a run (ADR 0028,
+ * "Where the time goes"). */
 
-__extension__ typedef __int128 i128;
+__extension__ typedef unsigned __int128 u128;
 
-#define LOW  ((int64_t) 100000000000000000LL)     /* 10^17: the smallest mantissa */
-#define HIGH ((int64_t) 1000000000000000000LL)    /* 10^18: one more than the largest mantissa */
+#define LOW  ((uint64_t) 100000000000000000ULL)     /* 10^17: the smallest mantissa */
+#define HIGH ((uint64_t) 1000000000000000000ULL)    /* 10^18: one more than the largest mantissa */
+#define E9   ((uint64_t) 1000000000ULL)
 
 static const uint64_t P10[20] = {
     1ULL, 10ULL, 100ULL, 1000ULL,
@@ -21,25 +28,11 @@ static const uint64_t P10[20] = {
     10000000000000000ULL, 100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL,
 };
 
-/* 10^k for 0 <= k <= 38 */
-static i128 p10(int k)
+/* The count of the digits of u > 0 */
+static int digits(uint64_t u)
 {
-    if (k < 20) return (i128) P10[k];
-    return (i128) P10[19] * (i128) P10[k - 19];
-}
-
-/* The count d of the digits of a > 0: 10^(d-1) <= a < 10^d */
-static int digits(i128 a)
-{
-    int d = 1;
-    if (a < (i128) HIGH) {
-        const int64_t s = (int64_t) a;
-        while (d < 18 && s >= (int64_t) P10[d]) d++;
-        return d;
-    }
-    d = 19;
-    while (d < 39 && a >= p10(d)) d++;
-    return d;
+    const int t = ((64 - __builtin_clzll(u)) * 1233) >> 12;    /* about log10 of the highest bit */
+    return t - (u < P10[t]) + 1;
 }
 
 QDec qd_zero(void) { return (QDec) { 0, 0 }; }
@@ -50,54 +43,58 @@ bool qd_is_inf(QDec a) { return a.m == Q_NINF || a.m == Q_INF; }
 bool qd_valid(QDec a)
 {
     if (qd_is_inf(a) || a.m == 0) return a.e == 0;
-    const int64_t m = a.m < 0 ? -a.m : a.m;
+    const uint64_t m = a.m < 0 ? (uint64_t) -a.m : (uint64_t) a.m;
     return m >= LOW && m < HIGH && a.e >= QD_EMIN && a.e <= QD_EMAX;
 }
 
 int qd_sign(QDec a) { return a.m > 0 ? 1 : a.m < 0 ? -1 : 0; }
 
-/* The value v × 10^e rounded to 18 digits: down for dir < 0, up for
- * dir > 0, toward zero for dir == 0. If `inexact`, the exact value is not
- * v × 10^e: it is strictly between v × 10^e and (v + sign(v)) × 10^e, so v
- * is the exact value truncated toward zero. A caller gives such a v with 18
- * digits or more, so the truncation is not coarser than the result. */
-static QDec round_to(i128 v, int64_t e, bool inexact, int dir)
+static uint64_t mag(int64_t v) { return v < 0 ? (uint64_t) 0 - (uint64_t) v : (uint64_t) v; }
+
+/* The value (neg ? -1 : 1) × u × 10^e. With `rest`, the exact magnitude is
+ * strictly between u × 10^e and (u + 1) × 10^e, and u has 18 digits or more,
+ * so the truncation is not coarser than the result. */
+typedef struct { bool neg, rest; uint64_t u; int64_t e; } Exact;
+
+/* An Exact rounded to 18 digits: down for dir < 0, up for dir > 0, toward
+ * zero for dir == 0. */
+static QDec round_ex(Exact x, int dir)
 {
-    if (v == 0) return qd_zero();
-    const bool neg = v < 0;
-    i128 a = neg ? -v : v;
-    if (a >= (i128) HIGH) {
-        const int d = digits(a) - QD_DIGITS;
-        const i128 u = p10(d), r = a % u;
-        a /= u;
+    uint64_t u = x.u;
+    int64_t e = x.e;
+    bool rest = x.rest;
+    if (!u) return qd_zero();
+    if (u >= HIGH) {
+        const int d = digits(u) - QD_DIGITS;                    /* 1 or 2: u < 2^64 */
+        rest |= u % P10[d] != 0;
+        u /= P10[d];
         e += d;
-        inexact |= r != 0;
-    } else if (a < (i128) LOW) {
-        const int d = QD_DIGITS - digits(a);    /* an exact value: more digits are zeros */
-        a *= p10(d);
+    } else if (u < LOW) {
+        const int d = QD_DIGITS - digits(u);                    /* an exact value: more digits are zeros */
+        u *= P10[d];
         e -= d;
     }
-    if (inexact && ((dir < 0 && neg) || (dir > 0 && !neg))) {
-        a++;
-        if (a == (i128) HIGH) {
-            a = LOW;
-            e++;
-        }
+    const bool outward = (dir < 0 && x.neg) || (dir > 0 && !x.neg);
+    if (rest && outward && ++u == HIGH) {
+        u = LOW;
+        e++;
     }
     if (e > QD_EMAX) {
         /* too large: no bound on the outward side, the largest number on the inward side */
-        if ((dir < 0 && neg) || (dir > 0 && !neg)) return neg ? qd_ninf() : qd_inf();
-        return (QDec) { neg ? -(HIGH - 1) : HIGH - 1, QD_EMAX };
+        if (outward) return x.neg ? qd_ninf() : qd_inf();
+        return (QDec) { x.neg ? -(int64_t) (HIGH - 1) : (int64_t) (HIGH - 1), QD_EMAX };
     }
     if (e < QD_EMIN) {
         /* too small: the smallest number on the outward side, zero on the inward side */
-        if ((dir < 0 && neg) || (dir > 0 && !neg)) return (QDec) { neg ? -LOW : LOW, QD_EMIN };
+        if (outward) return (QDec) { x.neg ? -(int64_t) LOW : (int64_t) LOW, QD_EMIN };
         return qd_zero();
     }
-    return (QDec) { neg ? -(int64_t) a : (int64_t) a, (int32_t) e };
+    return (QDec) { x.neg ? -(int64_t) u : (int64_t) u, (int32_t) e };
 }
 
-QDec qd_make(int64_t v, int e, int dir) { return round_to(v, e, false, dir); }
+static Exact of_int(int64_t v, int64_t e) { return (Exact) { v < 0, false, mag(v), e }; }
+
+QDec qd_make(int64_t v, int e, int dir) { return round_ex(of_int(v, e), dir); }
 
 static int inf_rank(QDec a) { return a.m == Q_NINF ? -1 : a.m == Q_INF ? 1 : 0; }
 
@@ -109,13 +106,13 @@ int qd_cmp(QDec a, QDec b)
     if (sa != sb) return sa < sb ? -1 : 1;
     if (!sa) return 0;
     /* one sign: a larger exponent has a larger magnitude */
-    int mag;
-    if (a.e != b.e) mag = a.e < b.e ? -1 : 1;
+    int m;
+    if (a.e != b.e) m = a.e < b.e ? -1 : 1;
     else {
-        const int64_t ma = a.m < 0 ? -a.m : a.m, mb = b.m < 0 ? -b.m : b.m;
-        mag = ma < mb ? -1 : ma > mb ? 1 : 0;
+        const uint64_t ma = mag(a.m), mb = mag(b.m);
+        m = ma < mb ? -1 : ma > mb ? 1 : 0;
     }
-    return sa > 0 ? mag : -mag;
+    return sa > 0 ? m : -m;
 }
 
 static QDec neg1(QDec a)
@@ -128,47 +125,67 @@ static QDec neg1(QDec a)
 QDec qd_next_down(QDec a)
 {
     if (qd_is_inf(a)) return a;
-    if (!a.m) return (QDec) { -LOW, QD_EMIN };
-    return round_to((i128) a.m * 10 - 1, (int64_t) a.e - 1, false, -1);
+    if (!a.m) return (QDec) { -(int64_t) LOW, QD_EMIN };
+    /* one unit of the 18th digit below: at the exponent one lower, which is exact for 10^17 × 10^e also */
+    const uint64_t u = mag(a.m) * 10;
+    return round_ex((Exact) { a.m < 0, false, a.m < 0 ? u + 1 : u - 1, (int64_t) a.e - 1 }, -1);
 }
 
 QDec qd_next_up(QDec a) { return neg1(qd_next_down(neg1(a))); }
 
 /* --- the operations of two finite numbers ---------------------------------------------- */
 
-static QDec add_dir(QDec a, QDec b, int dir)
+/* a + b, for a and b not zero */
+static Exact add_ex(QDec a, QDec b)
 {
-    if (!a.m) return b;
-    if (!b.m) return a;
     if (a.e < b.e) {
         const QDec t = a;
         a = b;
         b = t;
     }
     const int64_t d = (int64_t) a.e - b.e;
-    if (d <= QD_DIGITS) return round_to((i128) a.m * p10((int) d) + b.m, b.e, false, dir);
-    /* b is less than one unit of the exponent w: the result is v × 10^w and a part of one unit */
-    int64_t w;
-    i128 v;
-    if (d <= 37) {
-        w = (int64_t) b.e + QD_DIGITS;
-        v = (i128) a.m * p10((int) d - QD_DIGITS);
-    } else {
-        w = (int64_t) a.e - 19;
-        v = (i128) a.m * p10(19);
+    const bool na = a.m < 0, same = (a.m < 0) == (b.m < 0);
+    const uint64_t x = mag(a.m), y = mag(b.m);
+    if (d > QD_DIGITS) {
+        /* b is less than one unit of 10^(a.e - 1): a with a rest, one digit finer */
+        return (Exact) { na, true, same ? x * 10 : x * 10 - 1, (int64_t) a.e - 1 };
     }
-    if ((v < 0) != (b.m < 0)) v += v < 0 ? 1 : -1;    /* truncate toward zero */
-    return round_to(v, w, true, dir);
+    if (same) {
+        if (d <= 1) return (Exact) { na, false, x * P10[d] + y, b.e };     /* less than 1.1 × 10^19 */
+        return (Exact) { na, y % P10[d] != 0, x + y / P10[d], a.e };
+    }
+    if (!d) return x >= y ? (Exact) { na, false, x - y, a.e } : (Exact) { !na, false, y - x, a.e };
+    if (d == 1) return (Exact) { na, false, x * 10 - y, b.e };            /* x × 10 > y */
+    /* x × 10^d - y = c × 10^d - t, with c = x - y / 10^d more than 9 × 10^16 */
+    const uint64_t c = x - y / P10[d], t = y % P10[d];
+    if (!t) return (Exact) { na, false, c, a.e };
+    const uint64_t w = P10[d] - t;                                        /* (c - 1) × 10^d + w, one digit finer */
+    return (Exact) { na, w % P10[d - 1] != 0, (c - 1) * 10 + w / P10[d - 1], (int64_t) a.e - 1 };
 }
 
-static QDec mul_dir(QDec a, QDec b, int dir) { return round_to((i128) a.m * b.m, (int64_t) a.e + b.e, false, dir); }
-
-/* a / b for b not zero */
-static QDec div_dir(QDec a, QDec b, int dir)
+/* a × b, for a and b not zero: parts of 9 digits, and the product in base 10^18 */
+static Exact mul_ex(QDec a, QDec b)
 {
-    if (!a.m) return qd_zero();
-    const i128 n = (i128) a.m * p10(19), q = n / b.m, r = n % b.m;
-    return round_to(q, (int64_t) a.e - b.e - 19, r != 0, dir);
+    const uint64_t x = mag(a.m), y = mag(b.m);
+    const uint64_t xh = x / E9, xl = x % E9, yh = y / E9, yl = y % E9;
+    const uint64_t p0 = xl * yl, p1 = xh * yl + xl * yh, p2 = xh * yh;
+    uint64_t lo = (p1 % E9) * E9 + p0;                                    /* less than 2 × 10^18 */
+    const uint64_t hi = p2 + p1 / E9 + lo / HIGH;                         /* x × y = hi × 10^18 + lo */
+    lo %= HIGH;
+    const bool neg = (a.m < 0) != (b.m < 0);
+    const int64_t e = (int64_t) a.e + b.e + QD_DIGITS;
+    if (hi >= LOW) return (Exact) { neg, lo != 0, hi, e };
+    /* x, y >= 10^17, so hi >= 10^16: one digit more from lo */
+    return (Exact) { neg, lo % LOW != 0, hi * 10 + lo / LOW, e - 1 };
+}
+
+/* a / b, for a and b not zero: x × 10^18 / y has 18 or 19 digits */
+static Exact div_ex(QDec a, QDec b)
+{
+    const uint64_t x = mag(a.m), y = mag(b.m);
+    const u128 n = (u128) x * HIGH;
+    const uint64_t q = (uint64_t) (n / y), r = (uint64_t) (n - (u128) q * y);
+    return (Exact) { (a.m < 0) != (b.m < 0), r != 0, q, (int64_t) a.e - b.e - QD_DIGITS };
 }
 
 /* --- intervals -------------------------------------------------------------------------- */
@@ -193,71 +210,100 @@ bool qd_meet(QDecIv a, QDecIv b, QDecIv *out)
 
 QDecIv qd_neg(QDecIv a) { return (QDecIv) { neg1(a.hi), neg1(a.lo) }; }
 
+static bool same(QDec a, QDec b) { return a.m == b.m && a.e == b.e; }
+
+/* A bound of a sum. dir < 0: a lower bound, where -inf wins. */
+static QDec add_bound(QDec a, QDec b, int dir)
+{
+    if (qd_is_inf(a)) return a;
+    if (qd_is_inf(b)) return b;
+    if (!a.m) return b;
+    if (!b.m) return a;
+    return round_ex(add_ex(a, b), dir);
+}
+
 QDecIv qd_add(QDecIv a, QDecIv b)
 {
-    QDecIv r;
-    r.lo = a.lo.m == Q_NINF || b.lo.m == Q_NINF ? qd_ninf() : add_dir(a.lo, b.lo, -1);
-    r.hi = a.hi.m == Q_INF || b.hi.m == Q_INF ? qd_inf() : add_dir(a.hi, b.hi, 1);
-    return r;
+    if (same(a.lo, a.hi) && same(b.lo, b.hi) && !qd_is_inf(a.lo) && !qd_is_inf(b.lo) && a.lo.m && b.lo.m) {
+        const Exact s = add_ex(a.lo, b.lo);                    /* two points: one sum, rounded two ways */
+        return (QDecIv) { round_ex(s, -1), round_ex(s, 1) };
+    }
+    return (QDecIv) { add_bound(a.lo, b.lo, -1), add_bound(a.hi, b.hi, 1) };
 }
 
 QDecIv qd_sub(QDecIv a, QDecIv b) { return qd_add(a, qd_neg(b)); }
 
-/* One corner of a product. 0 × inf is 0: a zero bound times any value of
- * the other interval is 0. */
-static QDec mul_ext(QDec x, QDec y, int dir)
+/* One corner of a product or a quotient: an infinity (inf < 0 or > 0), or a value */
+typedef struct { int inf; Exact x; } Corner;
+
+static QDec corner_round(Corner c, int dir) { return c.inf ? (c.inf < 0 ? qd_ninf() : qd_inf()) : round_ex(c.x, dir); }
+
+/* 0 × inf is 0: a zero bound times any value of the other interval is 0. */
+static Corner mul_corner(QDec x, QDec y)
 {
-    if (!x.m || !y.m) return qd_zero();
-    if (qd_is_inf(x) || qd_is_inf(y)) return qd_sign(x) * qd_sign(y) > 0 ? qd_inf() : qd_ninf();
-    return mul_dir(x, y, dir);
+    if (!x.m || !y.m) return (Corner) { 0, { false, false, 0, 0 } };
+    if (qd_is_inf(x) || qd_is_inf(y)) return (Corner) { qd_sign(x) * qd_sign(y), { false, false, 0, 0 } };
+    return (Corner) { 0, mul_ex(x, y) };
+}
+
+/* A finite x over an infinite y is 0, the limit. An infinite x over an
+ * infinite y is 0 also: 0 is in the closure of the quotient set, so the hull
+ * stays sound. y is not zero. */
+static Corner div_corner(QDec x, QDec y)
+{
+    if (!x.m || qd_is_inf(y)) return (Corner) { 0, { false, false, 0, 0 } };
+    if (qd_is_inf(x)) return (Corner) { qd_sign(x) * qd_sign(y), { false, false, 0, 0 } };
+    return (Corner) { 0, div_ex(x, y) };
+}
+
+/* The hull of the four corners, each rounded outward */
+static QDecIv hull(const Corner c[4])
+{
+    QDecIv r = { corner_round(c[0], -1), corner_round(c[0], 1) };
+    for (int i = 1; i < 4; i++) {
+        const QDec lo = corner_round(c[i], -1), hi = corner_round(c[i], 1);
+        if (qd_cmp(lo, r.lo) < 0) r.lo = lo;
+        if (qd_cmp(hi, r.hi) > 0) r.hi = hi;
+    }
+    return r;
 }
 
 QDecIv qd_mul(QDecIv a, QDecIv b)
 {
-    const QDec xs[2] = { a.lo, a.hi }, ys[2] = { b.lo, b.hi };
-    QDecIv r = { mul_ext(xs[0], ys[0], -1), mul_ext(xs[0], ys[0], 1) };
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) {
-            if (!i && !j) continue;
-            const QDec lo = mul_ext(xs[i], ys[j], -1), hi = mul_ext(xs[i], ys[j], 1);
-            if (qd_cmp(lo, r.lo) < 0) r.lo = lo;
-            if (qd_cmp(hi, r.hi) > 0) r.hi = hi;
-        }
-    return r;
-}
-
-/* One corner of a quotient; y does not contain 0. A finite x over an
- * infinite y is 0, the limit. An infinite x over an infinite y is 0 also: 0
- * is in the closure of the quotient set, so the hull stays sound. */
-static QDec div_ext(QDec x, QDec y, int dir)
-{
-    if (!x.m || qd_is_inf(y)) return qd_zero();
-    if (qd_is_inf(x)) return qd_sign(x) * qd_sign(y) > 0 ? qd_inf() : qd_ninf();
-    return div_dir(x, y, dir);
+    if (same(a.lo, a.hi) && same(b.lo, b.hi)) {
+        const Corner c = mul_corner(a.lo, b.lo);                 /* two points */
+        return (QDecIv) { corner_round(c, -1), corner_round(c, 1) };
+    }
+    if (a.lo.m >= 0 && b.lo.m >= 0)                              /* two intervals that are not negative */
+        return (QDecIv) { corner_round(mul_corner(a.lo, b.lo), -1), corner_round(mul_corner(a.hi, b.hi), 1) };
+    const Corner c[4] = { mul_corner(a.lo, b.lo), mul_corner(a.lo, b.hi), mul_corner(a.hi, b.lo), mul_corner(a.hi, b.hi) };
+    return hull(c);
 }
 
 QDecIv qd_div(QDecIv a, QDecIv b)
 {
     if (qd_sign(b.lo) <= 0 && qd_sign(b.hi) >= 0) return qd_top();
-    const QDec xs[2] = { a.lo, a.hi }, ys[2] = { b.lo, b.hi };
-    QDecIv r = { div_ext(xs[0], ys[0], -1), div_ext(xs[0], ys[0], 1) };
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) {
-            if (!i && !j) continue;
-            const QDec lo = div_ext(xs[i], ys[j], -1), hi = div_ext(xs[i], ys[j], 1);
-            if (qd_cmp(lo, r.lo) < 0) r.lo = lo;
-            if (qd_cmp(hi, r.hi) > 0) r.hi = hi;
-        }
-    return r;
+    if (same(a.lo, a.hi) && same(b.lo, b.hi)) {
+        const Corner c = div_corner(a.lo, b.lo);                 /* two points */
+        return (QDecIv) { corner_round(c, -1), corner_round(c, 1) };
+    }
+    if (a.lo.m >= 0 && b.lo.m > 0)                               /* a not negative over b positive */
+        return (QDecIv) { corner_round(div_corner(a.lo, b.hi), -1), corner_round(div_corner(a.hi, b.lo), 1) };
+    const Corner c[4] = { div_corner(a.lo, b.lo), div_corner(a.lo, b.hi), div_corner(a.hi, b.lo), div_corner(a.hi, b.hi) };
+    return hull(c);
 }
 
 /* --- the border with a fixed scale --------------------------------------------------------- */
 
 QDecIv qd_of_fixed(QInterval v, int scale)
 {
+    if (v.lo == v.hi && v.lo != Q_NINF && v.lo != Q_INF) {
+        const Exact x = of_int(v.lo, scale);                    /* a point: one value, rounded two ways */
+        return (QDecIv) { round_ex(x, -1), round_ex(x, 1) };
+    }
     QDecIv r;
-    r.lo = v.lo == Q_NINF ? qd_ninf() : round_to(v.lo, scale, false, -1);
-    r.hi = v.hi == Q_INF ? qd_inf() : round_to(v.hi, scale, false, 1);
+    r.lo = v.lo == Q_NINF ? qd_ninf() : round_ex(of_int(v.lo, scale), -1);
+    r.hi = v.hi == Q_INF ? qd_inf() : round_ex(of_int(v.hi, scale), 1);
     return r;
 }
 
@@ -267,23 +313,21 @@ static int64_t quanta(QDec a, int64_t k, int dir, int *ovf)
 {
     *ovf = 0;
     if (!a.m) return 0;
+    const uint64_t u = mag(a.m);
     if (k >= 0) {
-        if (k > 18) {
+        if (k > 18 || (u128) u * P10[k] > (u128) Q_FMAX) {
             *ovf = qd_sign(a);
             return 0;
         }
-        const i128 v = (i128) a.m * p10((int) k);
-        if (v > Q_FMAX || v < Q_FMIN) {
-            *ovf = qd_sign(a);
-            return 0;
-        }
-        return (int64_t) v;
+        const int64_t v = (int64_t) (u * P10[k]);
+        return a.m < 0 ? -v : v;
     }
-    if (k < -38) return dir < 0 ? (a.m < 0 ? -1 : 0) : (a.m > 0 ? 1 : 0);   /* |a| is less than one quantum */
-    const i128 u = p10((int) -k);
-    i128 q = a.m / u;
-    if (a.m % u) q += dir < 0 ? (a.m < 0 ? -1 : 0) : (a.m > 0 ? 1 : 0);
-    return (int64_t) q;
+    /* a part of one quantum rounds away from zero on the outward side */
+    const uint64_t q = k < -18 ? 0 : u / P10[-k];
+    const bool rest = k < -18 || u % P10[-k] != 0;
+    const int64_t v = (int64_t) q;
+    if (a.m < 0) return rest && dir < 0 ? -v - 1 : -v;
+    return rest && dir > 0 ? v + 1 : v;
 }
 
 QInterval qd_to_fixed(QDecIv v, int scale)

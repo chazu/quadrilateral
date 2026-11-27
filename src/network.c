@@ -324,11 +324,9 @@ static QDecIv dec_of(const QNet *net, QnCell c)
 
 QDecIv qn_get_dec(const QNet *net, QnCell c) { return valid_cell(net, c) ? dec_of(net, c) : qd_top(); }
 
-QnStatus qn_tell_dec(QNet *net, QnCell c, QDecIv v)
+/* qn_tell_dec for a value that the arithmetic gives, which is valid */
+static QnStatus tell_dec(QNet *net, QnCell c, QDecIv v)
 {
-    if (!valid_cell(net, c)) return QN_ECELL;
-    if (is_set(net, c)) return QN_EDOMAIN;
-    if (!qd_iv_valid(v)) return QN_EVALUE;
     Cell *cell = &net->cells[c];
     if (cell->domain != D_FLOAT) return qn_tell(net, c, qd_to_fixed(v, cell->type.scale));
     if (net->contradicted) return QN_CONTRADICTION;
@@ -344,6 +342,14 @@ QnStatus qn_tell_dec(QNet *net, QnCell c, QDecIv v)
     cell->ehi = m.hi.e;
     wake(net, cell);
     return QN_OK;
+}
+
+QnStatus qn_tell_dec(QNet *net, QnCell c, QDecIv v)
+{
+    if (!valid_cell(net, c)) return QN_ECELL;
+    if (is_set(net, c)) return QN_EDOMAIN;
+    if (!qd_iv_valid(v)) return QN_EVALUE;
+    return tell_dec(net, c, v);
 }
 
 bool qn_contradicted_by(const QNet *net, uint32_t *propagator)
@@ -713,7 +719,7 @@ static void tell_upper(QNet *net, QnCell c, QDec hi, bool strict)
 {
     if (hi.m == Q_INF) return;
     if (is_float(net, c)) {
-        qn_tell_dec(net, c, (QDecIv) { qd_ninf(), strict ? qd_next_down(hi) : hi });
+        tell_dec(net, c, (QDecIv) { qd_ninf(), strict ? qd_next_down(hi) : hi });
         return;
     }
     int64_t u = qd_to_fixed((QDecIv) { qd_ninf(), hi }, net->cells[c].type.scale).hi;
@@ -726,7 +732,7 @@ static void tell_lower(QNet *net, QnCell c, QDec lo, bool strict)
 {
     if (lo.m == Q_NINF) return;
     if (is_float(net, c)) {
-        qn_tell_dec(net, c, (QDecIv) { strict ? qd_next_up(lo) : lo, qd_inf() });
+        tell_dec(net, c, (QDecIv) { strict ? qd_next_up(lo) : lo, qd_inf() });
         return;
     }
     int64_t l = qd_to_fixed((QDecIv) { lo, qd_inf() }, net->cells[c].type.scale).lo;
@@ -751,18 +757,18 @@ static void run_reify_float(QNet *net, const Prop *p)
     else if (!qd_meet(xv, r, &m)) qn_tell_set(net, b, 1);
     uint64_t bv = qn_get_set(net, b);
     if (bv == 2) {
-        qn_tell_dec(net, x, r);
+        tell_dec(net, x, r);
     } else if (bv == 1) {
         /* x is outside r: narrow x only when the complement of r is one interval */
         if (r.lo.m == Q_NINF && r.hi.m == Q_INF) qn_tell_set(net, b, 0);
         else if (r.lo.m == Q_NINF) {
             const QDec above = qd_next_up(r.hi);
             if (above.m == Q_INF) qn_tell_set(net, b, 0);
-            else qn_tell_dec(net, x, (QDecIv) { above, qd_inf() });
+            else tell_dec(net, x, (QDecIv) { above, qd_inf() });
         } else if (r.hi.m == Q_INF) {
             const QDec below = qd_next_down(r.lo);
             if (below.m == Q_NINF) qn_tell_set(net, b, 0);
-            else qn_tell_dec(net, x, (QDecIv) { qd_ninf(), below });
+            else tell_dec(net, x, (QDecIv) { qd_ninf(), below });
         }
     }
 }
@@ -775,22 +781,22 @@ static void run_float(QNet *net, const Prop *p)
     switch (p->kind) {
     case P_SUM: {
         const QDecIv z = dec_of(net, p->c[0]), x = dec_of(net, p->c[1]), y = dec_of(net, p->c[2]);
-        qn_tell_dec(net, p->c[0], qd_add(x, y));
-        qn_tell_dec(net, p->c[1], qd_sub(z, y));
-        qn_tell_dec(net, p->c[2], qd_sub(z, x));
+        tell_dec(net, p->c[0], qd_add(x, y));
+        tell_dec(net, p->c[1], qd_sub(z, y));
+        tell_dec(net, p->c[2], qd_sub(z, x));
         break;
     }
     case P_PRODUCT: {
         const QDecIv z = dec_of(net, p->c[0]), x = dec_of(net, p->c[1]), y = dec_of(net, p->c[2]);
-        qn_tell_dec(net, p->c[0], qd_mul(x, y));
-        qn_tell_dec(net, p->c[1], qd_div(z, y));
-        qn_tell_dec(net, p->c[2], qd_div(z, x));
+        tell_dec(net, p->c[0], qd_mul(x, y));
+        tell_dec(net, p->c[1], qd_div(z, y));
+        tell_dec(net, p->c[2], qd_div(z, x));
         break;
     }
     case P_EQUAL: {
         const QDecIv a = dec_of(net, p->c[0]), b = dec_of(net, p->c[1]);
-        qn_tell_dec(net, p->c[0], b);
-        qn_tell_dec(net, p->c[1], a);
+        tell_dec(net, p->c[0], b);
+        tell_dec(net, p->c[1], a);
         break;
     }
     case P_LE: {
@@ -815,7 +821,7 @@ static void run_float(QNet *net, const Prop *p)
         const QnCell z = p->c[0];
         if (is_float(net, z)) {
             QDecIv m;
-            if (qd_meet(dec_of(net, z), r, &m)) qn_tell_dec(net, z, m);
+            if (qd_meet(dec_of(net, z), r, &m)) tell_dec(net, z, m);
         } else {
             QInterval f = qd_to_fixed(r, net->cells[z].type.scale), m;
             if (qi_meet(net->cells[z].cur, f, &m)) qn_tell(net, z, m);
