@@ -18,7 +18,10 @@ static i128 p10(int k)
 {
     if (!P10[0]) {
         i128 v = 1;
-        for (int i = 0; i < 39; i++, v *= 10) P10[i] = v;
+        for (int i = 0; i < 39; i++) {
+            P10[i] = v;
+            if (i < 38) v *= 10;      /* 10^39 does not fit */
+        }
     }
     return P10[k];
 }
