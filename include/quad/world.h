@@ -332,8 +332,32 @@ typedef struct {
     int64_t  row_size, column_size;
 } QwFlowGain;
 
+/* A floor of a stock of the group: the stock never goes below `floor` quanta. The field of the stock states it,
+ * as `volume: %volume & >=0m^3` (ADR 0027 section 6). */
+typedef struct {
+    QnCell  stock;
+    int64_t floor;
+} QwFloor;
+
 /* Makes the group of the world, once, before the first run. The world copies the arrays. */
-QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGain *gains, size_t ngains);
+QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGain *gains, size_t ngains, const QwFloor *floors,
+                  size_t nfloors);
+
+/* Counts of the group, for a report. The fails count trials that did not hold, by their reason */
+typedef struct {
+    uint64_t steps, trials, plain, reads, probes, paths, trial_epochs;
+    uint64_t fail_read;       /* the laws at a trial state: a contradiction, or a rate with no bound */
+    uint64_t fail_solve;      /* the matrix of the step is singular */
+    uint64_t fail_agree;      /* the laws do not agree with the trial, and a probe did not confirm a gain */
+    uint64_t fail_rounds;     /* no state held in the rounds of a trial */
+    uint64_t fail_accuracy;   /* a trial held, and the net flow changed by more than the tolerance */
+    uint64_t fail_path;       /* a rate or a ratio has no bound over the path of the step */
+    uint64_t one_tick;        /* no trial held at one tick */
+    uint64_t limited;         /* steps in which the limiter overruled a law */
+    uint64_t at_limit;        /* steps as long as the limit of the world: a stop, or the horizon of a kernel in C */
+} QwGroupStats;
+void qw_group_stats(const QWorld *w, QwGroupStats *out);
+
 uint64_t qw_trials(const QWorld *w);                   /* the epochs of the trials of the group so far */
 int64_t  qw_group_moved(const QWorld *w, size_t flow); /* what the flow moved so far, in quanta of its stock */
 

@@ -258,7 +258,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         const char *model = ku->model == QI_NONE ? NULL : ir->phens[ku->phen].models[ku->model];
         const QkKernel *k;
         if (group && ku->ntransfers && ku->transfers[0].rate != QI_NONE) {
-            for (uint32_t t = 0; t < ku->ntransfers; t++) {
+            for (uint32_t t = 0; t < ku->ntransfers && !s; t++) {
                 const QiTransfer *tr = &ku->transfers[t];
                 const uint32_t flow = (uint32_t) gflows.n;
                 QwFlow f = { tr->from == QI_NONE ? QW_NO_CELL : cells[tr->from], tr->to == QI_NONE ? QW_NO_CELL : cells[tr->to],
@@ -296,7 +296,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         }
         if (!s) s = model ? qw_model_attach(w, phens[ku->phen], model, k) : qw_attach(w, phens[ku->phen], k);
     }
-    if (!s && group) s = qw_group(w, gflows.v, gflows.n, ggains.v, ggains.n);
+    if (!s && group) s = qw_group(w, gflows.v, gflows.n, ggains.v, ggains.n, NULL, 0);
     VEC_FREE(gflows);
     VEC_FREE(ggains);
     for (uint32_t i = 0; i < ir->nmaps && !s; i++) {

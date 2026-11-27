@@ -5,28 +5,35 @@
 #include <string.h>
 
 /* The step of a group of stocks: a port of proto/implicit/lab.py (see
- * group.h). This is milestone 1 and 2 of the prototype: a trial holds only
- * at whole quanta, and the laws at that state must agree with it. It has no
- * part below one quantum, no probe, no trial with no gains, and no limiter. */
+ * group.h), with the part below one quantum, the probe, the trial with no
+ * gains, the limiter, and a check of the laws over the path of each step. */
 
 typedef __int128 i128;
 
 /* --- the numbers ------------------------------------------------------------------- */
 
+static i128 P10[39];
+
 static i128 p10(int k)
 {
-    i128 v = 1;
-    while (k-- > 0) v *= 10;
-    return v;
+    if (!P10[0]) {
+        i128 v = 1;
+        for (int i = 0; i < 39; i++, v *= 10) P10[i] = v;
+    }
+    return P10[k];
 }
 
 static const i128 LOW = (i128) 100000000000000000LL, HIGH = (i128) 1000000000000000000LL;   /* 10^17, 10^18 */
 
 static int digits(i128 a)
 {
-    int d = 1;
-    for (i128 t = 10; d < 38 && a >= t; t *= 10) d++;
-    return d;
+    int lo = 1, hi = 38;                 /* the count d with 10^(d-1) <= a < 10^d */
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (a >= p10(mid)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 
 /* v × 10^e with 18 digits, toward zero */
@@ -124,7 +131,6 @@ static int64_t isqrt64(int64_t v)
 }
 
 static QgNum num_one(void) { return make(1, 0); }
-
 /* --- the stepper --------------------------------------------------------------------- */
 
 enum { ROUNDS = 4, SLACK = 1 };
@@ -133,18 +139,20 @@ struct QgStepper {
     uint32_t n, k;
     int32_t *src, *dst;
     int      tick;
+    int64_t *floor;              /* for each stock: its floor in quanta, if `has` */
+    uint8_t *has;
     QgNum   *carry;              /* for each flow: the part of a quantum that it did not move */
     QgNum   *was;                /* for each stock: its net flow in the step before, in quanta for each second */
     QgNum    hb;                 /* the length of the step before, in seconds */
     bool     before;
     int64_t  h;                  /* the length of the next trial, in ticks */
-    uint64_t trials, reads, steps;
+    QgStats  st;
     /* scratch */
-    QgLaws   cache, cur, nxt;
-    bool     have_cache;
-    QgNum   *a, *jm, *res, *d, *x, *f, *allow, *m, *rates, *wd;
-    int64_t *q, *qn;
+    QgLaws   cache, cur, nxt, probe;
+    QgNum   *a, *jm, *res, *rhs, *d, *x, *e, *en, *f, *fp, *allow, *m, *rates, *wd, *move, *tmp;
+    int64_t *q, *qn, *qp, *lo, *hi, *xq;   /* the trial state is xq + x: a whole part, and x with |x| <= 1/2 */
     uint32_t *live;
+    uint8_t *sure, *lim;
 };
 
 static bool laws_new(QgLaws *l, uint32_t n, uint32_t k)
@@ -183,27 +191,19 @@ QgStepper *qg_new(uint32_t n, uint32_t k, const int32_t *src, const int32_t *dst
     s->k = k;
     s->tick = tick;
     s->h = 1;
-    const size_t nn = (size_t) (n ? n : 1) * (n ? n : 1) + (n ? n : 1);
-    s->src = calloc(k ? k : 1, sizeof *s->src);
-    s->dst = calloc(k ? k : 1, sizeof *s->dst);
-    s->carry = calloc(k ? k : 1, sizeof *s->carry);
-    s->was = calloc(n ? n : 1, sizeof *s->was);
-    s->a = calloc(nn, sizeof *s->a);
-    s->jm = calloc(nn, sizeof *s->jm);
-    s->res = calloc(n ? n : 1, sizeof *s->res);
-    s->d = calloc(n ? n : 1, sizeof *s->d);
-    s->x = calloc(n ? n : 1, sizeof *s->x);
-    s->f = calloc(n ? n : 1, sizeof *s->f);
-    s->allow = calloc(n ? n : 1, sizeof *s->allow);
-    s->m = calloc(nn, sizeof *s->m);
-    s->rates = calloc(k ? k : 1, sizeof *s->rates);
-    s->wd = calloc(n ? n : 1, sizeof *s->wd);
-    s->q = calloc(n ? n : 1, sizeof *s->q);
-    s->qn = calloc(n ? n : 1, sizeof *s->qn);
-    s->live = calloc(n ? n : 1, sizeof *s->live);
-    bool ok = s->src && s->dst && s->carry && s->was && s->a && s->jm && s->res && s->d && s->x && s->f && s->allow &&
-              s->m && s->rates && s->wd && s->q && s->qn && s->live && laws_new(&s->cache, n, k) &&
-              laws_new(&s->cur, n, k) && laws_new(&s->nxt, n, k);
+    const size_t n1 = n ? n : 1, k1 = k ? k : 1, nn = n1 * n1 + n1;
+    bool ok = (s->src = calloc(k1, sizeof *s->src)) && (s->dst = calloc(k1, sizeof *s->dst)) &&
+              (s->floor = calloc(n1, sizeof *s->floor)) && (s->has = calloc(n1, 1)) && (s->carry = calloc(k1, sizeof *s->carry)) &&
+              (s->was = calloc(n1, sizeof *s->was)) && (s->a = calloc(nn, sizeof *s->a)) && (s->jm = calloc(nn, sizeof *s->jm)) &&
+              (s->m = calloc(nn, sizeof *s->m)) && (s->res = calloc(n1, sizeof(QgNum))) && (s->rhs = calloc(n1, sizeof(QgNum))) &&
+              (s->d = calloc(n1, sizeof(QgNum))) && (s->x = calloc(n1, sizeof(QgNum))) && (s->e = calloc(n1, sizeof(QgNum))) &&
+              (s->en = calloc(n1, sizeof(QgNum))) && (s->f = calloc(n1, sizeof(QgNum))) && (s->fp = calloc(n1, sizeof(QgNum))) &&
+              (s->allow = calloc(n1, sizeof(QgNum))) && (s->rates = calloc(k1, sizeof(QgNum))) && (s->wd = calloc(n1, sizeof(QgNum))) &&
+              (s->move = calloc(n1, sizeof(QgNum))) && (s->tmp = calloc(n1, sizeof(QgNum))) && (s->q = calloc(n1, sizeof(int64_t))) &&
+              (s->qn = calloc(n1, sizeof(int64_t))) && (s->qp = calloc(n1, sizeof(int64_t))) && (s->lo = calloc(n1, sizeof(int64_t))) &&
+              (s->hi = calloc(n1, sizeof(int64_t))) && (s->xq = calloc(n1, sizeof(int64_t))) && (s->live = calloc(n1, sizeof(uint32_t))) && (s->sure = calloc(n1, 1)) &&
+              (s->lim = calloc(k1, 1)) && laws_new(&s->cache, n, k) && laws_new(&s->cur, n, k) && laws_new(&s->nxt, n, k) &&
+              laws_new(&s->probe, n, k);
     if (!ok) {
         qg_free(s);
         return NULL;
@@ -218,47 +218,36 @@ QgStepper *qg_new(uint32_t n, uint32_t k, const int32_t *src, const int32_t *dst
 void qg_free(QgStepper *s)
 {
     if (!s) return;
-    free(s->src);
-    free(s->dst);
-    free(s->carry);
-    free(s->was);
-    free(s->a);
-    free(s->jm);
-    free(s->res);
-    free(s->d);
-    free(s->x);
-    free(s->f);
-    free(s->allow);
-    free(s->m);
-    free(s->rates);
-    free(s->wd);
-    free(s->q);
-    free(s->qn);
-    free(s->live);
+    void *p[] = { s->src, s->dst, s->floor, s->has, s->carry, s->was, s->a, s->jm, s->m, s->res, s->rhs, s->d, s->x, s->e,
+                  s->en, s->f, s->fp, s->allow, s->rates, s->wd, s->move, s->tmp, s->q, s->qn, s->qp, s->lo, s->hi, s->xq, s->live,
+                  s->sure, s->lim };
+    for (size_t i = 0; i < sizeof p / sizeof *p; i++) free(p[i]);
     laws_free(&s->cache);
     laws_free(&s->cur);
     laws_free(&s->nxt);
+    laws_free(&s->probe);
     free(s);
 }
 
-void qg_forget(QgStepper *s) { s->before = false; }
-
-void qg_counts(const QgStepper *s, uint64_t *trials, uint64_t *reads, uint64_t *steps)
+void qg_floor(QgStepper *s, uint32_t i, int64_t floor)
 {
-    *trials = s->trials;
-    *reads = s->reads;
-    *steps = s->steps;
+    if (i >= s->n) return;
+    s->has[i] = 1;
+    s->floor[i] = floor;
 }
 
-static bool laws_read(QgStepper *s, QgRead read, void *ctx, const int64_t *q, QgLaws *out)
+void qg_forget(QgStepper *s) { s->before = false; }
+void qg_stats(const QgStepper *s, QgStats *out) { *out = s->st; }
+
+static bool laws_read(QgStepper *s, const QgWorld *W, const int64_t *q, QgLaws *out)
 {
     memset(out->rate, 0, s->k * sizeof *out->rate);
     memset(out->gain, 0, (size_t) s->k * s->n * sizeof *out->gain);
     memset(out->width, 0, s->n * sizeof *out->width);
     memset(out->tol, 0, s->n * sizeof *out->tol);
     memset(out->on, 0, s->n * sizeof *out->on);
-    s->reads++;
-    return read(ctx, q, out);
+    s->st.reads++;
+    return W->read(W->ctx, q, out);
 }
 
 /* the net flow of each stock, in quanta for each second */
@@ -266,6 +255,7 @@ static void net(const QgStepper *s, const QgNum *rate, QgNum *f)
 {
     for (uint32_t i = 0; i < s->n; i++) f[i] = (QgNum) { 0, 0 };
     for (uint32_t k = 0; k < s->k; k++) {
+        if (!rate[k].m) continue;
         if (s->src[k] >= 0) f[s->src[k]] = qg_sub(f[s->src[k]], rate[k]);
         if (s->dst[k] >= 0) f[s->dst[k]] = qg_add(f[s->dst[k]], rate[k]);
     }
@@ -283,6 +273,15 @@ static void jac(const QgStepper *s, const QgNum *gain, QgNum *j)
             if (s->src[k] >= 0) j[(size_t) s->src[k] * n + c] = qg_sub(j[(size_t) s->src[k] * n + c], g);
             if (s->dst[k] >= 0) j[(size_t) s->dst[k] * n + c] = qg_add(j[(size_t) s->dst[k] * n + c], g);
         }
+}
+
+/* row i of J times v */
+static QgNum row_times(const QgStepper *s, const QgNum *j, uint32_t i, const QgNum *v)
+{
+    QgNum t = { 0, 0 };
+    for (uint32_t c = 0; c < s->n; c++)
+        if (v[c].m && j[(size_t) i * s->n + c].m) t = qg_add(t, qg_mul(j[(size_t) i * s->n + c], v[c]));
+    return t;
 }
 
 /* Gauss elimination with a pivot by size, on the stocks `live` (m of them): A d = rhs. False if A is singular. */
@@ -308,20 +307,22 @@ static bool solve(QgStepper *s, const uint32_t *live, uint32_t m, const QgNum *r
         for (uint32_t r = c + 1; r < m; r++) {
             if (!a[(size_t) r * w + c].m) continue;
             const QgNum f = qg_div(a[(size_t) r * w + c], a[(size_t) c * w + c]);
-            for (uint32_t k = c; k <= m; k++) a[(size_t) r * w + k] = qg_sub(a[(size_t) r * w + k], qg_mul(f, a[(size_t) c * w + k]));
+            for (uint32_t k = c; k <= m; k++)
+                if (a[(size_t) c * w + k].m) a[(size_t) r * w + k] = qg_sub(a[(size_t) r * w + k], qg_mul(f, a[(size_t) c * w + k]));
         }
     }
     for (uint32_t r = m; r-- > 0;) {
         QgNum t = a[(size_t) r * w + m];
-        for (uint32_t k = r + 1; k < m; k++) t = qg_sub(t, qg_mul(a[(size_t) r * w + k], d[live[k]]));
+        for (uint32_t k = r + 1; k < m; k++)
+            if (a[(size_t) r * w + k].m) t = qg_sub(t, qg_mul(a[(size_t) r * w + k], d[live[k]]));
         d[live[r]] = qg_div(t, a[(size_t) r * w + r]);
     }
     return true;
 }
 
 /* What a test allows for each stock, in quanta: a part of the move, some quanta, and what its rate cells cannot
- * say. With tol / 2 the accuracy rule reads: the net flow of a stock changes by at most the tolerance from one
- * step to the next. Each flow moves whole quanta and keeps a carry of up to half a quantum. */
+ * say (ADR 0027 section 5). With tol / 2 the accuracy rule reads: the net flow of a stock changes by at most the
+ * tolerance from one step to the next. Each flow moves whole quanta and keeps a carry of up to half a quantum. */
 static void allowance(const QgStepper *s, QgNum h, const QgNum *move, const QgLaws *l, const QgNum *width, QgNum *out)
 {
     const QgNum half = make(5, -1);
@@ -330,116 +331,332 @@ static void allowance(const QgStepper *s, QgNum h, const QgNum *move, const QgLa
                         qg_mul(h, width[i]));
 }
 
-/* A trial of a step of `ticks` from q0. True if a state holds: then s->rates has the rates to move, s->x the
- * state at the end, and s->wd the half widths. A trial holds only at whole quanta, where the laws agree with it
- * within the allowance. So a wrong gain makes a trial fail, and the step shorter: it cannot make a flow that the
- * laws do not show. */
-static bool trial(QgStepper *s, QgRead read, void *ctx, const int64_t *q0, int64_t ticks)
+/* The trial state of stock i is base + t: its whole part in xq, and the rest in x. A stock can have 10^18 quanta,
+ * and a QgNum has 18 digits, so the part below one quantum is kept apart from the whole part */
+static bool set_x(QgStepper *s, uint32_t i, int64_t base, QgNum t)
 {
-    s->trials++;
-    const uint32_t n = s->n;
+    bool ok = true;
+    const int64_t r = qg_round(t, &ok);
+    if (!ok || (r > 0 && base > INT64_MAX - r) || (r < 0 && base < INT64_MIN - r)) return false;
+    s->xq[i] = base + r;
+    s->x[i] = qg_sub(t, make(r, 0));
+    return true;
+}
+
+/* the trial state of stock i minus `from` quanta */
+static QgNum x_minus(const QgStepper *s, uint32_t i, int64_t from) { return qg_add(make(s->xq[i] - from, 0), s->x[i]); }
+
+/* The whole quanta of a trial state: to the nearest, and never below a floor */
+static void quanta(const QgStepper *s, int64_t *out)
+{
+    for (uint32_t i = 0; i < s->n; i++) {
+        out[i] = s->xq[i];
+        if (s->has[i] && out[i] < s->floor[i]) out[i] = s->floor[i];
+    }
+}
+
+/* the flow k takes from the stock i in this direction */
+static bool takes(const QgStepper *s, uint32_t k, uint32_t i, QgNum r)
+{
+    return ((int32_t) i == s->src[k] && r.m > 0) || ((int32_t) i == s->dst[k] && r.m < 0);
+}
+
+/* The limiter on rates (ADR 0027 section 6): a stock with a floor gives at most what it has above the floor and
+ * what the step brings in. Each outflow of such a stock gets smaller by the same part. True if a rate changed. */
+static bool shrink(QgStepper *s, QgNum h, const int64_t *q0, QgNum *rates)
+{
+    bool changed = false;
+    for (uint32_t round = 0; round <= s->n; round++) {
+        bool again = false;
+        for (uint32_t i = 0; i < s->n; i++) {
+            if (!s->has[i]) continue;
+            QgNum in = { 0, 0 }, out = { 0, 0 };
+            for (uint32_t k = 0; k < s->k; k++) {
+                if (!rates[k].m || ((int32_t) i != s->src[k] && (int32_t) i != s->dst[k])) continue;
+                if (takes(s, k, i, rates[k])) out = qg_add(out, qg_abs(rates[k]));
+                else in = qg_add(in, qg_abs(rates[k]));
+            }
+            if (!out.m) continue;
+            const QgNum have = qg_add(make(q0[i] - s->floor[i], 0), qg_mul(h, in)), want = qg_mul(h, out);
+            if (qg_cmp(want, have) <= 0) continue;
+            again = changed = true;
+            const QgNum part = have.m > 0 ? qg_div(have, want) : (QgNum) { 0, 0 };
+            for (uint32_t k = 0; k < s->k; k++)
+                if (rates[k].m && takes(s, k, i, rates[k])) {
+                    rates[k] = qg_mul(rates[k], part);
+                    s->lim[k] = 1;
+                }
+        }
+        if (!again) break;
+    }
+    return changed;
+}
+
+/* The limiter on the amounts of a step: a stock with a floor gives at most what it has. Each outflow gets smaller
+ * by the same part, and it loses its carry. */
+static void limit(QgStepper *s, const int64_t *q0, int64_t *amounts)
+{
+    for (uint32_t round = 0; round <= s->n; round++) {
+        bool again = false;
+        for (uint32_t i = 0; i < s->n; i++) {
+            if (!s->has[i]) continue;
+            __int128 in = 0, out = 0;
+            for (uint32_t k = 0; k < s->k; k++) {
+                const int64_t a = amounts[k];
+                if (!a || ((int32_t) i != s->src[k] && (int32_t) i != s->dst[k])) continue;
+                const bool take = ((int32_t) i == s->src[k] && a > 0) || ((int32_t) i == s->dst[k] && a < 0);
+                if (take) out += a < 0 ? -(__int128) a : a;
+                else in += a < 0 ? -(__int128) a : a;
+            }
+            const __int128 have = (__int128) q0[i] - s->floor[i] + in;
+            if (!out || out <= have) continue;
+            again = true;
+            for (uint32_t k = 0; k < s->k; k++) {
+                const int64_t a = amounts[k];
+                const bool take = a && (((int32_t) i == s->src[k] && a > 0) || ((int32_t) i == s->dst[k] && a < 0));
+                if (!take) continue;
+                const __int128 part = have <= 0 ? 0 : (a < 0 ? -(__int128) a : a) * have / out;
+                amounts[k] = (int64_t) (a > 0 ? part : -part);
+                s->carry[k] = (QgNum) { 0, 0 };
+                s->lim[k] = 1;
+            }
+        }
+        if (!again) return;
+    }
+}
+
+/* A trial of a step of `ticks` from q0 (lab.py, trial). True if a state holds: then s->rates has the rates to
+ * move, s->x the state at the end, and s->wd the half widths.
+ *
+ * The laws can be read only at whole quanta. The state at the end is a point q of whole quanta and, for some
+ * stocks, a part e below one quantum. The rates at q + e are the rates at q and the gains times e. The gains of a
+ * stock are used in that way only if the laws confirmed them in this trial: the stock moved by whole quanta and
+ * the gains predicted what the laws said, or a probe read the laws one quantum next to q. A stock with gains that
+ * are not confirmed has no part e: the laws at q must agree with the state within the allowance. So a wrong gain
+ * makes a trial fail, and the step shorter. It does not make a flow that the laws do not show.
+ *
+ * plain: a trial with no gains at all, after a trial with the gains failed. So wrong gains cost at most what no
+ * gains cost. */
+static bool trial(QgStepper *s, const QgWorld *W, const int64_t *q0, int64_t ticks, bool plain)
+{
+    s->st.trials++;
+    if (plain) s->st.plain++;
+    const uint32_t n = s->n, K = s->k;
     const QgNum h = make(ticks, s->tick), one = num_one(), four = make(4, 0);
-    laws_copy(&s->cur, &s->cache, n, s->k);
+    laws_copy(&s->cur, &s->cache, n, K);
+    if (plain) memset(s->cur.gain, 0, (size_t) K * n * sizeof *s->cur.gain);
     memcpy(s->q, q0, n * sizeof *q0);
-    for (uint32_t i = 0; i < n; i++) s->wd[i] = s->cache.width[i];
-    QgNum *move = s->d;            /* reused after the solve */
-    for (uint32_t round = 0; round < ROUNDS + n; round++) {
+    memset(s->lim, 0, K);
+    for (uint32_t i = 0; i < n; i++) {
+        s->wd[i] = s->cache.width[i];
+        s->e[i] = (QgNum) { 0, 0 };
+        s->sure[i] = 0;
+    }
+    /* ROUNDS + n rounds, and more while each round at least halves the change of the state before it: the laws of a
+     * world are rounded, so a trial converges at a rate and not in one round. A trial that does not converge so
+     * stops at ROUNDS + n rounds */
+    const uint32_t base = ROUNDS + n;
+    QgNum prev = { 0, 0 };
+    for (uint32_t round = 0; round < 4 * base; round++) {
         net(s, s->cur.rate, s->f);
         jac(s, s->cur.gain, s->jm);
         for (uint32_t i = 0; i < n; i++) {
             for (uint32_t c = 0; c < n; c++) {
-                QgNum v = qg_mul(h, s->jm[(size_t) i * n + c]);
+                const QgNum v = qg_mul(h, s->jm[(size_t) i * n + c]);
                 s->a[(size_t) i * n + c] = i == c ? qg_sub(one, v) : (QgNum) { -v.m, v.e };
             }
-            const QgNum r = qg_sub(make(s->q[i] - q0[i], 0), qg_mul(h, s->f[i]));
-            s->res[i] = (QgNum) { -r.m, r.e };        /* the right side: minus the residual */
+            const QgNum flow = qg_add(s->f[i], row_times(s, s->jm, i, s->e));
+            s->res[i] = qg_sub(qg_add(make(s->q[i] - q0[i], 0), s->e[i]), qg_mul(h, flow));
+            s->rhs[i] = (QgNum) { -s->res[i].m, s->res[i].e };
         }
         uint32_t m = 0;
         for (uint32_t i = 0; i < n; i++) s->live[m++] = i;
         for (;;) {
             for (uint32_t i = 0; i < n; i++) s->d[i] = (QgNum) { 0, 0 };
-            if (m && !solve(s, s->live, m, s->res, s->d)) return false;
-            bool ok = true;
-            for (uint32_t i = 0; i < n; i++) {
-                s->x[i] = qg_add(make(s->q[i], 0), s->d[i]);
-                s->qn[i] = qg_round(s->x[i], &ok);
+            if (m && !solve(s, s->live, m, s->rhs, s->d)) {
+                s->st.fail_solve++;
+                return false;
             }
-            if (!ok) return false;
-            /* a stock that stays at its quantum has no part below it: it is pinned, and the others solve again */
+            bool fits = true;
+            for (uint32_t i = 0; i < n && fits; i++) fits = set_x(s, i, s->q[i], qg_add(s->e[i], s->d[i]));
+            if (!fits) {
+                s->st.fail_solve++;
+                return false;
+            }
+            quanta(s, s->qn);
+            /* a stock that stays at its quantum, with gains that are not confirmed, has no part e */
             uint32_t keep = 0;
             for (uint32_t r = 0; r < m; r++)
-                if (s->qn[s->live[r]] != s->q[s->live[r]]) s->live[keep++] = s->live[r];
+                if (s->qn[s->live[r]] != s->q[s->live[r]] || s->sure[s->live[r]]) s->live[keep++] = s->live[r];
             if (keep == m) break;
             m = keep;
         }
+        for (uint32_t i = 0; i < n; i++) s->move[i] = x_minus(s, i, q0[i]);
+        allowance(s, h, s->move, &s->cache, s->wd, s->allow);
         bool same = true;
         for (uint32_t i = 0; i < n && same; i++) same = s->qn[i] == s->q[i];
-        if (same) {
-            /* the laws at q must agree with the step: |q - q0 - h f(q)| × 4 within the allowance */
-            for (uint32_t i = 0; i < n; i++) move[i] = make(s->q[i] - q0[i], 0);
-            allowance(s, h, move, &s->cache, s->wd, s->allow);
-            for (uint32_t i = 0; i < n; i++) {
-                const QgNum r = qg_sub(make(s->q[i] - q0[i], 0), qg_mul(h, s->f[i]));
-                if (qg_cmp(qg_mul(qg_abs(r), four), s->allow[i]) > 0) return false;
-            }
-            memcpy(s->rates, s->cur.rate, s->k * sizeof *s->rates);
-            for (uint32_t i = 0; i < n; i++) s->x[i] = make(s->q[i], 0);
-            return true;
+        if (getenv("QG_TRACE")) {
+            fprintf(stderr, "  trial %lld plain %d round %u: q %lld e %lldE%d x %lldE%d qn %lld sure %d same %d res %lldE%d\n", (long long) ticks, plain, round,
+                    (long long) s->q[0], (long long) s->e[0].m, s->e[0].e, (long long) s->xq[0], s->x[0].e, (long long) s->qn[0], s->sure[0], same,
+                    (long long) s->res[0].m, s->res[0].e);
         }
-        if (!laws_read(s, read, ctx, s->qn, &s->nxt)) return false;
-        for (uint32_t i = 0; i < n; i++)
+        if (same) {
+            for (uint32_t i = 0; i < n; i++) s->en[i] = x_minus(s, i, s->q[i]);
+            uint8_t *in_live = (uint8_t *) s->tmp;          /* n bytes of scratch */
+            memset(in_live, 0, n);
+            for (uint32_t r = 0; r < m; r++) in_live[s->live[r]] = 1;
+            int bad = -1;
+            for (uint32_t i = 0; i < n && bad < 0; i++) {
+                if (in_live[i]) continue;
+                const QgNum flow = qg_add(s->f[i], row_times(s, s->jm, i, s->en));
+                const QgNum r = qg_sub(make(s->q[i] - q0[i], 0), qg_mul(h, flow));
+                if (qg_cmp(qg_mul(qg_abs(r), four), s->allow[i]) > 0) bad = (int) i;
+            }
+            if (bad < 0) {
+                for (uint32_t k = 0; k < K; k++) {
+                    QgNum r = s->cur.rate[k];
+                    for (uint32_t c = 0; c < n; c++)
+                        if (s->en[c].m && s->cur.gain[(size_t) k * n + c].m) r = qg_add(r, qg_mul(s->cur.gain[(size_t) k * n + c], s->en[c]));
+                    s->rates[k] = r;
+                }
+                /* the limiter belongs to the trial: what a stock at its floor cannot give does not move, and the
+                 * state at the end is the state after the limiter */
+                if (shrink(s, h, q0, s->rates)) {
+                    net(s, s->rates, s->f);
+                    for (uint32_t i = 0; i < n; i++)
+                        if (!set_x(s, i, q0[i], qg_mul(h, s->f[i]))) return false;
+                }
+                return true;
+            }
+            /* a probe: the laws one quantum next to q, in the direction that the stock wants to go */
+            const uint32_t i = (uint32_t) bad;
+            int64_t way = s->res[i].m > 0 ? -1 : 1;
+            if (s->has[i] && s->q[i] + way < s->floor[i]) way = 1;
+            memcpy(s->qp, s->q, n * sizeof *s->qp);
+            s->qp[i] += way;
+            s->st.probes++;
+            if (!laws_read(s, W, s->qp, &s->probe)) {
+                s->st.fail_read++;
+                return false;
+            }
+            net(s, s->probe.rate, s->fp);
+            for (uint32_t k = 0; k < n; k++) {
+                const QgNum want = qg_mul(s->jm[(size_t) k * n + i], make(way, 0));
+                const QgNum miss = qg_mul(h, qg_sub(qg_sub(s->fp[k], s->f[k]), want));
+                if (qg_cmp(qg_abs(miss), s->allow[k]) > 0) {
+                    s->st.fail_agree++;
+                    return false;
+                }
+            }
+            s->sure[i] = 1;
+            continue;
+        }
+        QgNum step = { 0, 0 };
+        for (uint32_t i = 0; i < n; i++) {
+            const QgNum c = qg_abs(make(s->qn[i] - s->q[i], 0));
+            if (qg_cmp(c, step) > 0) step = c;
+        }
+        if (round + 1 >= base && (round == 0 || qg_cmp(qg_add(step, step), prev) > 0)) break;
+        prev = step;
+        if (!laws_read(s, W, s->qn, &s->nxt)) {
+            s->st.fail_read++;
+            return false;
+        }
+        if (plain) memset(s->nxt.gain, 0, (size_t) K * n * sizeof *s->nxt.gain);
+        net(s, s->nxt.rate, s->fp);
+        QgNum *act = s->en;
+        for (uint32_t i = 0; i < n; i++) {
+            act[i] = make(s->qn[i] - s->q[i], 0);
             if (qg_cmp(s->nxt.width[i], s->wd[i]) > 0) s->wd[i] = s->nxt.width[i];
-        memcpy(s->cur.rate, s->nxt.rate, s->k * sizeof *s->cur.rate);
-        memcpy(s->cur.gain, s->nxt.gain, (size_t) s->k * n * sizeof *s->cur.gain);
+            s->move[i] = make(s->qn[i] - q0[i], 0);
+        }
+        allowance(s, h, s->move, &s->cache, s->wd, s->allow);
+        bool agree = true;
+        for (uint32_t i = 0; i < n && agree; i++) {
+            const QgNum miss = qg_mul(h, qg_sub(qg_sub(s->fp[i], s->f[i]), row_times(s, s->jm, i, act)));
+            agree = qg_cmp(qg_abs(miss), s->allow[i]) <= 0;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            if (!agree) s->sure[i] = 0;
+            else if (act[i].m) s->sure[i] = 1;
+            s->e[i] = s->sure[i] ? x_minus(s, i, s->qn[i]) : (QgNum) { 0, 0 };
+        }
         memcpy(s->q, s->qn, n * sizeof *s->q);
+        memcpy(s->cur.rate, s->nxt.rate, K * sizeof *s->cur.rate);
+        memcpy(s->cur.gain, s->nxt.gain, (size_t) K * n * sizeof *s->cur.gain);
     }
+    s->st.fail_rounds++;
     return false;
 }
 
-/* The worst ratio of the error of a step to its allowance. The error is about half of the change of the net
- * flow inside the step, times the step. The net flow of a stock is what the stock moved for each second: in this
- * step, and in the step before. After a change from outside there is no step before, and the laws give the net
- * flow at the start. */
+/* The worst ratio of the error of a step to its allowance (lab.py, error). The error is about half of the change
+ * of the net flow inside the step, times the step. The net flow of a stock is what the stock moved for each second:
+ * in this step, and in the step before. After a change from outside there is no step before, and the laws give the
+ * net flow at the start. */
 static QgNum error(QgStepper *s, const int64_t *q0, int64_t ticks)
 {
     const uint32_t n = s->n;
     const QgNum h = make(ticks, s->tick);
-    QgNum *move = s->res, *was = s->f, hb = h;
-    for (uint32_t i = 0; i < n; i++) move[i] = qg_sub(s->x[i], make(q0[i], 0));
+    QgNum *was = s->fp, hb = h;
+    for (uint32_t i = 0; i < n; i++) s->move[i] = x_minus(s, i, q0[i]);
     if (!s->before) net(s, s->cache.rate, was);
     else {
         memcpy(was, s->was, n * sizeof *was);
         hb = s->hb;
     }
-    allowance(s, h, move, &s->cache, s->wd, s->allow);
+    allowance(s, h, s->move, &s->cache, s->wd, s->allow);
     QgNum worst = { 0, 0 };
     const QgNum hh = qg_div(qg_mul(h, h), qg_add(h, hb));
     for (uint32_t i = 0; i < n; i++) {
-        const QgNum e = qg_div(qg_mul(hh, qg_abs(qg_sub(qg_div(move[i], h), was[i]))), s->allow[i]);
+        const QgNum e = qg_div(qg_mul(hh, qg_abs(qg_sub(qg_div(s->move[i], h), was[i]))), s->allow[i]);
         if (qg_cmp(e, worst) > 0) worst = e;
     }
     return worst;
 }
 
-int64_t qg_step(QgStepper *s, QgRead read, void *ctx, const int64_t *q0, int64_t limit, int64_t *amounts)
+/* The path check: the laws over the box from the start to the end of the step. A rate or a ratio with no bound
+ * over that box says that the path crosses a place where the laws have no value, as the pole of a law. A step to
+ * the other side of it took a second root of V1 = V0 + h f(V1), where the laws agree, and the exact curve never
+ * goes there. False if the path fails. No read if no stock moved by a quantum. */
+static bool path_ok(QgStepper *s, const QgWorld *W, const int64_t *q0)
+{
+    bool moved = false, ok = true;
+    for (uint32_t i = 0; i < s->n; i++) {
+        const int64_t end = s->xq[i];
+        s->lo[i] = end < q0[i] ? end : q0[i];
+        s->hi[i] = end < q0[i] ? q0[i] : end;
+        moved |= s->lo[i] != s->hi[i];
+    }
+    if (!ok) return false;
+    if (!moved || !W->path) return true;
+    s->st.paths++;
+    return W->path(W->ctx, s->lo, s->hi);
+}
+
+int64_t qg_step(QgStepper *s, const QgWorld *W, const int64_t *q0, int64_t limit_ticks, int64_t *amounts, bool *limited)
 {
     const uint32_t n = s->n;
-    if (!laws_read(s, read, ctx, q0, &s->cache)) return 0;
-    if (limit < 1) limit = 1;
-    int64_t ticks = s->h < limit ? s->h : limit, first;
+    if (!laws_read(s, W, q0, &s->cache)) return 0;
+    int64_t ticks = s->h < limit_ticks ? s->h : limit_ticks, first;
     if (ticks < 1) ticks = 1;
     first = ticks;
     bool got;
     QgNum worst = { 0, 0 };
     const QgNum unit = num_one(), tenk = make(10000, 0);
     for (;;) {
-        got = trial(s, read, ctx, q0, ticks);
+        got = trial(s, W, q0, ticks, false);
+        if (!got) got = trial(s, W, q0, ticks, true);
+        if (got && !path_ok(s, W, q0)) {
+            s->st.fail_path++;
+            got = false;
+        }
         if (got) worst = error(s, q0, ticks);
         if ((got && qg_cmp(worst, unit) <= 0) || ticks == 1) break;
         if (!got) ticks = ticks / 2 > 1 ? ticks / 2 : 1;
         else {
+            s->st.fail_accuracy++;
             const int64_t room = isqrt64(whole(qg_div(tenk, worst)));
-            i128 t = (i128) ticks * 9 * room / 1000;
+            __int128 t = (__int128) ticks * 9 * room / 1000;
             if (t > ticks / 2) t = ticks / 2;
             ticks = t > 1 ? (int64_t) t : 1;
         }
@@ -447,22 +664,33 @@ int64_t qg_step(QgStepper *s, QgRead read, void *ctx, const int64_t *q0, int64_t
     const QgNum h = make(ticks, s->tick);
     if (!got) {
         memcpy(s->rates, s->cache.rate, s->k * sizeof *s->rates);       /* one tick with the rates now: nothing shorter exists */
+        memset(s->lim, 0, s->k);
         worst = unit;
+        s->st.one_tick++;
     }
-    for (uint32_t i = 0; i < n; i++) s->was[i] = (QgNum) { 0, 0 };
     for (uint32_t k = 0; k < s->k; k++) {
         const QgNum x = qg_add(qg_mul(s->rates[k], h), s->carry[k]);
         bool ok = true;
         const int64_t m = qg_round(x, &ok);
         amounts[k] = m;
         s->carry[k] = qg_sub(x, make(m, 0));
-        if (s->src[k] >= 0) s->was[s->src[k]] = qg_sub(s->was[s->src[k]], make(m, 0));
-        if (s->dst[k] >= 0) s->was[s->dst[k]] = qg_add(s->was[s->dst[k]], make(m, 0));
+    }
+    limit(s, q0, amounts);
+    bool any = false;
+    for (uint32_t k = 0; k < s->k; k++) {
+        limited[k] = s->lim[k] != 0;
+        any |= limited[k];
+    }
+    if (any) s->st.limited++;
+    for (uint32_t i = 0; i < n; i++) s->was[i] = (QgNum) { 0, 0 };
+    for (uint32_t k = 0; k < s->k; k++) {
+        if (s->src[k] >= 0) s->was[s->src[k]] = qg_sub(s->was[s->src[k]], make(amounts[k], 0));
+        if (s->dst[k] >= 0) s->was[s->dst[k]] = qg_add(s->was[s->dst[k]], make(amounts[k], 0));
     }
     for (uint32_t i = 0; i < n; i++) s->was[i] = qg_div(s->was[i], h);
     s->hb = h;
     s->before = true;
-    if (!(ticks == first && first == limit && limit < s->h)) {
+    if (!(ticks == first && first == limit_ticks && limit_ticks < s->h)) {
         /* the next trial: longer by the root of the room that the error left, at most 4 times. A step that only
          * a stop made short does not change it */
         int64_t grow = 4000;
@@ -471,18 +699,82 @@ int64_t qg_step(QgStepper *s, QgRead read, void *ctx, const int64_t *q0, int64_t
             if (g < grow) grow = g;
         }
         if (grow < 500) grow = 500;
-        i128 next = (i128) ticks * grow / 1000;
-        s->h = next < 1 ? 1 : next > (i128) INT64_MAX / 8 ? INT64_MAX / 8 : (int64_t) next;
+        __int128 next = (__int128) ticks * grow / 1000;
+        s->h = next < 1 ? 1 : next > (__int128) INT64_MAX / 8 ? INT64_MAX / 8 : (int64_t) next;
     }
-    s->steps++;
+    s->st.steps++;
+    if (ticks == limit_ticks) s->st.at_limit++;
     if (getenv("QG_DEBUG")) {
-        fprintf(stderr, "step %llu: ticks %lld got %d worst %lldE%d q0", (unsigned long long) s->steps, (long long) ticks, got, (long long) worst.m, worst.e);
+        fprintf(stderr, "step %llu: ticks %lld got %d worst %lldE%d q0", (unsigned long long) s->st.steps, (long long) ticks, got,
+                (long long) worst.m, worst.e);
         for (uint32_t i = 0; i < n && i < 4; i++) fprintf(stderr, " %lld", (long long) q0[i]);
-        fprintf(stderr, " | rates");
-        for (uint32_t k = 0; k < s->k && k < 4; k++) fprintf(stderr, " %lldE%d", (long long) s->rates[k].m, s->rates[k].e);
         fprintf(stderr, " | amounts");
         for (uint32_t k = 0; k < s->k && k < 4; k++) fprintf(stderr, " %lld", (long long) amounts[k]);
-        fprintf(stderr, " | gain00 %lldE%d\n", (long long) s->cache.gain[0].m, s->cache.gain[0].e);
+        fprintf(stderr, "\n");
     }
     return ticks;
+}
+
+/* --- the state -------------------------------------------------------------------------- */
+
+static void put64(unsigned char **p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++) *(*p)++ = (unsigned char) (v >> (8 * i));
+}
+
+static uint64_t get64(const unsigned char **p)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v |= (uint64_t) *(*p)++ << (8 * i);
+    return v;
+}
+
+static void put_num(unsigned char **p, QgNum x)
+{
+    put64(p, (uint64_t) x.m);
+    put64(p, (uint64_t) (int64_t) x.e);
+}
+
+static QgNum get_num(const unsigned char **p)
+{
+    QgNum x;
+    x.m = (int64_t) get64(p);
+    x.e = (int32_t) (int64_t) get64(p);
+    return x;
+}
+
+size_t qg_save(const QgStepper *s, void *buf, size_t len)
+{
+    const size_t need = 16 * ((size_t) s->k + s->n + 1) + 16;
+    if (!buf || len < need) return need;
+    unsigned char *p = buf;
+    for (uint32_t k = 0; k < s->k; k++) put_num(&p, s->carry[k]);
+    for (uint32_t i = 0; i < s->n; i++) put_num(&p, s->was[i]);
+    put_num(&p, s->hb);
+    put64(&p, s->before);
+    put64(&p, (uint64_t) s->h);
+    return need;
+}
+
+bool qg_restore(QgStepper *s, const void *buf, size_t len)
+{
+    if (len != qg_save(s, NULL, 0)) return false;
+    const unsigned char *p = buf;
+    for (uint32_t k = 0; k < s->k; k++) s->carry[k] = get_num(&p);
+    for (uint32_t i = 0; i < s->n; i++) s->was[i] = get_num(&p);
+    s->hb = get_num(&p);
+    s->before = get64(&p) != 0;
+    s->h = (int64_t) get64(&p);
+    return s->h >= 1;
+}
+
+uint64_t qg_hash(const QgStepper *s, uint64_t h)
+{
+    const size_t need = qg_save(s, NULL, 0);
+    unsigned char *buf = malloc(need);
+    if (!buf) return h;
+    qg_save(s, buf, need);
+    for (size_t i = 0; i < need; i++) h = (h ^ buf[i]) * 0x100000001b3ULL;
+    free(buf);
+    return h;
 }
