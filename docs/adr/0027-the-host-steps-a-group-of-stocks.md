@@ -115,10 +115,10 @@ A group keeps the carry of each flow, the length of its last step, and for each 
 
 When this ADR is accepted and built, a group needs none of these:
 
-- the limit of the gains, the owner of a loop, the balance of the gains, the second limit and its floor (ADR 0025 sections 2, 3 and 5);
-- the size rule and the state of the stall (ADR 0026);
-- the watch of a rate, the count of turns, the cap and the noise rule (ADR 0020 section 5, ADR 0024 section 4, ADR 0025 section 4);
-- the copy of a gain or of a linked stock for a kernel of another phenomenon (ADR 0025 section 3, ADR 0026 section 4).
+- The limit of the gains, the owner of a loop, the balance of the gains, the second limit and its floor (ADR 0025 sections 2, 3 and 5).
+- The size rule and the state of the stall (ADR 0026).
+- The watch of a rate, with its count of turns, its cap and its noise rule (ADR 0020 section 5, ADR 0025 section 4).
+- The copy of a gain or of a linked stock for a kernel of another phenomenon (ADR 0025 section 3, ADR 0026 section 4).
 
 The gain cells of ADR 0024 and ADR 0025 stay, and the pass of the compiler that makes them.
 
