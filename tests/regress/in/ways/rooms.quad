@@ -1,0 +1,3 @@
+living: #Room & { temperature: 303.15K, capacity: 600000J/K }
+cellar: #Room & { temperature: 293.15K, capacity: 1000000000J/K }
+wall:   #Wall & { hot: living.west, cold: cellar.west, conductance: 100W/K }

@@ -1,0 +1,10 @@
+%charge: { dimension: "C", scale: -9, conserved: true }
+#Pair: #Phenomenon & {
+    a: %charge
+    b: %charge
+    life: %time
+    current: %charge / %time
+    ohm: .current == (.b - .a) / .life
+    wire: #Interaction & { source: .b, sink: .a, rate: .current }
+}
+pair: #Pair & { a: -5C, b: 5C, life: 10000s }

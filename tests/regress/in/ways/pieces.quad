@@ -1,0 +1,21 @@
+// The basin of through.quad. The leak is a reaction that also makes whole
+// pieces: 0.001 piece for each m^3, so a step moves less than two pieces.
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+%pieces: { dimension: "mol", scale: 0, conserved: true }
+#Leak: #Reaction & {
+    water: #Interaction & { ratio: 1, conserved: false }
+    made:  #Interaction & { conserved: false }
+}
+#Basin: #Phenomenon & {
+    volume:  %volume
+    pieces:  %pieces
+    each:    %pieces / %volume
+    empties: %time
+    base:    %volume / %time
+    inflow:  %volume / %time
+    outflow: %volume / %time
+    speed:   .outflow == .base + .volume / .empties
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Leak & { rate: .outflow, water: { source: .volume }, made: { sink: .pieces, ratio: .each } }
+}
+basin: #Basin & { volume: 0.1m^3, pieces: 0mol, each: 0.001mol/m^3, empties: 100s, base: 10m^3/s, inflow: 10.002m^3/s }

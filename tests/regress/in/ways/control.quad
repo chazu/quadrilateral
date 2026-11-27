@@ -1,0 +1,37 @@
+// A loop through three kernels. A pump fills the tank a, and its rate
+// follows the level of the tank b: pumping = most * (1 - b / target). The
+// tank a runs into b (time constant 100 s), and b runs out (200 s).
+// The balance: b = most / (1/200 s + most/target) = 0.6667 m^3, a = 0.3333 m^3.
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#TankPort: #Port & { volume: %volume }
+#Stage: #Phenomenon & {
+    volume:  %volume
+    empties: %time
+    outflow: %volume / %time
+    speed:   .outflow == .volume / .empties
+    in:      #TankPort & { volume: .volume }
+    down:    #TankPort
+    pass:    #Interaction & { source: .volume, sink: .down.volume, rate: .outflow }
+}
+#Last: #Phenomenon & {
+    volume:  %volume
+    empties: %time
+    outflow: %volume / %time
+    speed:   .outflow == .volume / .empties
+    in:      #TankPort & { volume: .volume }
+    leak:    #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+#Pump: #Phenomenon & {
+    into:    #TankPort
+    sees:    #TankPort
+    target:  %volume
+    most:    %volume / %time
+    fill:    %ratio
+    pumping: %volume / %time
+    gauge:   .fill == .sees.volume / .target
+    control: .pumping == .most * (1 - .fill)
+    feed:    #Interaction & { sink: .into.volume, rate: .pumping, conserved: false }
+}
+a:    #Stage & { volume: 0m^3, empties: 100s, down: b.in }
+b:    #Last & { volume: 0m^3, empties: 200s }
+pump: #Pump & { into: a.in, sees: b.in, target: 1m^3, most: 0.01m^3/s }

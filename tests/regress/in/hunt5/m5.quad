@@ -1,0 +1,12 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#TankPort: #Port & { volume: %volume }
+#Tank: #Phenomenon & { volume: %volume, half: %length*%length*%length, most: %volume / %time, outflow: %volume / %time,
+    side: #TankPort & { volume: .volume },
+    speed: .outflow == .most * .volume / (.volume + .half),
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }
+#On: #Model & { tank: #TankPort, inflow: %volume / %time,
+    tap: #Interaction & { sink: .tank.volume, rate: .inflow, conserved: false } }
+#Off: #Model & { tank: #TankPort }
+#Feeder: #Phenomenon & { tank: #TankPort, model: *"off" | text, on: #On & { tank: .tank }, off: #Off & { tank: .tank } }
+tank: #Tank & { volume: 1m^3, half: 0.001m^3, most: 0.01m^3/s }
+feed: #Feeder & { tank: tank.side, on: { inflow: 0.001m^3/s } }

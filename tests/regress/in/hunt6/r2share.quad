@@ -1,0 +1,14 @@
+%mass: { dimension: "kg", scale: -9, conserved: true }
+#BurnA: #Reaction & { fuel: #Interaction & { conserved: false } }
+#BurnB: #Reaction & { fuel: #Interaction & { conserved: false } }
+#Stove: #Phenomenon & {
+    wood:    %mass
+    half:    %mass
+    ca:      %mass / %time
+    cb:      %mass / %time
+    part:    %ratio
+    share:   .part == .wood / (.wood + .half)
+    a: #BurnA & { rate: .ca, fuel: { source: .wood, ratio: .part } }
+    b: #BurnB & { rate: .cb, fuel: { source: .wood, ratio: .part } }
+}
+stove: #Stove & { wood: 1kg, half: 0.001kg, ca: 0kg/s, cb: 0.01kg/s }

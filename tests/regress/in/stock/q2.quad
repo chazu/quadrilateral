@@ -1,0 +1,9 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#Tank: #Phenomenon & {
+    volume: %volume, empties: %time, inflow: %volume / %time, base: %volume / %time, outflow: %volume / %time
+    lo: .outflow >= .base + .volume / .empties - 1m^3/s
+    hi: .outflow <= .base + .volume / .empties + 1m^3/s
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+tank: #Tank & { volume: 1m^3, inflow: 1000.1m^3/s, base: 1000m^3/s, empties: 0.005s }

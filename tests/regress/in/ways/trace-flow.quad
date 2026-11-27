@@ -1,0 +1,26 @@
+// A KNOWN DEFECT of the noise rule of ADR 0020 section 5 (the ticket names it).
+// Run: build/quad run tests/data/rate/trace-flow.quad --until 6000s --every 600s --show basin.volume
+// The balance is 0.2 m^3. With the ratio 0.000000001 of the trace flow, the
+// volume leaves the balance (-3.6 m^3 at 5400 s). With 0.000001 it stays.
+// The leak is a reaction with a second flow that moves less than two quanta
+// of its stock in a step. The rule says that a change of a rate must move
+// each stock of the rate, so a real swing of the volume is noise here.
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+// The basin of through.quad, with the leak as a reaction: the leak takes the
+// water, and a small part of it goes into a trace stock.
+#Leak: #Reaction & {
+    water: #Interaction & { ratio: 1, conserved: false }
+    trace: #Interaction & { conserved: false }
+}
+#Basin: #Phenomenon & {
+    volume:  %volume
+    trace:   %volume
+    empties: %time
+    base:    %volume / %time
+    inflow:  %volume / %time
+    outflow: %volume / %time
+    speed:   .outflow == .base + .volume / .empties
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Leak & { rate: .outflow, water: { source: .volume }, trace: { sink: .trace, ratio: 0.000000001 } }
+}
+basin: #Basin & { volume: 0.1m^3, trace: 0m^3, empties: 100s, base: 10m^3/s, inflow: 10.002m^3/s }

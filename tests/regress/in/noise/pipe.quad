@@ -1,0 +1,15 @@
+// A hot tank gives heat to a cold tank through a pipe (the rate kernel).
+// A wall takes the heat of the cold tank to the air (native.conduction).
+#Pipe: #Phenomenon & {
+    hot:   #ThermalPort
+    cold:  #ThermalPort
+    valve: %conductance
+    power: %energy / %time
+    law:   .power == .valve * (.hot.temperature - .cold.temperature)
+    heat:  #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power }
+}
+boiler:    #Room & { temperature: 300K, capacity: 60MJ/K }
+condenser: #Room & { temperature: 290K, capacity: 20MJ/K }
+air:       #Room & { temperature: 290K, capacity: 10TJ/K }
+pipe: #Pipe & { hot: boiler.west, cold: condenser.west, valve: 22500W/K }
+loop: #Wall & { hot: condenser.west, cold: air.west, conductance: 230kW/K }

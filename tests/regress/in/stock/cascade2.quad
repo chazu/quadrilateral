@@ -1,0 +1,26 @@
+// A river runs through two ponds. Pond a runs into pond b, and b runs out. A small pump follows the level of b
+// and adds water to a: pumping = most × (1 - b / target). The river is large against the pump.
+// a' = river + most (1 - b / target) - a / ta,  b' = a / ta - b / tb.
+// With ta = tb = 10 s, most / target = 10 /s: the balance answers with e^(-0.1 t) × a swing of about 1 rad/s.
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#Wet: { volume: %volume }
+#WetPort: #Port & #Wet
+#Pond: #Phenomenon & #Wet & {
+    empties: %time, outflow: %volume / %time
+    speed: .outflow == .volume / .empties
+    in: #WetPort & { volume: .volume }
+}
+#Stage: #Pond & { down: #WetPort, pass: #Interaction & { source: .volume, sink: .down.volume, rate: .outflow } }
+#Last:  #Pond & { leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }
+#River: #Phenomenon & { into: #WetPort, rate: %volume / %time, give: #Interaction & { sink: .into.volume, rate: .rate, conserved: false } }
+#Pump: #Phenomenon & {
+    into: #WetPort, sees: #WetPort, target: %volume, most: %volume / %time
+    fill: %ratio, pumping: %volume / %time, base: %volume / %time
+    gauge: .fill == .sees.volume / .target
+    control: .pumping == .base + .most * (1 - .fill)
+    feed: #Interaction & { sink: .into.volume, rate: .pumping, conserved: false }
+}
+a: #Stage & { volume: 1100m^3, empties: 10s, down: b.in }
+b: #Last & { volume: 1100m^3, empties: 10s }
+river: #River & { into: a.in, rate: 0m^3/s }
+pump: #Pump & { into: a.in, sees: b.in, target: 1000m^3, most: 10000m^3/s, base: 100m^3/s }

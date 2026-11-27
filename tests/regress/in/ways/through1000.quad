@@ -1,0 +1,17 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+
+// A basin with a large flow through it. The outflow is the base flow and a part that follows the level.
+#Basin: #Phenomenon & {
+    volume:  %volume
+    empties: %time
+    base:    %volume / %time
+    inflow:  %volume / %time
+    outflow: %volume / %time
+    speed:   .outflow == .base + .volume / .empties
+
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+
+// The balance is (inflow - base) × empties = 0.2 m^3.
+basin: #Basin & { volume: 0.1m^3, empties: 100s, base: 1000m^3/s, inflow: 1000.002m^3/s }

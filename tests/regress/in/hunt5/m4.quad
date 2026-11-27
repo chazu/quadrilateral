@@ -1,0 +1,11 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#TankPort: #Port & { volume: %volume }
+#Tank: #Phenomenon & { volume: %volume, inflow: %volume / %time, side: #TankPort & { volume: .volume },
+    tap: #Interaction & { sink: .volume, rate: .inflow, conserved: false } }
+#Sat: #Model & { tank: #TankPort, half: %length*%length*%length, most: %volume / %time, outflow: %volume / %time,
+    speed: .outflow == .most * .tank.volume / (.tank.volume + .half),
+    leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }
+#Drain: #Phenomenon & { tank: #TankPort, model: *"slow" | text, slow: #Sat & { tank: .tank }, fast: #Sat & { tank: .tank } }
+tank: #Tank & { volume: 1m^3, inflow: 0m^3/s }
+d1: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s }, fast: { half: 0.001m^3, most: 0.02m^3/s } }
+d2: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s }, fast: { half: 0.001m^3, most: 0.02m^3/s } }

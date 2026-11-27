@@ -1,0 +1,13 @@
+%pos: { dimension: "m", scale: -9, conserved: true }
+%stiff: { dimension: "s^-2", scale: -12 }
+%vel: { dimension: "m/s", scale: -9, conserved: true }
+#Osc: #Phenomenon & {
+    x: %pos
+    v: %vel
+    w2: %stiff
+    acc: %vel / %time
+    hooke: .acc == .w2 * .x
+    move: #Interaction & { sink: .x, rate: .v, conserved: false }
+    pull: #Interaction & { source: .v, rate: .acc, conserved: false }
+}
+osc: #Osc & { x: 3m, v: 0m/s, w2: 0.0001Hz*Hz }

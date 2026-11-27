@@ -1,0 +1,7 @@
+// A stock with a balance of inflow x empties. The scale of %goods is 0.
+%goods: { dimension: "m^3", scale: 0, conserved: true }
+#Store: #Phenomenon & { stock: %goods, empties: %time, inflow: %goods / %time,
+  outflow: %goods / %time, speed: .outflow == .stock / .empties,
+  tap:  #Interaction & { sink: .stock, rate: .inflow, tolerance: 10pct, conserved: false },
+  leak: #Interaction & { source: .stock, rate: .outflow, tolerance: 10pct, conserved: false } }
+store: #Store & { stock: 0m^3, empties: 100s, inflow: 0.5m^3/s }

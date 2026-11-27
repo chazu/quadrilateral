@@ -1,0 +1,17 @@
+%volume: { dimension: "m^3", scale: -18, conserved: true }
+#Tank: #Phenomenon & {
+    volume:  %volume
+    k:       %time
+    k2:      %volume * %time
+    k3:      %volume * %volume * %time
+    half:    %volume
+    most:    %volume / %time
+    area:    %length * %length
+    level:   %length
+    inflow:  %volume / %time
+    outflow: %volume / %time
+    speed: .outflow == .most * .volume / (.volume + .half)
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+tank: #Tank & { volume: 1m^3, k: 100s, k2: 100m^3*s, k3: 100m^6*s, half: 0.001m^3, most: 0.01m^3/s, area: 1m^2, inflow: 0m^3/s  }

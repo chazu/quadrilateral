@@ -1,0 +1,13 @@
+%gain: { dimension: "W/K" }
+#Thermostat: #Phenomenon & {
+    room:   #ThermalPort
+    target: %temperature
+    gain:   %gain
+    power:  %energy / %time
+    law:    .power == .gain * (.target - .room.temperature)
+    heat:   #Interaction & { sink: .room.energy, rate: .power, conserved: false }
+}
+hall:    #Room & { temperature: 283.15K, capacity: 10000000J/K }
+outside: #Room & { temperature: 273.15K, capacity: 1000000000000J/K }
+heater:  #Thermostat & { room: hall.west, target: 293.15K, gain: 20000W/K }
+wall:    #Wall & { hot: hall.west, cold: outside.west, conductance: 250W/K }

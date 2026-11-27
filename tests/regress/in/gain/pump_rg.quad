@@ -1,0 +1,12 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#TankPort: #Port & { volume: %volume }
+#Last: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,
+  speed: .outflow == .volume / .empties, in: #TankPort & { volume: .volume },
+  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }
+#Pump: #Phenomenon & { into: #TankPort, sees: #TankPort, target: %volume, most: %volume / %time,
+  fill: %ratio, pumping: %volume / %time, gauge: .fill == .sees.volume / .target,
+  control: .pumping == .most * (1 - .fill),
+  feed: #Interaction & { sink: .into.volume, rate: .pumping, conserved: false } }
+a: #Last & { volume: 0m^3, empties: 100s }
+b: #Last & { volume: 0m^3, empties: 200s }
+pump: #Pump & { into: a.in, sees: b.in, target: 1m^3, most: >=0.009m^3/s & <=0.011m^3/s }

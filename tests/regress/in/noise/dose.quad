@@ -1,0 +1,8 @@
+// A basin in nanolitres (scale -12). The balance is 0.001 m^3, the time constant 1000 s.
+%volume: { dimension: "m^3", scale: -12, conserved: true }
+#Basin: #Phenomenon & { volume: %volume, empties: %time, base: %volume / %time,
+  inflow: %volume / %time, outflow: %volume / %time,
+  speed: .outflow == .base + .volume / .empties,
+  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },
+  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }
+basin: #Basin & { volume: 0.0005m^3, empties: 1000s, base: 0.001m^3/s, inflow: 0.001001m^3/s }

@@ -1,0 +1,17 @@
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#Wet: { volume: %volume }
+#WetPort: #Port & #Wet
+#Tank: #Phenomenon & #Wet & {
+    empties: %time
+    outflow: %volume / %time
+    speed:   .outflow == .volume / .empties
+    side: #WetPort & { volume: .volume }
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+#Pump: #Phenomenon & {
+    into: #WetPort
+    rate: %volume / %time
+    give: #Interaction & { sink: .into.volume, rate: .rate, conserved: false }
+}
+tank: #Tank & { volume: 0m^3, empties: 5s }
+pump: #Pump & { into: tank.side, rate: 0m^3/s }

@@ -1,0 +1,8 @@
+%volume: { dimension: "m^3", scale: 0, conserved: true }
+%flow: { dimension: "m^3/s", scale: -6 }
+#Basin: #Phenomenon & { volume: %volume, empties: %time, base: %flow,
+  inflow: %flow, outflow: %flow,
+  speed: .outflow == .volume / .empties,
+  tap:  #Interaction & { sink: .volume, rate: .inflow, tolerance: 1pct, conserved: false },
+  leak: #Interaction & { source: .volume, rate: .outflow, tolerance: 1pct, conserved: false } }
+basin: #Basin & { volume: 0m^3, empties: 10s, base: 0.000000m^3/s, inflow: 100.000000m^3/s }

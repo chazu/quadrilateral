@@ -1,0 +1,160 @@
+%q: { dimension: "m^3", scale: -9, conserved: true }
+%cu: { dimension: "s^-1", scale: -3 }
+%cd: { dimension: "s^-1", scale: -18 }
+%ck: { dimension: "s^-1", scale: -9 }
+%fu: { dimension: "m^3/s", scale: -12 }
+%fd: { dimension: "m^3/s", scale: -24 }
+%fk: { dimension: "m^3/s", scale: -18 }
+#C: #Phenomenon & {
+    feed: %fu
+    tap: #Interaction & { sink: .x0, rate: .feed, conserved: false }
+    x0: %q
+    k0: %ck
+    lr0: %fk
+    ll0: .lr0 == .k0 * .x0
+    leak0: #Interaction & { source: .x0, rate: .lr0, conserved: false }
+    ua0: %cu
+    ur0: %fu
+    ul0: .ur0 == .ua0 * .x1
+    up0: #Interaction & { sink: .x0, rate: .ur0, conserved: false }
+    x1: %q
+    k1: %ck
+    lr1: %fk
+    ll1: .lr1 == .k1 * .x1
+    leak1: #Interaction & { source: .x1, rate: .lr1, conserved: false }
+    ua1: %cu
+    ur1: %fu
+    ul1: .ur1 == .ua1 * .x2
+    up1: #Interaction & { sink: .x1, rate: .ur1, conserved: false }
+    da1: %cd
+    dr1: %fd
+    dl1: .dr1 == .da1 * .x0
+    dn1: #Interaction & { sink: .x1, rate: .dr1, conserved: false }
+    x2: %q
+    k2: %ck
+    lr2: %fk
+    ll2: .lr2 == .k2 * .x2
+    leak2: #Interaction & { source: .x2, rate: .lr2, conserved: false }
+    ua2: %cu
+    ur2: %fu
+    ul2: .ur2 == .ua2 * .x3
+    up2: #Interaction & { sink: .x2, rate: .ur2, conserved: false }
+    da2: %cd
+    dr2: %fd
+    dl2: .dr2 == .da2 * .x1
+    dn2: #Interaction & { sink: .x2, rate: .dr2, conserved: false }
+    x3: %q
+    k3: %ck
+    lr3: %fk
+    ll3: .lr3 == .k3 * .x3
+    leak3: #Interaction & { source: .x3, rate: .lr3, conserved: false }
+    ua3: %cu
+    ur3: %fu
+    ul3: .ur3 == .ua3 * .x4
+    up3: #Interaction & { sink: .x3, rate: .ur3, conserved: false }
+    da3: %cd
+    dr3: %fd
+    dl3: .dr3 == .da3 * .x2
+    dn3: #Interaction & { sink: .x3, rate: .dr3, conserved: false }
+    x4: %q
+    k4: %ck
+    lr4: %fk
+    ll4: .lr4 == .k4 * .x4
+    leak4: #Interaction & { source: .x4, rate: .lr4, conserved: false }
+    ua4: %cu
+    ur4: %fu
+    ul4: .ur4 == .ua4 * .x5
+    up4: #Interaction & { sink: .x4, rate: .ur4, conserved: false }
+    da4: %cd
+    dr4: %fd
+    dl4: .dr4 == .da4 * .x3
+    dn4: #Interaction & { sink: .x4, rate: .dr4, conserved: false }
+    x5: %q
+    k5: %ck
+    lr5: %fk
+    ll5: .lr5 == .k5 * .x5
+    leak5: #Interaction & { source: .x5, rate: .lr5, conserved: false }
+    ua5: %cu
+    ur5: %fu
+    ul5: .ur5 == .ua5 * .x6
+    up5: #Interaction & { sink: .x5, rate: .ur5, conserved: false }
+    da5: %cd
+    dr5: %fd
+    dl5: .dr5 == .da5 * .x4
+    dn5: #Interaction & { sink: .x5, rate: .dr5, conserved: false }
+    x6: %q
+    k6: %ck
+    lr6: %fk
+    ll6: .lr6 == .k6 * .x6
+    leak6: #Interaction & { source: .x6, rate: .lr6, conserved: false }
+    ua6: %cu
+    ur6: %fu
+    ul6: .ur6 == .ua6 * .x7
+    up6: #Interaction & { sink: .x6, rate: .ur6, conserved: false }
+    da6: %cd
+    dr6: %fd
+    dl6: .dr6 == .da6 * .x5
+    dn6: #Interaction & { sink: .x6, rate: .dr6, conserved: false }
+    x7: %q
+    k7: %ck
+    lr7: %fk
+    ll7: .lr7 == .k7 * .x7
+    leak7: #Interaction & { source: .x7, rate: .lr7, conserved: false }
+    ua7: %cu
+    ur7: %fu
+    ul7: .ur7 == .ua7 * .x8
+    up7: #Interaction & { sink: .x7, rate: .ur7, conserved: false }
+    da7: %cd
+    dr7: %fd
+    dl7: .dr7 == .da7 * .x6
+    dn7: #Interaction & { sink: .x7, rate: .dr7, conserved: false }
+    x8: %q
+    k8: %ck
+    lr8: %fk
+    ll8: .lr8 == .k8 * .x8
+    leak8: #Interaction & { source: .x8, rate: .lr8, conserved: false }
+    ua8: %cu
+    ur8: %fu
+    ul8: .ur8 == .ua8 * .x9
+    up8: #Interaction & { sink: .x8, rate: .ur8, conserved: false }
+    da8: %cd
+    dr8: %fd
+    dl8: .dr8 == .da8 * .x7
+    dn8: #Interaction & { sink: .x8, rate: .dr8, conserved: false }
+    x9: %q
+    k9: %ck
+    lr9: %fk
+    ll9: .lr9 == .k9 * .x9
+    leak9: #Interaction & { source: .x9, rate: .lr9, conserved: false }
+    ua9: %cu
+    ur9: %fu
+    ul9: .ur9 == .ua9 * .x10
+    up9: #Interaction & { sink: .x9, rate: .ur9, conserved: false }
+    da9: %cd
+    dr9: %fd
+    dl9: .dr9 == .da9 * .x8
+    dn9: #Interaction & { sink: .x9, rate: .dr9, conserved: false }
+    x10: %q
+    k10: %ck
+    lr10: %fk
+    ll10: .lr10 == .k10 * .x10
+    leak10: #Interaction & { source: .x10, rate: .lr10, conserved: false }
+    ua10: %cu
+    ur10: %fu
+    ul10: .ur10 == .ua10 * .x11
+    up10: #Interaction & { sink: .x10, rate: .ur10, conserved: false }
+    da10: %cd
+    dr10: %fd
+    dl10: .dr10 == .da10 * .x9
+    dn10: #Interaction & { sink: .x10, rate: .dr10, conserved: false }
+    x11: %q
+    k11: %ck
+    lr11: %fk
+    ll11: .lr11 == .k11 * .x11
+    leak11: #Interaction & { source: .x11, rate: .lr11, conserved: false }
+    da11: %cd
+    dr11: %fd
+    dl11: .dr11 == .da11 * .x10
+    dn11: #Interaction & { sink: .x11, rate: .dr11, conserved: false }
+}
+c: #C & { feed: 0.001m^3/s, x0: 0m^3, k0: 2Hz, ua0: 1000000000Hz, x1: 0m^3, k1: 2Hz, ua1: 1000000000Hz, da1: 0.000000001Hz, x2: 0m^3, k2: 2Hz, ua2: 1000000000Hz, da2: 0.000000001Hz, x3: 0m^3, k3: 2Hz, ua3: 1000000000Hz, da3: 0.000000001Hz, x4: 0m^3, k4: 2Hz, ua4: 1000000000Hz, da4: 0.000000001Hz, x5: 0m^3, k5: 2Hz, ua5: 1000000000Hz, da5: 0.000000001Hz, x6: 0m^3, k6: 2Hz, ua6: 1000000000Hz, da6: 0.000000001Hz, x7: 0m^3, k7: 2Hz, ua7: 1000000000Hz, da7: 0.000000001Hz, x8: 0m^3, k8: 2Hz, ua8: 1000000000Hz, da8: 0.000000001Hz, x9: 0m^3, k9: 2Hz, ua9: 1000000000Hz, da9: 0.000000001Hz, x10: 0m^3, k10: 2Hz, ua10: 1000000000Hz, da10: 0.000000001Hz, x11: 0m^3, k11: 2Hz, da11: 0.000000001Hz }

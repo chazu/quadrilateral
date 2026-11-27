@@ -1,0 +1,20 @@
+// A tank with a leak that follows its volume (time constant 100 s), and a
+// feeder in a second phenomenon, with a kernel of its own. The balance is
+// 0.1 m^3.
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#TankPort: #Port & { volume: %volume }
+#Tank: #Phenomenon & {
+    volume:  %volume
+    empties: %time
+    outflow: %volume / %time
+    speed:   .outflow == .volume / .empties
+    in:   #TankPort & { volume: .volume }
+    leak: #Interaction & { source: .volume, rate: .outflow, conserved: false }
+}
+#Feeder: #Phenomenon & {
+    tank: #TankPort
+    rate: %volume / %time
+    feed: #Interaction & { sink: .tank.volume, rate: .rate, conserved: false }
+}
+tank:   #Tank & { volume: 0m^3, empties: 100s }
+feeder: #Feeder & { tank: tank.in, rate: 0.001m^3/s }

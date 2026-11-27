@@ -1,0 +1,10 @@
+%energy: { dimension: "J", scale: -3, conserved: true }
+%power:  { dimension: "W", scale: -3 }
+
+#Store: #Phenomenon & {
+    energy: %energy
+    power:  %power
+    heat:   #Interaction & { sink: .energy, rate: .power, conserved: false }
+}
+
+store: #Store & { energy: 0J, power: 0W }

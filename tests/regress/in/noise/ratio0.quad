@@ -1,0 +1,19 @@
+// trace-flow.quad variant: the second flow has ratio 0 (it moves nothing).
+%volume: { dimension: "m^3", scale: -9, conserved: true }
+#Leak: #Reaction & {
+    water: #Interaction & { ratio: 1, conserved: false }
+    trace: #Interaction & { conserved: false }
+}
+#Basin: #Phenomenon & {
+    volume:  %volume
+    trace:   %volume
+    part:    %ratio
+    empties: %time
+    base:    %volume / %time
+    inflow:  %volume / %time
+    outflow: %volume / %time
+    speed:   .outflow == .base + .volume / .empties
+    tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false }
+    leak: #Leak & { rate: .outflow, water: { source: .volume }, trace: { sink: .trace, ratio: .part } }
+}
+basin: #Basin & { volume: 0.1m^3, trace: 0m^3, part: 0, empties: 100s, base: 10m^3/s, inflow: 10.002m^3/s }
