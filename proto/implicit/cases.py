@@ -113,6 +113,20 @@ def mm(every=50, limiter=True, name="saturating leak (lp5)"):
     return r
 
 
+def mm_no_floor():
+    """The same leak with no floor and one stop of 300 s. This run shows a hole of the lab method."""
+    r = Result("saturating leak, no floor, one stop", "-2.0 m^3 also")
+    w = World([Stock("volume", 1)],
+              [Flow("leak", 0, None, lambda v, p: F(1, 100) * v[0] / (v[0] + F(1, 1000)),
+                    lambda v, p: {0: F(1, 100) * F(1, 1000) / (v[0] + F(1, 1000)) ** 2})])
+    w.run(300)
+    r.w = w
+    # The step equation has a second solution on the other side of V = -half, where the law has no value.
+    # The laws agree there, and the net flow is the same as before, so each test of the lab passes.
+    r.check("with no floor the lab takes the second solution of the step, below zero", w.value(0) < -1, f"{w.value(0):.3f} m^3")
+    return r
+
+
 def quadleak():
     """quad-ysx and quad-lp5: a leak of V^2 / k from an empty tank, and a tap that starts after a long rest."""
     r = Result("V^2 leak after a rest", "2710 steps")
@@ -342,6 +356,7 @@ def pumps(limiter=True):
 CASES = {
     "through": through, "multi": multi, "mm50": lambda: mm(50), "mm300": lambda: mm(300), "mm7": lambda: mm(7),
     "mm-nolimiter": lambda: mm(300, limiter=False, name="the same with no limiter"),
+    "mm-nofloor": mm_no_floor,
     "quadleak": quadleak, "tankjump": tank_jump, "osc": osc_damped, "free": osc_free, "chain12": chain12,
     "sat18": sat18, "sat18-signed": lambda: sat18(None, "18 decimals, no floor"),
     "pumps": pumps, "pumps-nolimiter": lambda: pumps(False),

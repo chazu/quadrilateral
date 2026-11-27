@@ -4,7 +4,7 @@ Date: 2026-11-26. Code: branch `implicit-lab`, directory `proto/implicit`. Read 
 
 ## Answer
 
-The idea holds in the lab. One step method with one accuracy rule passes each of the 20 cases and each random check. It has no rule for an empty stock, for a swing, for a stock with many decimals, or for a rate that is a range.
+The idea holds in the lab, with one hole that the runtime prototype found later (see "A hole that the lab hid"). One step method with one accuracy rule passes each of the 20 cases and each random check. It has no rule for an empty stock, for a swing, for a stock with many decimals, or for a rate that is a range.
 
 The lab is a model in Python. It is not the runtime. It shows that the method works in whole numbers, and it does not show the cost in the real network.
 
@@ -59,7 +59,19 @@ The content with no gains or wrong gains has rates in a small range. With no rig
 
 **A stiff loop at a balance takes long steps.** The pipe case needs 4667 steps where the kernel needs 2 million. A random system with rates from 0.001 to 1000 per second runs 120000 s in about 5000 steps. An explicit step needs about 10^8 steps for that.
 
-**The limiter is needed only where a law does not follow its stock.** A leak that saturates never passes zero with the limiter off. Two pumps with constant rates take the tank to -3 m^3 with the limiter off, and to exactly 0 with it on.
+**The limiter is for a law that does not follow its stock.** Two pumps with constant rates take the tank to -3 m^3 with the limiter off, and to exactly 0 with it on. A leak that saturates stays at or above zero with the limiter off, but only because its tank has a floor: see the next section.
+
+## A hole that the lab hid
+
+Each tank of the lab cases has a floor of zero, and the lab holds each trial state at the floor. So the lab never tested a leak that saturates with no floor.
+
+The runtime prototype did (2026-11-26, branch `group-step`). With no floor and one stop of 300 s, the leak `most × V / (V + half)` ends at -2.0 m^3, in the prototype and in the lab (`python3 cases.py mm-nofloor`). The cause:
+
+- The step equation `V1 = V0 + h × f(V1)` has two solutions for a long step. The second one is on the other side of V = -half, where the law divides by zero.
+- The laws agree at the second solution, and the net flow there is the same as at the start. So the trial holds and the accuracy rule passes.
+- No test that reads the laws only at the start and at the end can see the difference.
+
+The cure is in the runtime and not in the lab: the network can read the laws over the whole path of a step, because a stock cell can hold a range. Over a path that crosses V = -half the rate has no bound, and the stepper then takes a shorter step. ADR 0027 has this as the path check. The lab cannot model it, because its laws take one value for each stock.
 
 **A swing does not grow.** The method damps a swing a little: a free swing keeps 96.5 % of its size after 3.2 turns. The explicit kernel makes the same swing grow.
 

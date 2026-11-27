@@ -64,8 +64,9 @@ where f is the net flow of each stock from the laws. Each flow moves its rate at
 1. **A trial.** The stepper proposes a state at the end. It reads the laws at that state and makes the proposal better, for a small fixed count of rounds. The gains of ADR 0024 and ADR 0025 help it to find the state.
 2. **The laws decide.** A trial holds only if the laws at the end state agree with it, within the allowance of section 5.
 3. **The accuracy rule.** The step is short enough if the net flow of each stock changed by at most the tolerance from the step before (decision 4).
-4. **No rollback.** If a trial does not hold, or if the accuracy rule fails, the stepper tries a shorter step. Nothing is committed before a trial holds. This is the "detect before advancing" of the first conversation.
-5. **One tick is the shortest step.** If no trial holds at one tick, the stepper moves the rates of the start for one tick.
+4. **The path check.** The laws must have a bound over the whole path of the step. The world gives each stock of the group the range from its start value to its end value, runs the laws, and reads each rate. If a rate has no bound over that range, the trial fails. See section 3a.
+5. **No rollback.** If a trial does not hold, or if a check fails, the stepper tries a shorter step. Nothing is committed before a trial holds. This is the "detect before advancing" of the first conversation.
+6. **One tick is the shortest step.** If no trial holds at one tick, the stepper moves the rates of the start for one tick.
 
 A step that is too long is less exact. It does not make a stock leave its balance, and it does not make a swing grow.
 
@@ -74,6 +75,22 @@ A step that is too long is less exact. It does not make a stock leave its balanc
 The world can give each stock of a group a trial value, run the laws, and read each rate and each gain. It then puts the stocks back. A trial makes no entry in the change log, and it does not change the number of the epoch. A contradiction in a trial is a failed trial and no error of the run.
 
 The other kernels never see a trial state. They predict and advance with the state at the start of the step.
+
+### 3a. Why the path check is necessary
+
+For a long step the equation of section 2 can have more than one solution. The leak `most × V / (V + half)` has a second one on the other side of V = -half, where the law divides by zero. The laws agree at that solution, and the net flow there is the same as at the start. So the trial holds, the accuracy rule passes, and the stock ends at -2.0 m^3 where the exact curve never passes zero. This is the defect `quad-lp5` again, in the new method.
+
+No test that reads the laws only at the start and at the end can see the difference. The network can read the laws over the whole path, because a cell holds a range. For that leak with half = 0.001 m^3 the network gives:
+
+| Range of the volume | Rate |
+|---|---|
+| -2 to 1 m^3 (through V = -half) | no bound |
+| 0.0001 to 0.36 m^3 | 0 to 3.273 m^3/s |
+| 0 to 1 m^3 | 0 to 10 m^3/s |
+
+A path with no bound for a rate crosses a place where the laws have no value. The check is for each content, and it needs no floor in the content.
+
+A gain with no bound over the path counts as a missing gain, and it does not fail the trial.
 
 ### 4. A gain helps, and the laws check
 
@@ -96,7 +113,7 @@ The other kernels never see a trial state. They predict and advance with the sta
 - A stock has a floor if its field states one (decision 3).
 - **The limiter.** In one step a stock with a floor gives at most what it has above the floor and what the step brings in. Each outflow of the stock gets smaller by the same part. The limiter is a part of the trial: the state at the end is the state after the limiter.
 - When the limiter makes a flow smaller, the law of that flow does not hold for the step. The run goes on, and the world reports the stock and the flow (decision 5).
-- A flow that follows its stock to zero does not need the limiter: the step never takes such a stock past zero. The limiter is for a flow whose law does not follow the stock, such as a pump with a constant rate.
+- The limiter is for a flow whose law does not follow the stock, such as a pump with a constant rate. A flow that follows its stock to zero stays on the right side of zero by the path check of section 3a, with no floor in the content.
 
 ### 7. The order in one step of the world
 
@@ -132,6 +149,7 @@ The short form is the five decisions of the owner. Each point below is more than
 - The form of the step: the flow at the end of the step, found by trials with a fixed count of rounds (section 2).
 - One tick with the rates of the start as the last resort (section 2).
 - A trial does not change the number of the epoch and makes no entry in the change log (section 3).
+- The path check: the laws must have a bound over the range from the start to the end of each stock (sections 2 and 3a).
 - The gains are hints, and the three rules for them: confirmed below one quantum, the probe, and the trial with no gains (section 4).
 - Amounts to the nearest quantum, and a carry of at most half a quantum (section 5).
 - The form of the numbers in the stepper (section 5).
@@ -150,6 +168,7 @@ A lab in Python (`proto/implicit` on branch `implicit-lab`) models stocks in qua
 - 20 cases from the worst inputs of the hunts pass, with one method and no rule for a case.
 - 250 random runs pass: tanks with rates from 0.001 to 9000 per second, leaks that saturate, leaks of V², swings, a snapshot, and each of them with no gains, with gains wrong by a factor of 0.01 to 100, and with gains of the wrong sign.
 - At each step of each run, no stock is below its floor and nothing is lost.
+- Each tank of the lab has a floor, and the lab holds each trial at the floor. So the lab hid the second solution of section 3a. The runtime prototype found it, and the lab shows it with `python3 cases.py mm-nofloor`. The lab cannot model the path check, because its laws take one value for each stock.
 
 | Case | Lab | Rate kernel of `stock-limit` |
 |---|---|---|
@@ -200,6 +219,7 @@ The tests are properties. Each holds at each step of a run, for each content.
 - **The step with the gains only, with no read of the laws at the end.** One solve for each step, and no trial. It is right while the gains are right and stay the same inside the step. A leak of V² from an empty tank has a gain of zero at the start, and the step is as wrong as today. A wrong gain makes a wrong result. We rejected it.
 - **The width of a rate range as an allowance.** In the lab a band of ±0.02 m^3/s then let a step of any length pass, and a balance was wrong by 35 %. We rejected it.
 - **A test of the raw net flow for the accuracy.** It fails for a fast stock at a balance, because one quantum of the stock changes its net flow by a large amount. The lab compares what the stocks moved in two steps.
+- **A floor for each volume and each mass by default.** It hides the second solution of section 3a for those kinds. The owner decided that a floor comes only from the content (decision 3). The path check needs no floor.
 - **The limiter after the trial.** In the lab an empty tank with a pump then took one step for each tick. The limiter is a part of the trial.
 
 ## Consequences
