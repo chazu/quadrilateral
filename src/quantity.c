@@ -48,10 +48,44 @@ static i128 pow10_(int k)
 static i128 abs128(i128 v) { return v < 0 ? -v : v; }
 static int  sgn128(i128 v) { return (v > 0) - (v < 0); }
 
+/* n / d toward zero, and the rest. One division. Where both numbers fit 64
+ * bits, the division is one of the machine. d != 0. */
+static i128 divrem(i128 n, i128 d, i128 *rest)
+{
+    if (n == (int64_t) n && d == (int64_t) d && n != INT64_MIN) {
+        const int64_t a = (int64_t) n, b = (int64_t) d, q = a / b;
+        *rest = a - (i128) q * b;
+        return q;
+    }
+    const i128 q = n / d;
+    *rest = n - q * d;
+    return q;
+}
+
+/* n / d: the floor and the ceiling of the exact quotient. d != 0. */
+static void divfc(i128 n, i128 d, i128 *fl, i128 *ce)
+{
+    i128 r;
+    const i128 q = divrem(n, d, &r);
+    *fl = *ce = q;
+    if (r == 0) return;
+    if ((n < 0) != (d < 0)) *fl = q - 1;
+    else *ce = q + 1;
+}
+
+/* True if |v| × 10^k does not fit an i128, for 0 <= k <= 38. A value of 64
+ * bits times 10^19 fits, so the common case needs no division. */
+static bool mul10_overflows(i128 v, int k)
+{
+    if (k <= 19 && v == (int64_t) v) return false;
+    return abs128(v) > I128_MAX / pow10_(k);
+}
+
 /* n / d rounded by `mode`; d != 0 */
 static i128 divround(i128 n, i128 d, QRound mode)
 {
-    i128 q = n / d, r = n % d;
+    i128 r;
+    const i128 q = divrem(n, d, &r);
     if (r == 0) return q;
     int s = ((n < 0) != (d < 0)) ? -1 : 1;   /* the sign of the exact quotient */
     switch (mode) {
@@ -83,7 +117,7 @@ static i128 scale_round(i128 v, int k, QRound mode, bool *ovf)
     *ovf = false;
     if (v == 0 || k == 0) return v;
     if (k > 0) {
-        if (k > 38 || abs128(v) > I128_MAX / pow10_(k)) {
+        if (k > 38 || mul10_overflows(v, k)) {
             *ovf = true;
             return 0;
         }
@@ -92,6 +126,30 @@ static i128 scale_round(i128 v, int k, QRound mode, bool *ovf)
     int m = -k;
     if (m > 38) return tiny(sgn128(v), mode);   /* |v| < 2^127 < 10^39 / 2 */
     return divround(v, pow10_(m), mode);
+}
+
+/* v × 10^k rounded down (*fl) and up (*ce): scale_round for both modes, with one division */
+static void scale_fc(i128 v, int k, i128 *fl, i128 *ce, bool *ovf)
+{
+    *ovf = false;
+    *fl = *ce = v;
+    if (v == 0 || k == 0) return;
+    if (k > 0) {
+        if (k > 38 || mul10_overflows(v, k)) {
+            *ovf = true;
+            *fl = *ce = 0;
+            return;
+        }
+        *fl = *ce = v * pow10_(k);
+        return;
+    }
+    const int m = -k;
+    if (m > 38) {
+        *fl = tiny(sgn128(v), Q_ROUND_FLOOR);
+        *ce = tiny(sgn128(v), Q_ROUND_CEIL);
+        return;
+    }
+    divfc(v, pow10_(m), fl, ce);
 }
 
 /* x × 10^k / y rounded by `mode`; x, y finite, y != 0. Sets *ovf if the
@@ -108,8 +166,36 @@ static i128 div_scaled(i128 x, i128 y, int k, QRound mode, bool *ovf)
     int m = -k;
     int s = sgn128(x) * sgn128(y);
     /* |x| < 2^63, so a denominator beyond 2^127 gives |quotient| < 2^-64 */
-    if (m > 38 || abs128(y) > I128_MAX / pow10_(m)) return tiny(s, mode);
+    if (m > 38 || mul10_overflows(y, m)) return tiny(s, mode);
     return divround(x, y * pow10_(m), mode);
+}
+
+/* x × 10^k / y rounded down (*fl) and up (*ce): div_scaled for both modes, with one division */
+static void div_scaled_fc(i128 x, i128 y, int k, i128 *fl, i128 *ce, bool *ovf)
+{
+    *ovf = false;
+    *fl = *ce = 0;
+    if (x == 0) return;
+    if (k >= 0) {
+        i128 n = x;
+        if (k > 0) {
+            if (k > 38 || mul10_overflows(x, k)) {
+                *ovf = true;
+                return;
+            }
+            n = x * pow10_(k);
+        }
+        divfc(n, y, fl, ce);
+        return;
+    }
+    const int m = -k;
+    const int s = sgn128(x) * sgn128(y);
+    if (m > 38 || mul10_overflows(y, m)) {
+        *fl = tiny(s, Q_ROUND_FLOOR);
+        *ce = tiny(s, Q_ROUND_CEIL);
+        return;
+    }
+    divfc(x, y * pow10_(m), fl, ce);
 }
 
 /* --- extended bounds ------------------------------------------------------------ */
@@ -158,19 +244,33 @@ static Ext ext_scale(Ext e, int k, QRound mode)
     return (Ext) { 0, r };
 }
 
-/* One corner of a quotient; y does not contain 0. A finite x over an
- * infinite y is 0, the limit. An infinite x over an infinite y is also 0: 0
- * is in the closure of the quotient set, so the hull stays sound. */
-static Ext ext_div(Ext x, Ext y, int k, QRound mode)
+/* One corner of a quotient, rounded down (*f) and up (*u) with one division;
+ * y does not contain 0. A finite x over an infinite y is 0, the limit. An
+ * infinite x over an infinite y is also 0: 0 is in the closure of the
+ * quotient set, so the hull stays sound. */
+static void ext_div_fc(Ext x, Ext y, int k, Ext *f, Ext *u)
 {
-    if ((!x.inf && x.v == 0) || y.inf) return (Ext) { 0, 0 };
+    if ((!x.inf && x.v == 0) || y.inf) {
+        *f = *u = (Ext) { 0, 0 };
+        return;
+    }
     int s = ext_sgn(x) * ext_sgn(y);
-    if (x.inf) return (Ext) { s, 0 };
+    if (x.inf) {
+        *f = *u = (Ext) { s, 0 };
+        return;
+    }
     bool ovf;
-    i128 r = div_scaled(x.v, y.v, k, mode, &ovf);
-    if (ovf) return (Ext) { s, 0 };
-    return (Ext) { 0, r };
+    i128 fl, ce;
+    div_scaled_fc(x.v, y.v, k, &fl, &ce, &ovf);
+    if (ovf) {
+        *f = *u = (Ext) { s, 0 };
+        return;
+    }
+    *f = (Ext) { 0, fl };
+    *u = (Ext) { 0, ce };
 }
+
+static bool finite(int64_t b) { return b != Q_NINF && b != Q_INF; }
 
 /* A lower bound below the finite range is -inf. A lower bound above it widens
  * to Q_FMAX, which is still below the exact bound. Upper bounds mirror this. */
@@ -372,6 +472,14 @@ QInterval qi_sub(QInterval a, QInterval b) { return qi_add(a, qi_neg(b)); }
 
 QInterval qi_conv(QInterval a, const QConv *c)
 {
+    if (a.lo == a.hi && finite(a.lo)) {
+        /* a point: one division gives both bounds */
+        bool ovf;
+        i128 fl, ce;
+        scale_fc(a.lo, c->k, &fl, &ce, &ovf);
+        if (ovf) return (QInterval) { to_lo((Ext) { sgn128(a.lo), 0 }), to_hi((Ext) { sgn128(a.lo), 0 }) };
+        return (QInterval) { to_lo((Ext) { 0, fl }), to_hi((Ext) { 0, ce }) };
+    }
     return (QInterval) {
         to_lo(ext_scale(ext_of(a.lo), c->k, Q_ROUND_FLOOR)),
         to_hi(ext_scale(ext_of(a.hi), c->k, Q_ROUND_CEIL)),
@@ -380,6 +488,15 @@ QInterval qi_conv(QInterval a, const QConv *c)
 
 QInterval qi_mul(QInterval a, QInterval b, const QConv *c)
 {
+    if (a.lo == a.hi && b.lo == b.hi && finite(a.lo) && finite(b.lo)) {
+        /* two points: one product, and one division gives both bounds */
+        const i128 p = (i128) a.lo * b.lo;
+        bool ovf;
+        i128 fl, ce;
+        scale_fc(p, c->k, &fl, &ce, &ovf);
+        if (ovf) return (QInterval) { to_lo((Ext) { sgn128(p), 0 }), to_hi((Ext) { sgn128(p), 0 }) };
+        return (QInterval) { to_lo((Ext) { 0, fl }), to_hi((Ext) { 0, ce }) };
+    }
     Ext xs[2] = { ext_of(a.lo), ext_of(a.hi) }, ys[2] = { ext_of(b.lo), ext_of(b.hi) };
     Ext lo = ext_mul(xs[0], ys[0]), hi = lo;
     for (int i = 0; i < 2; i++)
@@ -397,11 +514,13 @@ QInterval qi_div(QInterval a, QInterval b, const QConv *c)
     if (b.lo <= 0 && b.hi >= 0) return qi_top();
     Ext xs[2] = { ext_of(a.lo), ext_of(a.hi) }, ys[2] = { ext_of(b.lo), ext_of(b.hi) };
     Ext lo = { 0, 0 }, hi = { 0, 0 };
+    /* a point has one corner where a range has two */
+    const int nx = a.lo == a.hi ? 1 : 2, ny = b.lo == b.hi ? 1 : 2;
     bool first = true;
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) {
-            Ext f = ext_div(xs[i], ys[j], c->k, Q_ROUND_FLOOR);
-            Ext u = ext_div(xs[i], ys[j], c->k, Q_ROUND_CEIL);
+    for (int i = 0; i < nx; i++)
+        for (int j = 0; j < ny; j++) {
+            Ext f, u;
+            ext_div_fc(xs[i], ys[j], c->k, &f, &u);
             if (first || ext_cmp(f, lo) < 0) lo = f;
             if (first || ext_cmp(u, hi) > 0) hi = u;
             first = false;
