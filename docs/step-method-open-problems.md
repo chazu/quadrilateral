@@ -21,6 +21,22 @@ One smaller point needs no work now: a stock of whole pieces is at 49 or at 51 a
 
 A worry that is gone: the experiment with finer fixed limits made the rate kernel very slow on the heater input (1603 steps became 2.3 million). With the real 18-digit parts the heater input keeps its 1603 steps. So ADR 0028 does not need ADR 0027 to go in.
 
+## A finding on problem C (2026-11-27)
+
+The owner said: a wall is a simulated component, and it does not belong inside a generic part of the runtime. A test showed that no change of the runtime is necessary.
+
+`examples/thermal.quad` gives a wall its law, and then hands the moving of the heat to a kernel in C (`evaluator: "native.conduction"`). `tests/regress/in/noise/pipe.quad` has the same wall as content only: the law, and an interaction with `rate: .power`. A copy of `thermal.quad` with the wall as content, and with 12 decimals for the temperature where it has 6, gives:
+
+| Input | Group step, before | Group step, wall as content | Rate kernel, before | Rate kernel, wall as content |
+|---|---|---|---|---|
+| Pipe and wall, 12 h | 50349 steps | 4181 steps | 2061362 steps | 2983 steps |
+| Heater next to a wall | 18089 steps | 1931 steps | 1603 steps | 1221 steps |
+| The plant, 10 h | 143191 steps, 12.0 s | 14989 steps, 1.49 s | 175494 steps, 3.13 s | 8533 steps, 0.18 s |
+
+- The end values agree with the runs before, inside the tolerance of 1 %.
+- The 12 decimals are necessary. With the wall as content and 6 decimals, the pipe input needs 858323 steps with the group step. The temperature is a derived field, and a law reads it: one quantum of the temperature is 10^10 quanta of the energy of a large room. This is the problem of ADR 0028 again, for a derived field with a kind.
+- So problem C has two cures in content and one open question for the runtime: does a derived field keep the decimals of its kind, or does it have 18 digits as an inner value has?
+
 ## The order of the work
 
 1. Build the 18-digit parts of a law, and confirm that the stall is gone.
