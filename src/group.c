@@ -10,6 +10,16 @@
 
 typedef __int128 i128;
 
+/* A trace for a developer, from the environment. The stepper reads the environment once: a read in each
+ * trial costs time. 0 is not read yet, 1 is off, 2 is on. */
+static int trace_trial, trace_step;
+
+static bool trace_on(const char *name, int *state)
+{
+    if (!*state) *state = getenv(name) ? 2 : 1;
+    return *state == 2;
+}
+
 /* --- the numbers ------------------------------------------------------------------- */
 
 typedef unsigned __int128 u128;
@@ -508,7 +518,7 @@ static bool trial(QgStepper *s, const QgWorld *W, const int64_t *q0, int64_t tic
         allowance(s, h, s->move, &s->cache, s->wd, s->allow);
         bool same = true;
         for (uint32_t i = 0; i < n && same; i++) same = s->qn[i] == s->q[i];
-        if (getenv("QG_TRACE")) {
+        if (trace_on("QG_TRACE", &trace_trial)) {
             fprintf(stderr, "  trial %lld plain %d round %u: q %lld e %lldE%d x %lldE%d qn %lld sure %d same %d res %lldE%d\n", (long long) ticks, plain, round,
                     (long long) s->q[0], (long long) s->e[0].m, s->e[0].e, (long long) s->xq[0], s->x[0].e, (long long) s->qn[0], s->sure[0], same,
                     (long long) s->res[0].m, s->res[0].e);
@@ -717,7 +727,7 @@ int64_t qg_step(QgStepper *s, const QgWorld *W, const int64_t *q0, int64_t limit
     }
     s->st.steps++;
     if (ticks == limit_ticks) s->st.at_limit++;
-    if (getenv("QG_DEBUG")) {
+    if (trace_on("QG_DEBUG", &trace_step)) {
         fprintf(stderr, "step %llu: ticks %lld got %d worst %lldE%d q0", (unsigned long long) s->st.steps, (long long) ticks, got,
                 (long long) worst.m, worst.e);
         for (uint32_t i = 0; i < n && i < 4; i++) fprintf(stderr, " %lld", (long long) q0[i]);

@@ -42,6 +42,7 @@ typedef struct {
     uint64_t  atoms;      /* reify of a set */
     bool   strict;        /* less-or-equal: a < b */
     QnArith arith;        /* compute: the operation */
+    uint8_t told;         /* bit k: the propagator narrowed its cell k, in the last epoch in which it ran */
 } Prop;
 
 typedef struct { uint32_t *ids; size_t n, cap; } List;
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t   domain;
     QType     type;
     List      watchers;   /* propagators, in the order they were added */
+    List      feeders;    /* propagators that tell the cell and do not watch it (qn_compute) */
 } Cell;
 
 struct QNet {
@@ -75,6 +77,15 @@ struct QNet {
 
     uint64_t epoch, runs, budget;
     bool     propagating, contradicted;
+    /* An epoch can start in part (see qn_begin_epoch). `whole` asks the next
+     * epoch to start each cell: the network changed, or a cell got a value
+     * from outside a propagator. `part` is true while the epoch that runs
+     * started in part. */
+    bool     whole, part;
+    bool     again;         /* a propagator asks that an epoch in part runs as a whole */
+    uint8_t *cmark, *pmark;   /* scratch of an epoch in part: for each cell and each propagator */
+    QnCell  *stack;
+    size_t   capcmark, cappmark, capstack;
     uint32_t running;       /* the propagator that runs now, or NO_PROP */
     uint32_t culprit;       /* the propagator that ran when the contradiction came, or NO_PROP */
     QnCell   conflict;
@@ -102,6 +113,7 @@ QNet *qn_new(void)
     }
     net->groups[0] = true;
     net->ngroups = 1;
+    net->whole = true;
     net->running = net->culprit = NO_PROP;
     return net;
 }
@@ -109,13 +121,19 @@ QNet *qn_new(void)
 void qn_free(QNet *net)
 {
     if (!net) return;
-    for (size_t i = 0; i < net->ncells; i++) free(net->cells[i].watchers.ids);
+    for (size_t i = 0; i < net->ncells; i++) {
+        free(net->cells[i].watchers.ids);
+        free(net->cells[i].feeders.ids);
+    }
     free(net->cells);
     free(net->props);
     free(net->ccells);
     free(net->tables);
     free(net->queue);
     free(net->groups);
+    free(net->cmark);
+    free(net->pmark);
+    free(net->stack);
     free(net);
 }
 
@@ -172,6 +190,7 @@ QnStatus qn_cell(QNet *net, const QType *type, QInterval base, QnCell *out)
     memset(c, 0, sizeof *c);
     c->base = c->cur = base;
     c->type = *type;
+    net->whole = true;
     *out = (QnCell) net->ncells++;
     return QN_OK;
 }
@@ -214,6 +233,32 @@ static void wake(QNet *net, const Cell *cell)
     for (size_t i = 0; i < cell->watchers.n; i++) enqueue(net, cell->watchers.ids[i]);
 }
 
+/* The cells of a propagator: those that it reads and those that it tells */
+static size_t prop_cells(const QNet *net, const Prop *p, const QnCell **out)
+{
+    if (p->kind == P_CUSTOM) {
+        *out = net->ccells + p->first;
+        return p->n;
+    }
+    *out = p->c;
+    switch (p->kind) {
+    case P_SUM: case P_PRODUCT: case P_AND: case P_OR: case P_COMPUTE: return 3;
+    default: return 2;
+    }
+}
+
+/* The propagator that runs narrowed the cell c: an epoch in part needs to know it (see qn_begin_epoch) */
+static void note_told(QNet *net, QnCell c)
+{
+    if (net->running == NO_PROP) return;
+    Prop *p = &net->props[net->running];
+    if (p->kind == P_CUSTOM) return;
+    const QnCell *cells;
+    const size_t n = prop_cells(net, p, &cells);
+    for (size_t k = 0; k < n; k++)
+        if (cells[k] == c) p->told |= (uint8_t) (1u << k);
+}
+
 QnStatus qn_set_cell(QNet *net, uint32_t kind, unsigned natoms, uint64_t base, QnCell *out)
 {
     if (natoms < 1 || natoms > QN_MAXATOMS) return QN_EVALUE;
@@ -225,6 +270,7 @@ QnStatus qn_set_cell(QNet *net, uint32_t kind, unsigned natoms, uint64_t base, Q
     c->base = c->cur = set_value(base, universe);
     c->type = qtype_make(kind, qdim_none(), 0);
     c->domain = D_SET;
+    net->whole = true;
     *out = (QnCell) net->ncells++;
     return QN_OK;
 }
@@ -246,6 +292,8 @@ QnStatus qn_tell_set(QNet *net, QnCell c, uint64_t allowed)
         return QN_CONTRADICTION;
     }
     if (m == now) return QN_OK;
+    if (!net->propagating) net->whole = true;
+    note_told(net, c);
     cell->cur = set_value(m, word(cell->cur.hi));
     wake(net, cell);
     return QN_OK;
@@ -264,6 +312,8 @@ QnStatus qn_tell(QNet *net, QnCell c, QInterval v)
         return QN_CONTRADICTION;
     }
     if (m.lo == cell->cur.lo && m.hi == cell->cur.hi) return QN_OK;
+    if (!net->propagating) net->whole = true;
+    note_told(net, c);
     cell->cur = m;
     wake(net, cell);
     return QN_OK;
@@ -302,6 +352,7 @@ static QnStatus add_prop(QNet *net, const Prop *p, const QnCell *cells, size_t n
     net->props[net->nprops++] = *p;
     net->props[id].queued = false;
     net->props[id].group = net->current;
+    net->whole = true;
     for (size_t i = 0; i < n; i++) {
         QnStatus s = watch(net, cells[i], id);
         if (s) return s;
@@ -462,7 +513,13 @@ QnStatus qn_compute(QNet *net, QnArith op, QnCell z, QnCell x, QnCell y, QStatus
     default:
         return QN_EVALUE;
     }
-    return add_prop(net, &p, p.c + 1, two ? 2 : 1);
+    QnStatus s = add_prop(net, &p, p.c + 1, two ? 2 : 1);
+    if (s != QN_OK) return s;
+    /* z does not watch the propagator. An epoch in part must still find the propagator from z. */
+    List *f = &net->cells[z].feeders;
+    if (!grow((void **) &f->ids, &f->cap, f->n + 1, sizeof *f->ids)) return QN_ENOMEM;
+    f->ids[f->n++] = (uint32_t) net->nprops - 1;
+    return QN_OK;
 }
 
 /* --- running propagators ------------------------------------------------------------ */
@@ -618,6 +675,7 @@ static void run_compute(QNet *net, const Prop *p)
     default:          return;
     }
     if (qi_meet(net->cells[p->c[0]].cur, r, &m)) qn_tell(net, p->c[0], m);
+    else net->again = true;     /* this rule depends on the order of the runs: an epoch in part runs as a whole */
 }
 
 static void run(QNet *net, const Prop *p)
@@ -724,6 +782,53 @@ QnStatus qn_and(QNet *net, QnCell r, QnCell a, QnCell b) { return logic(net, P_A
 QnStatus qn_or(QNet *net, QnCell r, QnCell a, QnCell b) { return logic(net, P_OR, r, a, b, 3); }
 QnStatus qn_not(QNet *net, QnCell r, QnCell a) { return logic(net, P_NOT, r, a, a, 2); }
 
+/* Starts each cell from its base and puts each propagator on the agenda */
+static void start_whole(QNet *net)
+{
+    for (size_t i = 0; i < net->ncells; i++) net->cells[i].cur = net->cells[i].base;
+    net->contradicted = false;
+    net->whole = net->part = net->again = false;
+    clear_queue(net);
+    for (size_t p = 0; p < net->nprops; p++) {
+        net->props[p].told = 0;
+        enqueue(net, (uint32_t) p);
+    }
+}
+
+#ifdef QN_CHECK_EPOCH
+#include <stdio.h>
+#include <stdlib.h>
+/* For tests: after an epoch in part, the same epoch as a whole must give the same value of each cell */
+static void check_part(QNet *net)
+{
+    QInterval *got = malloc((net->ncells ? net->ncells : 1) * sizeof *got);
+    if (!got) abort();
+    for (size_t i = 0; i < net->ncells; i++) got[i] = net->cells[i].cur;
+    const uint64_t runs = net->runs;
+    start_whole(net);
+    while (net->qcount && !net->contradicted) {
+        uint32_t id = dequeue(net);
+        Prop p = net->props[id];
+        net->running = id;
+        run(net, &p);
+        net->running = NO_PROP;
+    }
+    if (net->contradicted || net->whole) {
+        fprintf(stderr, "QN_CHECK_EPOCH: the whole epoch has a contradiction or a change of the network\n");
+        abort();
+    }
+    for (size_t i = 0; i < net->ncells; i++)
+        if (got[i].lo != net->cells[i].cur.lo || got[i].hi != net->cells[i].cur.hi) {
+            fprintf(stderr, "QN_CHECK_EPOCH: cell %zu is [%lld, %lld] in part and [%lld, %lld] as a whole\n", i,
+                    (long long) got[i].lo, (long long) got[i].hi, (long long) net->cells[i].cur.lo,
+                    (long long) net->cells[i].cur.hi);
+            abort();
+        }
+    net->runs = runs;
+    free(got);
+}
+#endif
+
 QnStatus qn_propagate(QNet *net)
 {
     if (net->contradicted) return QN_CONTRADICTION;
@@ -743,11 +848,21 @@ QnStatus qn_propagate(QNet *net)
         net->running = NO_PROP;
         used++;
         net->runs++;
+        if (net->part && (net->contradicted || net->again)) {
+            /* The epoch started in part. It runs again as a whole, so that a contradiction names the cell
+             * and the propagator of a whole epoch. */
+            start_whole(net);
+            continue;
+        }
+        net->again = false;
         if (net->contradicted) {
             s = QN_CONTRADICTION;
             break;
         }
     }
+#ifdef QN_CHECK_EPOCH
+    if (s == QN_OK && net->part && !net->whole) check_part(net);
+#endif
     net->propagating = false;
     return s;
 }
@@ -776,6 +891,7 @@ QnStatus qn_group_enable(QNet *net, QnGroup g, bool enabled)
     if (g >= net->ngroups || g == 0) return QN_EGROUP;
     if (net->groups[g] == enabled) return QN_OK;
     net->groups[g] = enabled;
+    net->whole = true;
     if (enabled) {
         if (!net->contradicted)
             for (size_t p = 0; p < net->nprops; p++)
@@ -837,20 +953,96 @@ QnStatus qn_restore_epoch(QNet *net, uint64_t epoch)
 
 size_t qn_group_count(const QNet *net) { return net->ngroups; }
 
+/* A cell with one value at the start of the epoch. No propagator can narrow it, so nothing passes it. */
+static bool pinned(const Cell *c)
+{
+    if (c->domain == D_SET) {
+        const uint64_t m = word(c->base.lo);
+        return m && !(m & (m - 1));
+    }
+    return c->base.lo == c->base.hi;
+}
+
+static void mark_cell(QNet *net, QnCell c, size_t *top)
+{
+    if (net->cmark[c]) return;
+    net->cmark[c] = 1;
+    net->cells[c].cur = net->cells[c].base;
+    net->stack[(*top)++] = c;
+}
+
+/* The propagator runs again in this epoch, and each cell that it narrowed before starts again */
+static void mark_prop(QNet *net, uint32_t id, size_t *top)
+{
+    if (net->pmark[id]) return;
+    net->pmark[id] = 1;
+    Prop *p = &net->props[id];
+    const QnCell *cells;
+    const size_t n = prop_cells(net, p, &cells);
+    for (size_t k = 0; k < n; k++)
+        if ((p->kind == P_CUSTOM || ((p->told >> k) & 1)) && !pinned(&net->cells[cells[k]])) mark_cell(net, cells[k], top);
+    p->told = 0;
+}
+
+/* An epoch starts each cell from its base and runs each propagator. If the
+ * epoch before came to its end with no contradiction, and the network did
+ * not change, the epoch starts in part.
+ *
+ * A changed cell is a cell with a new staged value. It starts again. Each
+ * propagator of a cell that starts again runs again, and each cell that
+ * such a propagator narrowed before starts again also. A custom propagator
+ * always runs again, with each of its cells, because its function can read
+ * more than its cells.
+ *
+ * Each other cell keeps its value. That value came only from runs that read
+ * no changed cell, so a whole epoch gives it again or narrows it. The runs
+ * of the part narrow it in the same way, and the propagators always come to
+ * the same end from a start that is not narrower than that end. The build
+ * flag QN_CHECK_EPOCH runs each epoch in part again as a whole and compares
+ * each cell. */
 QnStatus qn_begin_epoch(QNet *net)
 {
     if (net->propagating) return QN_EPROPAGATING;
+    net->epoch++;
+    bool whole = net->whole || net->contradicted || net->qcount != 0;
+    if (!whole)
+        whole = !grow((void **) &net->cmark, &net->capcmark, net->ncells + 1, 1) ||
+                !grow((void **) &net->pmark, &net->cappmark, net->nprops + 1, 1) ||
+                !grow((void **) &net->stack, &net->capstack, net->ncells + 1, sizeof *net->stack);
+    if (whole) {
+        for (size_t i = 0; i < net->ncells; i++) {
+            Cell *c = &net->cells[i];
+            if (c->has_staged) {
+                c->base = c->staged;
+                c->has_staged = false;
+            }
+        }
+        start_whole(net);
+        return QN_OK;
+    }
+    memset(net->cmark, 0, net->ncells);
+    memset(net->pmark, 0, net->nprops);
+    size_t top = 0;
     for (size_t i = 0; i < net->ncells; i++) {
         Cell *c = &net->cells[i];
-        if (c->has_staged) {
-            c->base = c->staged;
-            c->has_staged = false;
-        }
-        c->cur = c->base;
+        if (!c->has_staged) continue;
+        c->has_staged = false;
+        if (c->staged.lo == c->base.lo && c->staged.hi == c->base.hi) continue;
+        c->base = c->staged;
+        mark_cell(net, (QnCell) i, &top);
     }
-    net->epoch++;
-    net->contradicted = false;
-    clear_queue(net);
-    for (size_t p = 0; p < net->nprops; p++) enqueue(net, (uint32_t) p);
+    for (size_t p = 0; p < net->nprops; p++)
+        if (net->props[p].kind == P_CUSTOM) mark_prop(net, (uint32_t) p, &top);
+    while (top) {
+        const QnCell at = net->stack[--top];
+        for (int list = 0; list < 2; list++) {
+            /* the lists do not move in the loop: mark_cell changes only values and marks */
+            const List *l = list ? &net->cells[at].feeders : &net->cells[at].watchers;
+            for (size_t w = 0; w < l->n; w++) mark_prop(net, l->ids[w], &top);
+        }
+    }
+    for (size_t p = 0; p < net->nprops; p++)
+        if (net->pmark[p]) enqueue(net, (uint32_t) p);
+    net->part = true;
     return QN_OK;
 }

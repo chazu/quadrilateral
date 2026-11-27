@@ -513,18 +513,19 @@ QInterval qi_div(QInterval a, QInterval b, const QConv *c)
 {
     if (b.lo <= 0 && b.hi >= 0) return qi_top();
     Ext xs[2] = { ext_of(a.lo), ext_of(a.hi) }, ys[2] = { ext_of(b.lo), ext_of(b.hi) };
-    Ext lo = { 0, 0 }, hi = { 0, 0 };
-    /* a point has one corner where a range has two */
-    const int nx = a.lo == a.hi ? 1 : 2, ny = b.lo == b.hi ? 1 : 2;
-    bool first = true;
-    for (int i = 0; i < nx; i++)
-        for (int j = 0; j < ny; j++) {
-            Ext f, u;
-            ext_div_fc(xs[i], ys[j], c->k, &f, &u);
-            if (first || ext_cmp(f, lo) < 0) lo = f;
-            if (first || ext_cmp(u, hi) > 0) hi = u;
-            first = false;
-        }
+    Ext lo, hi, spare;
+    if (a.lo == a.hi && b.lo == b.hi) {
+        ext_div_fc(xs[0], ys[0], c->k, &lo, &hi);       /* two points: one corner */
+        return (QInterval) { to_lo(lo), to_hi(hi) };
+    }
+    /* y has one sign. For y > 0 the quotient rises with x, and for y < 0 it falls. Its size falls as y goes
+     * away from 0. So one corner gives the lower bound and one corner gives the upper bound. */
+    const bool pos = b.lo > 0;
+    const int xl = pos ? 0 : 1, xu = pos ? 1 : 0;       /* the x of the lower bound and of the upper bound */
+    const bool lneg = ext_sgn(xs[xl]) < 0, uneg = ext_sgn(xs[xu]) < 0;
+    const int yl = lneg ? 0 : 1, yu = uneg ? 1 : 0;     /* the same choice of y for both signs of y */
+    ext_div_fc(xs[xl], ys[yl], c->k, &lo, &spare);
+    ext_div_fc(xs[xu], ys[yu], c->k, &spare, &hi);
     return (QInterval) { to_lo(lo), to_hi(hi) };
 }
 
