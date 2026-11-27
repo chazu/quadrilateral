@@ -105,7 +105,8 @@ A gain with no bound over the path counts as a missing gain, and it does not fai
 - The arithmetic of the stepper uses numbers with a whole-number mantissa and an exponent, with a fixed rounding. No floating point decides what moves. So the same inputs give the same state on each platform (ADR 0004).
 - The solve does not need to be exact. The laws check each trial, and the transfers are whole numbers, so a poor solve costs a trial and no result.
 - **The allowance** of a stock in a test is the sum of three parts: half of the tolerance times the move of the stock in the step, one quantum and one more for each flow on the stock, and half a quantum of each rate cell on the stock times h.
-- The width of a rate range is not a part of the allowance. A range can be the rounding of an inner value, or a band that the content states, and the stepper cannot tell the two apart. Without the width, a range that is only rounding costs reads of the laws, and no result.
+- The width of a rate range is not a part of the allowance, with one exception. A range can be the rounding of an inner value, or a band that the content states. The stepper cannot tell the two apart, and the compiler can.
+- **The mark of the compiler.** A flow is exact by its laws if its rate and its ratio are functions of stocks, of constants and of fields with one value, by equations with a direction. An inequality, a condition, a field with a range or with no value, a cell that a kernel writes, or a law of another model on the way ends the mark. The range of such a rate is rounding and nothing else. For a flow with the mark, half of the width of its range times h is in the allowance, where a flow with no mark has half a quantum of its rate cell times h.
 - The stepper moves the middle of a rate range, as today.
 
 ### 6. The floor and the limiter
@@ -153,7 +154,7 @@ The short form is the five decisions of the owner. Each point below is more than
 - The gains are hints, and the three rules for them: confirmed below one quantum, the probe, and the trial with no gains (section 4).
 - Amounts to the nearest quantum, and a carry of at most half a quantum (section 5).
 - The form of the numbers in the stepper (section 5).
-- The three parts of the allowance, and that the width of a range is not in it (section 5).
+- The three parts of the allowance, that the width of a range is not in it, and the mark of the compiler for a flow that is exact by its laws (section 5).
 - The limiter makes each outflow smaller by the same part, and it is a part of the trial (section 6).
 - The order in one step of the world, and that a kernel in C stays in the explicit mode (section 7).
 - The state of a group, and what drops the net flow of the step before (section 8).
@@ -185,7 +186,57 @@ The lab is a model. It does not have kernels, ports, models, reactions, a kernel
 
 ### The runtime
 
-RUNTIME
+A prototype is on branch `group-step` (3ff066d, merged into `implicit-lab`). It is behind a switch that is off by default: `quad run --group`, or `qi_instantiate_group`. The stepper is `src/group.c` (783 lines) behind the interface of `src/group.h`, and the world gives it the read of the laws at a state.
+
+With the switch off nothing changes: the 268 earlier tests pass with no change, and 35 measured cases are identical to the branch `stock-limit`. All 280 tests pass, also with sanitizers.
+
+What the prototype has: the flows of each kernel `native.rate` as one group of the world, the gains of each flow with the sizes of its stocks from the IR, the read of the laws at a trial state by a staged epoch with the same number, the path check, the part below one quantum with confirmed gains and the probe, the trial with no gains, the limiter with the floor from the content, the report of an overruled law, the state of the group in the snapshot and in the hash, and the mark of the compiler.
+
+**Properties.** A check of each boundary from the change log, on a fresh build:
+
+- In the 35 cases with the switch on, no stock is below zero at a boundary, apart from four cases whose stocks have a sign by their content.
+- The six inputs of the second solution of section 3a end at 0 and are never below zero, with no floor in the content: `hunt5/m4`, `hunt5/m5`, `hunt5/mix18`, `gain/mm` and `hunt7/mmoneside` with one long stop, and `hunt7/mmmost`. Before the path check they ended at -2.0 to -2900.
+- With `& >=0m^3` in the content, the stock with 18 decimals ends at exactly 0 in 1574 steps. The rate kernel ends at 5 × 10^-12 m^3 and is at -7 × 10^-11 m^3 between its stops.
+- Two pumps with constant rates empty a tank: the tank stops at exactly 0, the pumps share the last water by their rates, and the world reports each overruled flow.
+- A growth law `pop × (1 - pop / cap) / k` goes to `cap` and is never negative, also with one long stop (measured by the builder).
+- Each input that ends gives the same hash in two runs with the same stops, and a snapshot gives the same run (tests of the builder).
+
+**Steps.** Rate kernel of `stock-limit` against the group step, same input and same stops:
+
+| Input | Rate kernel | Group step |
+|---|---|---|
+| A pipe and a wall for 12 h (`noise/pipe.quad`) | 2061362 | 50349 |
+| A rate between two inequalities at a balance (`stock/q2.quad`) | 649791 | 1407 |
+| A swing with a damping of 10^-5 per second (`hunt3/osc2-1e-5.quad`) | 1111126 | 8006 (builder) |
+| A pond next to an ocean (`hunt3/nog-leak.quad`) | 400717 | 1415 (builder) |
+| A loop through three kernels (`control`) | 9712 | 5867 |
+| A leak that saturates (`gain/mm.quad`) | 1189 | 562 |
+| The plant for 10 h | 175495 | 143180 |
+| A basin with a large base flow (`rate/through.quad`) | 147 | 1041 |
+| Five drains on one tank (`gain/multi.quad`) | 636 | 949 |
+| A dose with a coarse inner value (`noise/dose.quad`) | 110 | 362 |
+| A heater next to a wall in C (`noise/thermowall-20000.quad`) | 1603 | 18089 |
+| Three drains with a coarse inner value (`gain/multi3.quad`) | 409 | 17922 |
+| A level control with two ponds (`stock/cascade2.quad`) | 22260 | 111582 (builder) |
+
+Each result in this table is right in both columns, within the tolerance. The basin and the five drains need more steps because the group step keeps the tolerance on the transient, as in the lab.
+
+**Cost.**
+
+- The plant needs 22.4 s with the switch on and 3.7 s with it off. A step needs 5.8 epochs: about 3 trial reads, 1 path read and 1 epoch that puts the stocks back. Each epoch runs all laws of the world.
+- 63 % of the steps of the plant end at the horizon of a wall in C, and 19 % of its trials fail the accuracy rule.
+- 100 kernels on one lake (`stock/many-100.quad`) need 175 steps and 5 s: more than 95 % of the time is the dense solve for 101 stocks.
+
+**What the prototype does not reach.**
+
+- **A stock with 16 or more decimals and no floor stalls** (`hunt5/sat18`, `sat-16`, `lin18`). Near zero the laws give the rate as a rounding range, and its middle moves 500 quanta in one tick where the stock has 1. No trial holds, also at one tick, and the stock turns between 1 and -499 quanta with no end. With a floor in the content the three inputs end at exactly 0.
+- **A coarse inner value of a law costs steps.** In `gain/multi3.quad` the cell of `volume / empties` has a quantum of one stock quantum for each second. The laws at a trial state then differ from the trial by a few quanta, and the solve turns between two whole quanta. The mark of the compiler cut the steps of `noise/dose.quad` from 1165 to 362, and it cut those of `gain/multi3.quad` by 8 % only.
+- **A rule that the builder tried and did not keep.** A trial holds at the state of the start if its residual is within the allowance. It ended the stall and cut `gain/multi3.quad` to 991 steps. It also took `hunt6/netscale0.quad` to -1.9 × 10^-4 m^3, so it is not in the code.
+- **A stock of whole pieces** (`noise/pieces.quad`) is at 49 and at 51 at single stops, where its balance is exactly 50 (`quad-txi`). That is inside the allowance of one quantum and one for each flow.
+- **A kernel in C on a stock of a group** is explicit. That is the cost of the pipe case and of the heater case.
+- **A stock behind a port of the active model** is an error when the group is made.
+
+The two first points have one cause, and it is not in the step method: the laws answer only at whole quanta, and an inner value of a law can have a quantum that is large for its flow. See the open points.
 
 ## Acceptance tests
 
@@ -200,7 +251,27 @@ The tests are properties. Each holds at each step of a run, for each content.
 7. A random content tests each property: tanks, pipes, taps, drains, leaks that bend, and swings, with rates over six decimals and more.
 8. Each input of the hunts of 2026-11-26 holds its result (`tests/data/boundary`).
 
+## The state of the proof
+
+Shown, in the lab and in the runtime:
+
+- One method with one accuracy rule holds a balance, keeps a swing from growth, and takes long steps for a stiff loop at a balance.
+- A wrong or missing gain changes the cost and no result.
+- The path check keeps a stock on the right side of a place where a law has no value, with no floor in the content.
+- The limiter holds a floor that the content states, and the world reports it.
+- The whole numbers stay: transfers in quanta, the same hash for the same run, a snapshot.
+
+Not shown:
+
+- A stock with 16 or more decimals with no floor in the content: the prototype stalls.
+- A cost near the rate kernel: the plant is 6 times slower, and three ordinary inputs need 5 to 44 times the steps.
+- Models with a stock behind a port of the active model, and a kernel in C inside a group.
+
+So the acceptance tests 1 to 6 hold in the prototype for the content that it supports. Test 8 fails for three inputs with no floor.
+
 ## Open points
+
+- **The scales of the inner values of a law.** This is the cause of the stall and of the high step counts above. In `hunt5/sat18.quad` the product `most * volume` is an inner cell with 12 decimals, where the volume has 18. With `most` at 0.01 m^3/s the law cannot tell two volumes below 10^-10 m^3 apart. In `gain/multi3.quad` the quotient `volume / empties` is an inner cell with 9 decimals, which is one quantum of the stock for each second, where the rate cell has 15 decimals (`quad ir` shows both). The rate kernel has the same input and hides the effect, because it reads the laws only at the start of a step. A rule of ADR 0018 section 3 that gives an inner value more digits than its inputs would remove the cause. It changes the IR of each content, and it needs its own ADR.
 
 - **The cost of the reads.** A trial runs all laws of the world. The lab counts 2 to 6 trials for each step. A read of only the laws that a group needs is the incremental evaluation that the research report names. This ADR does not have it.
 - **Wrong gains in a stiff system.** With no right gain the step is as short as the fastest rate, as for an explicit step. The results are right. The lab did not measure the cost.
