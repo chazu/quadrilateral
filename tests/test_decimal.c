@@ -124,17 +124,18 @@ void test_dec_property(void)
         QDecIv p = qd_mul(a, b);
         QInterval pq = qd_to_fixed(p, sx + sy);
         CHECK(pq.lo == pq.hi && pq.lo == x * y);
-        /* the sum: exact in quanta of the finer scale while it fits */
-        int fine = sx < sy ? sx : sy;
-        i128 sum = (i128) x;
-        for (int k = sx; k > fine; k--) sum *= 10;
-        i128 sy128 = (i128) y;
-        for (int k = sy; k > fine; k--) sy128 *= 10;
-        sum += sy128;
+        /* the sum: exact in quanta of the finer scale while it fits (10^9 × 10^20 fits an i128) */
+        const int fine = sx < sy ? sx : sy;
         QDecIv s = qd_add(a, b);
-        if (sum > -(i128) 900000000000000000LL && sum < (i128) 900000000000000000LL) {
-            QInterval sq = qd_to_fixed(s, fine);
-            CHECK(sq.lo <= (int64_t) sum && (int64_t) sum <= sq.hi);
+        if (sx - fine <= 20 && sy - fine <= 20) {
+            i128 sum = (i128) x, sy128 = (i128) y;
+            for (int k = sx; k > fine; k--) sum *= 10;
+            for (int k = sy; k > fine; k--) sy128 *= 10;
+            sum += sy128;
+            if (sum > -(i128) 900000000000000000LL && sum < (i128) 900000000000000000LL) {
+                QInterval sq = qd_to_fixed(s, fine);
+                CHECK(sq.lo <= (int64_t) sum && (int64_t) sum <= sq.hi);
+            }
         }
         CHECK(qd_cmp(s.lo, s.hi) <= 0);
         /* the quotient: q × b contains a */
