@@ -618,7 +618,7 @@ static void add_cell(Walk *w, size_t first, const Leaf *l)
 {
     Elab *e = w->e;
     Front *f = e->f;
-    QiCell c = { keep(e, l->text), w->phen, l->model, QI_INTERVAL, 0, { 0, 0 }, 0, false, false, false };
+    QiCell c = { keep(e, l->text), w->phen, l->model, QI_INTERVAL, 0, { 0, 0 }, 0, false, false, false, { Q_NINF, Q_INF } };
     QType qt;
     memset(&qt, 0, sizeof qt);
     if (u64map_get(&e->paths, (uint64_t) (uintptr_t) l->text, NULL)) {
@@ -668,6 +668,13 @@ static void add_cell(Walk *w, size_t first, const Leaf *l)
      * exact value in pass 4. A derived field keeps only the range of its
      * types: the laws give its value in each epoch (ADR 0019). */
     QInterval start = c.base;
+    /* a stock keeps the range of its types: a floor such as >=0m^3 (ADR 0027 section 6) */
+    if (c.domain == QI_INTERVAL && c.stock) {
+        QInterval typed = qi_top();
+        for (size_t j = first; j < w->leaves.n; j++)
+            if (w->leaves.v[j].node == l->node) type_range(w, &w->leaves.v[j], qt.scale, &typed);
+        c.range = typed;
+    }
     if (c.domain == QI_INTERVAL && !c.stock) {
         QInterval typed = qi_top();
         for (size_t j = first; j < w->leaves.n; j++) {
@@ -1182,7 +1189,7 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
      * dimension and scale, and the world takes it as a derived cell. */
     bool stock = qt->kind && e->f->kinds.v[qt->kind - 1].conserved;
     uint32_t kind = stock ? use_anonymous(e, &qt->dim, qt->scale) : use_qtype(e, qt);
-    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, kind, base, 0, false, true, true };
+    QiCell c = { keep(e, path), l->phen, l->own, QI_INTERVAL, kind, base, 0, false, true, true, { Q_NINF, Q_INF } };
     VEC_PUSH(e->cells, c);
     VEC_PUSH(e->ctypes, *qt);
     VEC_PUSH(e->start, base);
@@ -1195,7 +1202,7 @@ static uint32_t inner(Law *l, const QType *qt, QInterval base)
  * epoch. */
 static uint32_t derived_set(Elab *e, Sym path, uint32_t phen, uint32_t model, uint32_t en, uint64_t mask, bool is_inner)
 {
-    QiCell c = { keep(e, path), phen, model, QI_SET, en, { 0, 0 }, mask, false, true, is_inner };
+    QiCell c = { keep(e, path), phen, model, QI_SET, en, { 0, 0 }, mask, false, true, is_inner, { Q_NINF, Q_INF } };
     QType none;
     memset(&none, 0, sizeof none);
     VEC_PUSH(e->cells, c);
@@ -3849,7 +3856,7 @@ static void gains(Elab *e)
                         continue;
                     }
                     /* the kind and the scale come later, from the value at the start (see gain_start_scales) */
-                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, QI_NONE, qi_top(), 0, false, true, true };
+                    QiCell c = { keep(e, path), phen, model, QI_INTERVAL, QI_NONE, qi_top(), 0, false, true, true, { Q_NINF, Q_INF } };
                     VEC_PUSH(e->cells, c);
                     VEC_PUSH(e->ctypes, qt);
                     VEC_PUSH(e->start, qi_top());
@@ -3931,7 +3938,8 @@ static void gains(Elab *e)
                     if (u64map_get(&e->paths, (uint64_t) (uintptr_t) path, NULL)) continue;   /* a field has the path */
                     const int64_t units = stocks.v[sid[end]].units;
                     QType qt = qtype_make(0, per_second, gain_scale(units, units));
-                    QiCell c = { keep(e, path), ku->phen, ku->model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true };
+                    QiCell c = { keep(e, path), ku->phen, ku->model, QI_INTERVAL, use_qtype(e, &qt), qi_top(), 0, false, true, true,
+                                 { Q_NINF, Q_INF } };
                     VEC_PUSH(e->cells, c);
                     VEC_PUSH(e->ctypes, qt);
                     VEC_PUSH(e->start, qi_top());

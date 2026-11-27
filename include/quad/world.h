@@ -358,6 +358,10 @@ typedef struct {
 } QwGroupStats;
 void qw_group_stats(const QWorld *w, QwGroupStats *out);
 
+/* The report of a law that the limiter overruled (ADR 0027 section 6): the count of the steps in which the
+ * limiter made the flow smaller, the start of the first and of the last such step, and the stock with the floor.
+ * False if the limiter never overruled the flow. */
+bool qw_group_overruled(const QWorld *w, size_t flow, uint64_t *steps, int64_t *first, int64_t *last, QnCell *stock);
 uint64_t qw_trials(const QWorld *w);                   /* the epochs of the trials of the group so far */
 int64_t  qw_group_moved(const QWorld *w, size_t flow); /* what the flow moved so far, in quanta of its stock */
 

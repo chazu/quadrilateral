@@ -77,6 +77,9 @@ typedef struct {
     bool        derived;     /* the laws give its value in each epoch: not state. A derived field of a type
                                 (ADR 0019), or an inner value of a law */
     bool        inner;       /* derived, with no field in source: an inner value or a constant of a law (ADR 0018) */
+    QInterval   range;       /* a stock: the range that the types of its field state, as >=0m^3 gives [0, +inf), in
+                                quanta of its kind (ADR 0027 section 6). The top interval for no range, and for each
+                                cell that is not a stock. The text form does not have it */
 } QiCell;
 
 /* A second path for a cell of the same phenomenon. A port that is a view of

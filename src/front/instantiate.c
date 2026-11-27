@@ -253,6 +253,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
      * is attached */
     VEC(QwFlow) gflows = { 0 };
     VEC(QwFlowGain) ggains = { 0 };
+    VEC(QwFloor) gfloors = { 0 };
     for (uint32_t i = 0; i < ir->nkernels && !s; i++) {
         const QiKernelUse *ku = &ir->kernels[i];
         const char *model = ku->model == QI_NONE ? NULL : ir->phens[ku->phen].models[ku->model];
@@ -261,6 +262,30 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
             for (uint32_t t = 0; t < ku->ntransfers && !s; t++) {
                 const QiTransfer *tr = &ku->transfers[t];
                 const uint32_t flow = (uint32_t) gflows.n;
+                /* A stock behind a port of the active model has a cell for each model. The group of the prototype
+                 * has one cell for each stock, so such a flow is an error */
+                for (uint32_t b = 0; b < ku->nbinds; b++) {
+                    const QiBind *bd = &ku->binds[b];
+                    if (bd->mcells && (bd->cell == tr->from || bd->cell == tr->to || bd->cell == tr->rate || bd->cell == tr->ratio)) {
+                        Buf m = { 0 };
+                        qf_buf_printf(&m, "%s: the flow %s goes through a port of the active model of %s, and the group of "
+                                      "the prototype cannot follow a switch of the cell", ir->phens[ku->phen].name, tr->name,
+                                      ir->phens[bd->mphen].name);
+                        why = m.s;
+                        s = QW_ENAME;
+                        break;
+                    }
+                }
+                if (s) break;
+                /* the floor of a stock from the range of its field (ADR 0027 section 6) */
+                const uint32_t ends[2] = { tr->from, tr->to };
+                for (int e = 0; e < 2; e++) {
+                    if (ends[e] == QI_NONE || ir->cells[ends[e]].range.lo == Q_NINF) continue;
+                    bool have = false;
+                    for (size_t g = 0; g < gfloors.n && !have; g++) have = gfloors.v[g].stock == cells[ends[e]];
+                    QwFloor fl = { cells[ends[e]], ir->cells[ends[e]].range.lo };
+                    if (!have) VEC_PUSH(gfloors, fl);
+                }
                 QwFlow f = { tr->from == QI_NONE ? QW_NO_CELL : cells[tr->from], tr->to == QI_NONE ? QW_NO_CELL : cells[tr->to],
                              cells[tr->rate], tr->ratio == QI_NONE ? QW_NO_CELL : cells[tr->ratio], cells[tr->tolerance],
                              phens[ku->phen], model };
@@ -296,9 +321,10 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         }
         if (!s) s = model ? qw_model_attach(w, phens[ku->phen], model, k) : qw_attach(w, phens[ku->phen], k);
     }
-    if (!s && group) s = qw_group(w, gflows.v, gflows.n, ggains.v, ggains.n, NULL, 0);
+    if (!s && group) s = qw_group(w, gflows.v, gflows.n, ggains.v, ggains.n, gfloors.v, gfloors.n);
     VEC_FREE(gflows);
     VEC_FREE(ggains);
+    VEC_FREE(gfloors);
     for (uint32_t i = 0; i < ir->nmaps && !s; i++) {
         const QiMap *mp = &ir->maps[i];
         const QiPhen *ph = &ir->phens[mp->phen];
