@@ -411,3 +411,83 @@ void test_group_accuracy(void)
     qw_free(w);
     qi_free(ir);
 }
+
+/* ADR 0027, the width of a range: the compiler marks a flow whose rate (and ratio) are functions of stocks,
+ * constants and fields with one value, by laws with a direction. The width of the range of such a flow is the
+ * rounding of its inner values. A field with a range or an inequality on the way: no mark */
+static bool exact_of(const QIr *ir, const char *name)
+{
+    for (uint32_t k = 0; k < ir->nkernels; k++)
+        for (uint32_t t = 0; t < ir->kernels[k].ntransfers; t++) {
+            const QiTransfer *tr = &ir->kernels[k].transfers[t];
+            if (tr->rate != QI_NONE && tr->stated && !strcmp(tr->stated, name)) return tr->exact;
+        }
+    CHECK(!"no such flow");
+    return false;
+}
+
+void test_group_exact_mark(void)
+{
+    static const struct { const char *content, *flow; bool exact; } cases[] = {
+        /* a linear leak */
+        { "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+          "  speed: .outflow == .volume / .empties, leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1m^3, empties: 100s }\n", "tank.leak", true },
+        /* the same with a field that has a range */
+        { "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time,\n"
+          "  speed: .outflow == .volume / .empties, leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1m^3, empties: >=50s & <=150s }\n", "tank.leak", false },
+        /* a rate between two inequalities */
+        { "#Tank: #Phenomenon & { volume: %volume, empties: %time, outflow: %volume / %time, z: %volume / %time,\n"
+          "  lo: .outflow >= .z, hi: .outflow <= .volume / .empties,\n"
+          "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+          "tank: #Tank & { volume: 1m^3, empties: 100s, z: 0m^3/s }\n", "tank.leak", false },
+        /* a reaction with a ratio that follows a stock */
+        { "#Burn: #Reaction & { fuel: #Interaction & { conserved: false } }\n"
+          "#Stove: #Phenomenon & { wood: %volume, half: %volume, c: %volume / %time, part: %ratio,\n"
+          "  share: .part == .wood / (.wood + .half), burn: #Burn & { rate: .c, fuel: { source: .wood, ratio: .part } } }\n"
+          "stove: #Stove & { wood: 1m^3, half: 0.001m^3, c: 0.01m^3/s }\n", "stove.burn.fuel", true },
+        /* a flow of a model, with the law in its model */
+        { "#TankPort: #Port & { volume: %volume }\n"
+          "#Tank: #Phenomenon & { volume: %volume, side: #TankPort & { volume: .volume } }\n"
+          "#Sat: #Model & { tank: #TankPort, half: %length*%length*%length, most: %volume / %time, outflow: %volume / %time,\n"
+          "  speed: .outflow == .most * .tank.volume / (.tank.volume + .half),\n"
+          "  leak: #Interaction & { source: .tank.volume, rate: .outflow, conserved: false } }\n"
+          "#Drain: #Phenomenon & { tank: #TankPort, model: *\"slow\" | text, slow: #Sat & { tank: .tank }, fast: #Sat & { tank: .tank } }\n"
+          "tank: #Tank & { volume: 1m^3 }\n"
+          "d: #Drain & { tank: tank.side, slow: { half: 0.001m^3, most: 0.01m^3/s }, fast: { half: 0.001m^3, most: 0.02m^3/s } }\n",
+          "d.slow.leak", true },
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof *cases; c++) {
+        char text[3000];
+        snprintf(text, sizeof text, "%s%s", VOLUME, cases[c].content);
+        QIr *ir = compile(text);
+        if (!ir) continue;
+        CHECK(exact_of(ir, cases[c].flow) == cases[c].exact);
+        qi_free(ir);
+    }
+}
+
+/* ADR 0027, the width of a range: noise/dose.quad. The inner value volume / empties has a quantum of 10^-9 m^3/s,
+ * which is 1000 quanta of the basin for each second, so the laws know the net flow at the balance only to about
+ * 500 quanta for each second. The leak and the tap are exact by their laws, so a trial allows half of the width of
+ * their ranges. Without that the run needed 1165 steps (M4), with it 362 (2026-11-27). The balance is 0.001 m^3. */
+void test_group_rounding_width(void)
+{
+    QIr *ir = compile("%volume: { dimension: \"m^3\", scale: -12, conserved: true }\n"
+                      "#Basin: #Phenomenon & { volume: %volume, empties: %time, base: %volume / %time,\n"
+                      "  inflow: %volume / %time, outflow: %volume / %time, speed: .outflow == .base + .volume / .empties,\n"
+                      "  tap:  #Interaction & { sink: .volume, rate: .inflow, conserved: false },\n"
+                      "  leak: #Interaction & { source: .volume, rate: .outflow, conserved: false } }\n"
+                      "basin: #Basin & { volume: 0.0005m^3, empties: 1000s, base: 0.001m^3/s, inflow: 0.001001m^3/s }\n");
+    if (!ir) return;
+    CHECK(exact_of(ir, "basin.leak") && exact_of(ir, "basin.tap"));
+    QWorld *w = group(ir);
+    if (w) {
+        for (int t = 4000; t <= 40000; t += 4000) OK(qw_run(w, t * SEC));
+        CHECK(llabs(stock(w, "basin.volume") - 1000000000) <= 1000000);    /* 0.001 m^3 within the rounding of the law */
+        CHECK(qw_boundaries(w) <= 600);
+    }
+    qw_free(w);
+    qi_free(ir);
+}

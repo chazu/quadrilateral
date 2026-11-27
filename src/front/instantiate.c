@@ -288,7 +288,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
                 }
                 QwFlow f = { tr->from == QI_NONE ? QW_NO_CELL : cells[tr->from], tr->to == QI_NONE ? QW_NO_CELL : cells[tr->to],
                              cells[tr->rate], tr->ratio == QI_NONE ? QW_NO_CELL : cells[tr->ratio], cells[tr->tolerance],
-                             phens[ku->phen], model };
+                             phens[ku->phen], model, tr->exact };
                 VEC_PUSH(gflows, f);
                 for (uint32_t m = 0; tr->uses && m < 2 + tr->nmore; m++) {
                     const uint32_t cell = m < 2 ? tr->gain[m] : tr->more[m - 2];

@@ -1719,6 +1719,24 @@ static bool group_read(void *ctx, const int64_t *q, QgLaws *out)
                            qg_abs(qg_mul(qg_num(r, g->rscale - g->sscale), qg_num(5, g->qscale - 1))));
         }
         out->rate[k] = rate;
+        /* A flow that is exact by its laws: the width of its range is the rounding of the inner values of its laws,
+         * and a trial allows half of it, if that is more than half a quantum of the rate cell (ADR 0027). For a
+         * flow of a reaction, the width of the product of the two ranges */
+        if (g->f.exact) {
+            QgNum lo = qg_num(rv.lo, g->rscale - g->sscale), hi = qg_num(rv.hi, g->rscale - g->sscale);
+            if (g->f.ratio != QW_NO_CELL) {
+                const QInterval qv = qn_get(w->net, g->f.ratio);
+                const QgNum a = qg_num(qv.lo, g->qscale), b = qg_num(qv.hi, g->qscale);
+                const QgNum p[4] = { qg_mul(lo, a), qg_mul(lo, b), qg_mul(hi, a), qg_mul(hi, b) };
+                lo = hi = p[0];
+                for (int i = 1; i < 4; i++) {
+                    if (qg_cmp(p[i], lo) < 0) lo = p[i];
+                    if (qg_cmp(p[i], hi) > 0) hi = p[i];
+                }
+            }
+            const QgNum half = qg_mul(qg_sub(hi, lo), qg_num(5, -1));
+            if (qg_cmp(half, width) > 0) width = half;
+        }
         const QInterval tv = qn_get(w->net, g->f.tolerance);
         const QgNum tol = tv.lo == Q_NINF || tv.lo <= 0 ? qg_num(1, -9) : qg_num(tv.lo, g->tscale);
         const int32_t ends[2] = { g->src, g->dst };

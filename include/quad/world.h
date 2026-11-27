@@ -325,6 +325,8 @@ typedef struct {
     QnCell      from, to, rate, ratio, tolerance;
     QwPhen      phen;
     const char *model;     /* NULL: the flow is not in a model */
+    bool        exact;     /* the rate (and the ratio) are exact by their laws: the width of their range is rounding,
+                              and a trial allows half of it (ADR 0027) */
 } QwFlow;
 typedef struct {
     uint32_t flow;

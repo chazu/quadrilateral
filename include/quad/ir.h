@@ -193,6 +193,9 @@ typedef struct {
                                 that it follows */
     QiGainUse  *uses;        /* for gain[0], gain[1] and each gain of `more`, in that order: 2 + nmore entries.
                                 An entry of a gain that is QI_NONE has the row QI_NONE. NULL if the flow has none */
+    bool        exact;       /* the rate, and the ratio, are functions of stocks, constants and fields with one value,
+                                by laws with a direction (ADR 0027): the width of their range is rounding only. The
+                                text form does not have it */
 } QiTransfer;
 
 /* One entry of the gains of a kernel native.rate (ADR 0025, quad/kernels.h
