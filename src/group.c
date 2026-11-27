@@ -12,31 +12,41 @@ typedef __int128 i128;
 
 /* --- the numbers ------------------------------------------------------------------- */
 
-static i128 P10[39];
+typedef unsigned __int128 u128;
 
-static i128 p10(int k)
-{
-    if (!P10[0]) {
-        i128 v = 1;
-        for (int i = 0; i < 39; i++) {
-            P10[i] = v;
-            if (i < 38) v *= 10;      /* 10^39 does not fit */
-        }
-    }
-    return P10[k];
-}
+#define E19 ((i128) 10000000000000000000ULL)
+
+/* 10^k for 0 <= k <= 38 */
+static const i128 P10[39] = {
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000LL, 100000000000LL,
+    1000000000000LL, 10000000000000LL, 100000000000000LL, 1000000000000000LL, 10000000000000000LL,
+    100000000000000000LL, 1000000000000000000LL, E19, E19 * 10, E19 * 100, E19 * 1000, E19 * 10000, E19 * 100000,
+    E19 * 1000000, E19 * 10000000, E19 * 100000000, E19 * 1000000000, E19 * 10000000000LL, E19 * 100000000000LL,
+    E19 * 1000000000000LL, E19 * 10000000000000LL, E19 * 100000000000000LL, E19 * 1000000000000000LL,
+    E19 * 10000000000000000LL, E19 * 100000000000000000LL, E19 * 1000000000000000000LL, E19 * E19,
+};
+
+static i128 p10(int k) { return P10[k]; }
 
 static const i128 LOW = (i128) 100000000000000000LL, HIGH = (i128) 1000000000000000000LL;   /* 10^17, 10^18 */
 
+/* The count d of the digits of a, with 10^(d-1) <= a < 10^d, for a > 0. The count of the bits gives d or
+ * d - 1, and one comparison decides. */
 static int digits(i128 a)
 {
-    int lo = 1, hi = 38;                 /* the count d with 10^(d-1) <= a < 10^d */
-    while (lo < hi) {
-        const int mid = (lo + hi) / 2;
-        if (a >= p10(mid)) lo = mid + 1;
-        else hi = mid;
-    }
-    return lo;
+    const u128 u = (u128) a;
+    const uint64_t top = (uint64_t) (u >> 64);
+    const int bits = top ? 128 - __builtin_clzll(top) : 64 - __builtin_clzll((uint64_t) u);
+    const int d = (bits * 1233) >> 12;                   /* bits × log10(2), rounded down */
+    return a >= p10(d) ? d + 1 : d;
+}
+
+/* a / 10^d toward zero, for a >= 0. A number of 64 bits uses the division of the machine. */
+static i128 cut(i128 a, int d)
+{
+    const u128 u = (u128) a;
+    if (!(u >> 64) && d <= 19) return (i128) ((uint64_t) u / (uint64_t) P10[d]);
+    return (i128) (u / (u128) P10[d]);
 }
 
 /* v × 10^e with 18 digits, toward zero */
@@ -47,7 +57,7 @@ static QgNum make(i128 v, int64_t e)
     i128 a = neg ? -v : v;
     if (a >= HIGH) {
         const int d = digits(a) - 18;
-        a /= p10(d);
+        a = cut(a, d);
         e += d;
     } else if (a < LOW) {
         const int d = 18 - digits(a);
