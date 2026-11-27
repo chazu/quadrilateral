@@ -1928,9 +1928,17 @@ QwStatus qw_run(QWorld *w, int64_t until)
 
 typedef struct { QnCell *bind; QConv *ts, *tc; bool via; } Binding;
 
+static QwStatus switch_model(QWorld *w, QwPhen pid, const char *model, const QkKernel *map);
+
 QwStatus qw_switch(QWorld *w, QwPhen pid, const char *model, const QkKernel *map)
 {
-    w->gfresh = true;
+    const QwStatus st = switch_model(w, pid, model, map);
+    if (!st) w->gfresh = true;      /* a switch that the world refuses changes no state */
+    return st;
+}
+
+static QwStatus switch_model(QWorld *w, QwPhen pid, const char *model, const QkKernel *map)
+{
     if (pid >= w->nphens) return fail(w, QW_ENAME, "no such phenomenon");
     Phen *p = &w->phens[pid];
     const char *pn = p->name;
@@ -2260,9 +2268,17 @@ static void stage_alive(QWorld *w, const Phen *p, bool alive)
 
 /* The start of a dormant instance (ADR 0013 section 3). If it fails, nothing
  * changes. */
+static QwStatus start_now(QWorld *w, QwPhen pid);
+
 static QwStatus do_start(QWorld *w, QwPhen pid)
 {
-    w->gfresh = true;
+    const QwStatus st = start_now(w, pid);
+    if (!st) w->gfresh = true;      /* a start that fails changes no state */
+    return st;
+}
+
+static QwStatus start_now(QWorld *w, QwPhen pid)
+{
     Phen *p = &w->phens[pid];
     for (size_t i = 0; i < p->nports; i++) {
         QwPhen q;
@@ -2303,9 +2319,17 @@ static int cmp_change(const void *a, const void *b)
 /* The end of an alive instance (ADR 0013 section 4). If it fails, nothing
  * changes. In the lifecycle step, `cascade` is true: the instances that
  * connect to this one are already ending. */
+static QwStatus end_now(QWorld *w, QwPhen pid, bool cascade);
+
 static QwStatus do_end(QWorld *w, QwPhen pid, bool cascade)
 {
-    w->gfresh = true;
+    const QwStatus st = end_now(w, pid, cascade);
+    if (!st) w->gfresh = true;      /* an end that fails changes no state */
+    return st;
+}
+
+static QwStatus end_now(QWorld *w, QwPhen pid, bool cascade)
+{
     Phen *p = &w->phens[pid];
     const char *pn = p->name;
     if (!cascade)
@@ -2868,7 +2892,6 @@ QwStatus qw_replay(QWorld *w, const QwCall *calls, size_t n)
 
 QwStatus qw_input(QWorld *w, const char *path, QInterval v)
 {
-    w->gfresh = true;
     QnCell c;
     if (qw_find(w, path, &c) != QW_OK) return fail(w, QW_ENAME, "no cell '%s'", path);
     if (w->kinds[w->cells[c].kind].conserved)
@@ -2877,6 +2900,7 @@ QwStatus qw_input(QWorld *w, const char *path, QInterval v)
     if (w->cells[c].derived) return fail(w, QW_EOWNER, "'%s' is derived: a law gives its value", path);
     if (!qi_valid(v)) return fail(w, QW_ETYPE, "invalid interval for '%s'", path);
     if (!log_reserve(w, 1)) return fail(w, QW_ENOMEM, "no memory for the change log");
+    w->gfresh = true;           /* after each check: an input that the world refuses changes no state */
     size_t logged = w->nlog;
     log_change(w, c, QW_CHANGE_VALUE, qn_base(w->net, c), v, 0);
     qn_stage(w->net, c, v);
@@ -2890,7 +2914,6 @@ QwStatus qw_input(QWorld *w, const char *path, QInterval v)
 
 QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask)
 {
-    w->gfresh = true;
     QnCell c;
     if (qw_find(w, path, &c) != QW_OK) return fail(w, QW_ENAME, "no cell '%s'", path);
     if (!set_cell(w, c)) return fail(w, QW_ETYPE, "'%s' is not a set cell", path);
@@ -2900,6 +2923,7 @@ QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask)
     uint64_t universe = word(base.hi);
     if (!mask || (mask & ~universe)) return fail(w, QW_ETYPE, "invalid atoms for '%s'", path);
     if (!log_reserve(w, 1)) return fail(w, QW_ENOMEM, "no memory for the change log");
+    w->gfresh = true;
     size_t logged = w->nlog;
     log_change(w, c, QW_CHANGE_VALUE, base, qn_set_value(mask, universe), 0);
     qn_stage_set(w->net, c, mask);

@@ -230,6 +230,11 @@ void test_float_not_state(void)
         QnCell inner;
         OK(qw_find(a, "tank.speed.1", &inner));
         CHECK(qn_is_float(qw_net(a), inner));
+        /* an input that the world refuses changes no state */
+        CHECK(qw_input(a, "tank.speed.1", qi_point(1)) == QW_EOWNER);
+        CHECK(qw_input(a, "tank.none", qi_point(1)) == QW_ENAME);
+        CHECK(qw_switch(a, 9999, "none", NULL) == QW_ENAME);
+        CHECK(qw_hash(a) == qw_hash(b));
         size_t n = 0;
         const QwChange *log = qw_changes(a, &n);
         CHECK(n > 0);
