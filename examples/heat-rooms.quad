@@ -1,0 +1,16 @@
+// Two rooms and a wall, with the standard library of heat (library/heat.quad).
+// A room stores heat, and a wall conducts it. The kernel `heat` computes the
+// law of the wall.
+//
+//   quad run library/heat.quad examples/heat-rooms.quad --until 30min --every 10min \
+//        --show living.temperature,cellar.temperature,wall.power
+//
+// With --laws no kernel runs, and the law of the library computes the power.
+// With --check-kernels both run, and the tool compares them.
+
+#Room: #HeatStore
+#Wall: #Conduction
+
+living: #Room & { temperature: 303.15K, capacity: 10000J/K }
+cellar: #Room & { temperature: 293.15K, capacity: 10000J/K }
+wall:   #Wall & { hot: living.side, cold: cellar.side, conductance: 10W/K }

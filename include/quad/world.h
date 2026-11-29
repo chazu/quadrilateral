@@ -313,6 +313,24 @@ uint64_t  qw_advances(const QWorld *w);                  /* advance calls so far
 uint64_t  qw_switches(const QWorld *w);
 int64_t   qw_total(const QWorld *w, QwKind kind);        /* the sum of every cell of a kind */
 
+/* --- an operation of a kernel that reports rates (ADR 0029) ------------------------ */
+
+/* A kernel with the flag QK_RATES belongs to the world, and to no one
+ * phenomenon. `op` is the index of one of its operations. `cells` has
+ * `nrows` rows of the cells of the slots of the operation, in the order of
+ * the slots: one row for each thing that the operation computes. The world
+ * calls the operation with all rows at each read of the laws, inside
+ * propagation: also at a trial state and over the path of a step of a group.
+ * The operation gives each cell of a slot with the role QK_OUT its value, as
+ * a law does. A cell has the dimension of its slot. The world computes each
+ * row at each read: a row is for a thing that lives for the whole run, and
+ * not for an instance or for a model that can be inactive.
+ *
+ * With `check`, the operation gives no cell a value. The world compares what
+ * it computes with the value that the laws give. If the two ranges have no
+ * common value, the run fails with QW_EKERNEL. */
+QwStatus qw_operation(QWorld *w, const QkKernel *k, uint32_t op, const QnCell *cells, size_t nrows, bool check);
+
 /* --- the step of a group (ADR 0009 section 9, a prototype) ----------------------- */
 
 /* With a group, the world steps a set of flows as one system: the host finds

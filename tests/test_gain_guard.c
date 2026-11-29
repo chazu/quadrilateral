@@ -653,7 +653,7 @@ void test_gain_cell_that_a_kernel_writes(void)
     writer.nslots = 1;
     writer.ntransfers = 0;
     const QkKernel *list[1] = { &writer };
-    QiOptions opt = { list, 1 };
+    QiOptions opt = { .kernels = list, .nkernels = 1 };
     const char *name = "gauge.quad";
     const char *text = "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"
                        "%level: { dimension: \"m^3\", scale: -9 }\n"

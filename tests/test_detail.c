@@ -748,7 +748,7 @@ void test_detail_errors(void)
     /* a map kernel from the host that does not fit the models: the message names the cell that it needs */
     QkKernel *five = qk_refine_new(5);
     const QkKernel *given[1] = { five };
-    QiOptions opt = { given, 1 };
+    QiOptions opt = { .kernels = given, .nkernels = 1 };
     char *diag = NULL;
     QIr *ir = compile_with(D2("refine: #Map & { from: \"coarse\", to: \"fine\", evaluator: \"native.room.refine\" }") ROOM("#D2"),
                            &opt, &diag);
@@ -892,7 +892,7 @@ void test_detail_host_kernels(void)
 {
     QkKernel *made[3] = { qk_diffusion_new(4), qk_refine_new(4), qk_abstract_new(4) };
     const QkKernel *given[3] = { made[0], made[1], made[2] };
-    QiOptions opt = { given, 3 };
+    QiOptions opt = { .kernels = given, .nkernels = 3 };
     char *diag = NULL;
     QIr *host = compile_with(MIXED("0.05K", "temperature: 293.15K,"), &opt, &diag), *own = compile(MIXED("0.05K", "temperature: 293.15K,"));
     CHECK(host != NULL);
@@ -997,7 +997,7 @@ static const QkKernel vent = {
 void test_detail_stated_transfers(void)
 {
     const QkKernel *given[1] = { &vent };
-    QiOptions opt = { given, 1 };
+    QiOptions opt = { .kernels = given, .nkernels = 1 };
 
     /* 1. the statement fits the transfer of the kernel. The IR names the interaction, and the world is the
      * same as without the statement */

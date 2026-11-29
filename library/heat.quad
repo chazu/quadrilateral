@@ -1,0 +1,44 @@
+// The standard library of heat (ADR 0029). A type here has the name of its
+// law. A component, such as a room or a wall, is content: `#Wall: #Conduction`.
+//
+// A type has its complete law. The line `evaluator` names the operation of
+// the kernel `heat` that computes the law. That line is only for speed: with
+// `quad run --laws` the laws run as they stand here, and the result agrees.
+
+%energy:      { dimension: "J", conserved: true }
+%temperature: { scale: -6 }
+%capacity:    { dimension: "J/K" }
+%conductance: { dimension: "W/K" }
+
+// What a thermal port shows of a store of heat. The energy is the state.
+// The laws compute the temperature from it, so the temperature has the mark
+// @derived: a value for it in an instance is the value at the start.
+#Thermal: {
+    temperature: %temperature @derived
+    capacity:    %capacity
+    energy:      %energy
+}
+
+#ThermalPort: #Port & #Thermal
+
+// The storage of heat: a thing with one temperature. The port `side` is a
+// view of its own state. The kernel computes the temperature from the
+// energy: the direction of the law in a run.
+#HeatStore: #Phenomenon & #Thermal & {
+    storage: .energy == .capacity * .temperature
+    side: #ThermalPort & { temperature: .temperature, capacity: .capacity, energy: .energy }
+    evaluator: "heat.storage"
+}
+
+// The conduction of heat between two stores, with no thermal mass of its
+// own. The law gives the power, and the interaction moves the heat at that
+// rate from the hot side to the cold side.
+#Conduction: #Phenomenon & {
+    hot:  #ThermalPort
+    cold: #ThermalPort
+    conductance: %conductance
+    power: %energy / %time
+    flow:  .power == .conductance * (.hot.temperature - .cold.temperature)
+    heat:  #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power }
+    evaluator: "heat.conduction"
+}

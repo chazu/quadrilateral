@@ -6,8 +6,10 @@
  * A kernel gives a static contract and a table of functions (QkKernel). The
  * host gives a table of services (QkHost). Neither side sees the other's data
  * structures: QkInstance belongs to the kernel and QkCall to the host.
- * QInterval and QRCursor are the only Quadrilateral types in the interface,
- * and ADR 0001 and ADR 0002 fix their layouts.
+ * QInterval and QRCursor are the Quadrilateral types in the interface, and
+ * ADR 0001 and ADR 0002 fix their layouts. An operation of a kernel that
+ * reports rates (ADR 0029) also has QDecIv, the range of numbers of 18 digits
+ * of ADR 0028.
  *
  * A kernel refers to a slot by its index in its own `slots` array and to a
  * transfer by its index in `transfers`. Values cross the interface in the
@@ -18,6 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "quad/decimal.h"
 #include "quad/quantity.h"
 #include "quad/random.h"
 
@@ -54,7 +57,7 @@ enum {
     QK_EVOLVE    = 1,
     QK_MAP       = 2,
     QK_NARROW    = 4,
-    QK_RATES     = 8,    /* reserved: model exchange */
+    QK_RATES     = 8,    /* model exchange: the kernel has operations that report rates (ADR 0029) */
     QK_STATELESS = 16,
     QK_PORTABLE  = 32,
 };
@@ -84,6 +87,45 @@ typedef struct QkHost {
     int       (*write_atom)(QkCall *call, uint32_t slot, uint32_t atom); /* OUT, STATE; advance, map */
 } QkHost;
 
+/* --- an operation of a kernel that reports rates (ADR 0029) ------------------------- */
+
+/* A kernel with the flag QK_RATES is for a domain of physics. It has
+ * operations, and it does not advance itself. An operation computes the
+ * law of a library type: content names it as "<kernel>.<operation>", as in
+ * `evaluator: "heat.conduction"`.
+ *
+ * An operation has slots. It reads a slot with the role QK_IN, and it
+ * computes a slot with the role QK_OUT. The name of a slot is a feature path
+ * relative to the marked thing. The scale and the valid range of a slot have
+ * no meaning: each value is a range of numbers of 18 digits, in the unit of
+ * the dimension of the slot.
+ *
+ * The host collects each marked thing of the world, and it calls `rates`
+ * with all of them: the table has one row for each thing. in[s][r] is the
+ * value of the slot s in the row r, and out[s][r] is where the operation
+ * puts its result. The host calls at each read of the laws, also at a trial
+ * state and over the path of a step. So an input is a range, and the result
+ * must contain each value that the law gives for inputs in their ranges.
+ *
+ * An operation is a function of its table and of nothing else: no state, no
+ * time, and no random draw. `laws` names the laws of the type that the
+ * operation computes, by the name of their field. The host does not run the
+ * propagators of those laws while the kernel is in use. */
+typedef struct {
+    uint32_t             n;      /* the count of the rows */
+    const QDecIv *const *in;     /* [slot][row]. NULL for a slot with the role QK_OUT */
+    QDecIv *const       *out;    /* [slot][row]. NULL for a slot with the role QK_IN */
+} QkTable;
+
+typedef struct {
+    const char        *name;     /* conduction */
+    const QkSlot      *slots;
+    uint32_t           nslots;
+    const char *const *laws;
+    uint32_t           nlaws;
+    void             (*rates)(const QkTable *table);
+} QkOperation;
+
 typedef struct QkKernel {
     uint32_t          abi_version, size, qr_version;
     const char       *name;
@@ -106,7 +148,14 @@ typedef struct QkKernel {
     void     (*narrow)(QkInstance *inst, QkCall *call);
     size_t   (*save)(QkInstance *inst, void *buf, size_t len);
     QkResult (*restore)(QkInstance *inst, const void *buf, size_t len);
+
+    /* a kernel with the flag QK_RATES: its operations. A table of an older size has none */
+    const QkOperation *ops;
+    uint32_t           nops;
 } QkKernel;
+
+/* The size of the table before it had operations: the host accepts a table of that size (ADR 0009 section 8) */
+#define QK_SIZE_V1 offsetof(QkKernel, ops)
 
 /* Status codes of the host functions that return int */
 enum { QK_HOST_OK = 0, QK_HOST_EMODE, QK_HOST_EROLE, QK_HOST_EINDEX, QK_HOST_EVALUE };

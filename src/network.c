@@ -26,7 +26,7 @@ const char *qn_status_str(QnStatus s)
 #define NO_PROP UINT32_MAX
 
 typedef enum { P_SUM, P_PRODUCT, P_EQUAL, P_CUSTOM, P_SETEQ, P_ELEMENT, P_REIFY, P_LE, P_REIFYSET, P_AND, P_OR, P_NOT,
-               P_COMPUTE } PKind;
+               P_COMPUTE, P_TABLE } PKind;
 
 typedef struct {
     PKind  kind;
@@ -36,7 +36,8 @@ typedef struct {
     QConv  k[6];          /* plans; see the run functions */
     QnFn   fn;            /* custom */
     void  *ctx;
-    size_t first, n;      /* custom: cells in net->ccells[first .. first + n);
+    size_t tin, tout;     /* table: each row has tin cells that the function reads, and then tout cells that it tells */
+    size_t first, n;      /* custom, table: cells in net->ccells[first .. first + n);
                              element: net->tables[first .. first + n) */
     QInterval range;      /* reify */
     uint64_t  atoms;      /* reify of a set */
@@ -285,7 +286,7 @@ static void wake(QNet *net, const Cell *cell)
 /* The cells of a propagator: those that it reads and those that it tells */
 static size_t prop_cells(const QNet *net, const Prop *p, const QnCell **out)
 {
-    if (p->kind == P_CUSTOM) {
+    if (p->kind == P_CUSTOM || p->kind == P_TABLE) {
         *out = net->ccells + p->first;
         return p->n;
     }
@@ -301,7 +302,7 @@ static void note_told(QNet *net, QnCell c)
 {
     if (net->running == NO_PROP) return;
     Prop *p = &net->props[net->running];
-    if (p->kind == P_CUSTOM) return;
+    if (p->kind == P_CUSTOM || p->kind == P_TABLE) return;
     const QnCell *cells;
     const size_t n = prop_cells(net, p, &cells);
     for (size_t k = 0; k < n; k++)
@@ -646,6 +647,45 @@ QnStatus qn_compute(QNet *net, QnArith op, QnCell z, QnCell x, QnCell y, QStatus
     return QN_OK;
 }
 
+QnStatus qn_table(QNet *net, const QnCell *cells, size_t nrows, size_t nin, size_t nout, QnFn fn, void *ctx)
+{
+    const size_t width = nin + nout, n = nrows * width;
+    if (!nrows || !nin || !nout || !fn) return QN_EVALUE;
+    for (size_t i = 0; i < n; i++) {
+        if (!valid_cell(net, cells[i])) return QN_ECELL;
+        if (is_set(net, cells[i])) return QN_EDOMAIN;
+    }
+    if (!grow((void **) &net->ccells, &net->capccells, net->nccells + n, sizeof *net->ccells)) return QN_ENOMEM;
+    Prop p;
+    memset(&p, 0, sizeof p);
+    p.kind = P_TABLE;
+    p.fn = fn;
+    p.ctx = ctx;
+    p.first = net->nccells;
+    p.n = n;
+    p.tin = nin;
+    p.tout = nout;
+    memcpy(net->ccells + net->nccells, cells, n * sizeof *cells);
+    net->nccells += n;
+    QnStatus s = add_prop(net, &p, NULL, 0);
+    if (s != QN_OK) return s;
+    const uint32_t id = (uint32_t) net->nprops - 1;
+    /* The propagator watches the cells that it reads. A cell that it tells does not watch it: an epoch in part
+     * finds the propagator from that cell, as for qn_compute. */
+    for (size_t i = 0; i < n; i++) {
+        const QnCell c = cells[i];
+        if (i % width < nin) {
+            if ((s = watch(net, c, id))) return s;
+            continue;
+        }
+        List *f = &net->cells[c].feeders;
+        if (f->n && f->ids[f->n - 1] == id) continue;
+        if (!grow((void **) &f->ids, &f->cap, f->n + 1, sizeof *f->ids)) return QN_ENOMEM;
+        f->ids[f->n++] = id;
+    }
+    return QN_OK;
+}
+
 /* --- running propagators ------------------------------------------------------------ */
 
 /* Each run reads its cells once and tells every cell. If a tell narrows a
@@ -935,7 +975,8 @@ static void run(QNet *net, const Prop *p)
     case P_SUM:     run_sum(net, p); break;
     case P_PRODUCT: run_product(net, p); break;
     case P_EQUAL:   run_equal(net, p); break;
-    case P_CUSTOM:  p->fn(net, p->ctx, net->ccells + p->first, p->n); break;
+    case P_CUSTOM:
+    case P_TABLE:   p->fn(net, p->ctx, net->ccells + p->first, p->n); break;
     case P_SETEQ:   run_seteq(net, p); break;
     case P_ELEMENT: run_element(net, p); break;
     case P_REIFY:   run_reify(net, p); break;
@@ -1245,11 +1286,26 @@ static void mark_prop(QNet *net, uint32_t id, size_t *top)
     if (net->pmark[id]) return;
     net->pmark[id] = 1;
     Prop *p = &net->props[id];
+    if (p->kind == P_TABLE) return;     /* mark_rows starts the cells of its rows again */
     const QnCell *cells;
     const size_t n = prop_cells(net, p, &cells);
     for (size_t k = 0; k < n; k++)
         if ((p->kind == P_CUSTOM || ((p->told >> k) & 1)) && !pinned(&net->cells[cells[k]])) mark_cell(net, cells[k], top);
     p->told = 0;
+}
+
+/* A table propagator that runs again: if a cell that a row reads starts again, each cell that the row tells
+ * starts again. Each other row keeps its values: the function gives them again. */
+static void mark_rows(QNet *net, const Prop *p, size_t *top)
+{
+    const QnCell *cells = net->ccells + p->first;
+    const size_t width = p->tin + p->tout;
+    for (size_t r = 0; r < p->n; r += width) {
+        bool read = false;
+        for (size_t k = 0; k < p->tin && !read; k++) read = net->cmark[cells[r + k]];
+        for (size_t k = p->tin; read && k < width; k++)
+            if (!pinned(&net->cells[cells[r + k]])) mark_cell(net, cells[r + k], top);
+    }
 }
 
 /* An epoch starts each cell from its base and runs each propagator. If the
@@ -1299,15 +1355,24 @@ QnStatus qn_begin_epoch(QNet *net)
         c->base = c->staged;
         mark_cell(net, (QnCell) i, &top);
     }
-    for (size_t p = 0; p < net->nprops; p++)
+    bool tables = false;
+    for (size_t p = 0; p < net->nprops; p++) {
         if (net->props[p].kind == P_CUSTOM) mark_prop(net, (uint32_t) p, &top);
-    while (top) {
-        const QnCell at = net->stack[--top];
-        for (int list = 0; list < 2; list++) {
-            /* the lists do not move in the loop: mark_cell changes only values and marks */
-            const List *l = list ? &net->cells[at].feeders : &net->cells[at].watchers;
-            for (size_t w = 0; w < l->n; w++) mark_prop(net, l->ids[w], &top);
+        tables |= net->props[p].kind == P_TABLE;
+    }
+    for (bool more = true; more;) {
+        while (top) {
+            const QnCell at = net->stack[--top];
+            for (int list = 0; list < 2; list++) {
+                /* the lists do not move in the loop: mark_cell changes only values and marks */
+                const List *l = list ? &net->cells[at].feeders : &net->cells[at].watchers;
+                for (size_t w = 0; w < l->n; w++) mark_prop(net, l->ids[w], &top);
+            }
         }
+        more = false;
+        for (size_t p = 0; tables && p < net->nprops; p++)
+            if (net->props[p].kind == P_TABLE && net->pmark[p]) mark_rows(net, &net->props[p], &top);
+        more = top != 0;
     }
     for (size_t p = 0; p < net->nprops; p++)
         if (net->pmark[p]) enqueue(net, (uint32_t) p);

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "kernels.h"
 #include "quad/ir.h"
 #include "quad/world.h"
 
@@ -26,6 +27,13 @@
  *                   V is a number in the coherent unit of its dimension
  *   --group         the world steps the flows of the interactions with a rate
  *                   as one group (a prototype, ADR 0009 section 9)
+ *   --laws          no kernel computes a law: each law of a library type runs
+ *                   as the content states it (ADR 0029)
+ *   --check-kernels each law runs, and the world compares each kernel
+ *                   operation with its law. A difference stops the run
+ *
+ * The tool knows the standard set of kernels (kernels/kernels.h). A library
+ * type names an operation of one of them, as in `evaluator: "heat.conduction"`.
  *
  * Without --until, run prints each cell after propagation, with no time
  * step. A value is in the coherent unit of its dimension. */
@@ -37,6 +45,7 @@ static void usage(void)
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
+          "                        [--laws] [--check-kernels]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -271,10 +280,20 @@ int main(int argc, char **argv)
     uint64_t seed = 1;
     Switch sw[16];
     bool group = false;
+    QiOptions options = { 0 };
+    options.kernels = qk_standard(&options.nkernels);
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
         if (run && !strcmp(a, "--group")) {
             group = true;
+            continue;
+        }
+        if (run && !strcmp(a, "--laws")) {
+            options.laws_only = true;
+            continue;
+        }
+        if (run && !strcmp(a, "--check-kernels")) {
+            options.check_operations = true;
             continue;
         }
         bool opt = !strncmp(a, "--", 2);
@@ -318,7 +337,7 @@ int main(int argc, char **argv)
     }
 
     char *diag = NULL;
-    QIr *ir = qi_compile(names, (const char *const *) sources, n, NULL, &diag);
+    QIr *ir = qi_compile(names, (const char *const *) sources, n, &options, &diag);
     fputs(diag, stderr);
     free(diag);
     for (size_t i = 0; i < n; i++) free(sources[i]);
@@ -382,7 +401,7 @@ int main(int argc, char **argv)
 
     QWorld *w = NULL;
     char *error = NULL;
-    if (qi_instantiate_group(ir, seed, NULL, group, &w, &error) != QW_OK) {
+    if (qi_instantiate_group(ir, seed, &options, group, &w, &error) != QW_OK) {
         fprintf(stderr, "quad: %s\n", error ? error : "cannot build the world");
         free(error);
         return 1;

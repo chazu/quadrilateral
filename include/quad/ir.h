@@ -147,6 +147,9 @@ typedef struct {
     uint64_t    mask;        /* QI_IN_SET */
     bool        oneway;      /* it computes cell[0] from cell[1] and cell[2], and never narrows cell[1] or cell[2].
                               * Only QI_EQUAL and + - * /. A gain of a stock has such propagators (ADR 0025) */
+    uint32_t    cover;       /* 1 + the index in `ops` of the operation of a kernel that computes the law of this
+                              * propagator (ADR 0029). 0: no operation. While the kernel is in use, a world does
+                              * not run the propagator */
 } QiProp;
 
 /* The cell of a slot. A slot can go through a port of the active model of a
@@ -247,6 +250,30 @@ typedef struct {
     uint32_t    ngains;
 } QiKernelUse;
 
+/* A thing that names an operation of a kernel that reports rates (ADR
+ * 0029), as in `evaluator: "heat.conduction"`. The operation computes the
+ * laws `laws` of the thing. The laws stay in the IR as propagators: they are
+ * the meaning, and the operation is only faster.
+ *
+ * `why` is NULL if the operation fits this use. A world then gives the
+ * kernel one row for the thing, with the cell of each slot, and it does not
+ * run the propagators of the laws. Else `why` is the reason, and the laws
+ * run: the operation computes one direction, and this use needs another, or
+ * the mark is in a place that the kernels do not support yet. */
+typedef struct {
+    uint32_t     phen;
+    uint32_t     model;       /* the mark is in a model: index into the models of phen. Else QI_NONE */
+    const char  *kernel;      /* heat */
+    const char  *operation;   /* conduction */
+    uint32_t     op;          /* the index of the operation in its kernel */
+    QiBind      *binds;       /* the cell of each slot of the operation: role QK_IN or QK_OUT. mphen and mcells
+                                 have no meaning */
+    uint32_t     nbinds;      /* 0 for a mark in a model */
+    const char **laws;        /* the path of each law that the operation computes: wall.flow */
+    uint32_t     nlaws;
+    const char  *why;
+} QiOpUse;
+
 /* The condition of a map (ADR 0022): the value of one cell of the phenomenon
  * is in a set. For an interval cell the set is `range`, in quanta of the
  * cell. For a set cell it is the atoms of `mask`. */
@@ -313,6 +340,8 @@ typedef struct QIr {
     uint32_t      nmaps;
     QiDep        *deps;          /* in the order of cell, then propagators, then kernels */
     uint32_t      ndeps;
+    QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
+    uint32_t      nops;
     void         *mem;           /* owns the strings and the arrays */
 } QIr;
 
@@ -320,10 +349,19 @@ typedef struct QIr {
  * quad/kernels.h are always known. A kernel of a room with n cells has a
  * contract for each n: the front end counts the cells c0, c1, ... of the
  * model and generates the kernel, and the world frees it. A kernel that the
- * options give has precedence over a native kernel with the same name. */
+ * options give has precedence over a native kernel with the same name.
+ *
+ * A kernel that reports rates (ADR 0029) comes only from the options: the
+ * front end knows no such kernel. Source names one of its operations as
+ * "<kernel>.<operation>". */
 typedef struct {
     const QkKernel *const *kernels;
     size_t                 nkernels;
+    bool                   laws_only;         /* qi_instantiate: no operation computes a law, and each law runs as
+                                                 propagators. The result agrees with a run with the kernels inside
+                                                 the tolerance of each flow (ADR 0029 section 6) */
+    bool                   check_operations;  /* qi_instantiate: each law runs, and the world compares each operation
+                                                 with its laws. A difference fails the run */
 } QiOptions;
 
 /* Compiles a content to an IR. names[i] is the file name of sources[i], for

@@ -5,8 +5,8 @@
 # A line has the end values, the count of the steps, the stocks below zero, and the hash of the world.
 cd "$(dirname "$0")/../.." || exit 2
 B=${1:-build/regress}; D=tests/regress; I=$D/in; R=$B/regress-runner
-make BUILD="$B" "$B/libquad.a" > /dev/null || exit 2
-cc -O2 -std=c11 -Iinclude -Isrc $D/runner.c "$B/libquad.a" -o "$R" || exit 2
+make BUILD="$B" "$B/libquad.a" "$B/libquadkernels.a" > /dev/null || exit 2
+cc -O2 -std=c11 -Iinclude -Isrc -Ikernels $D/runner.c "$B/libquadkernels.a" "$B/libquad.a" -o "$R" || exit 2
 TO=$(command -v timeout || command -v gtimeout)
 run() {
     local name=$1; shift
@@ -53,6 +53,12 @@ cases() {
     run "a43-pipe-12h" $E/thermal.quad $N/pipe.quad --until 43200 --every 10800 --show condenser.temperature
     # the wall as content, with 6 decimals for the temperature (ADR 0030)
     run "a43-pipe-law" $N/thermal-law.quad $N/pipe.quad --until 43200 --every 10800 --show condenser.temperature
+    # a marked wall: the kernel `heat` computes its law (ADR 0029). The same lines as with the wall as content
+    run "a43-pipe-heat" $N/thermal-heat.quad $N/pipe.quad --until 43200 --every 10800 --show condenser.temperature
+    run "heater-heat" $N/thermal-heat.quad $N/thermowall-20000.quad --until 200000 --every 20000 --from 100000 --show hall.temperature
+    run "plant-heat"  $N/thermal-heat.quad $E/plant.quad --until 36000 --every 9000 --from 9000 --show bunker.coal,turbine.electric --set bunker.feed=0.5@0 --set turbine.valve=22500@2400 --set draft2.conductance=15000@10800 --set draft2.conductance=230000@16200 --set bunker.feed=0.25@19800
+    # the standard library of heat: the kernel computes the law of each room and of the wall
+    run "heat-rooms"  library/heat.quad $E/heat-rooms.quad --until 1800 --every 600 --show living.temperature,cellar.temperature
     # leaks to zero, bands, and other inputs of the checks of 2026-11-26
     for f in sat18 sat-16 lin18 m4 m5 mix18; do
         run $f $I/hunt5/$f.quad --until 300 --every 300 --show tank.volume

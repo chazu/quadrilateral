@@ -703,6 +703,9 @@ void     qf_sort_diags(Front *f);                        /* by location, then by
 QIr     *qf_elaborate(Front *f, const QiOptions *opt);
 /* The kernel that source names, from `opt` or from the native kernels. NULL if none. */
 const QkKernel *qi_find_kernel(const QiOptions *opt, const char *name);
+/* The operation "<kernel>.<operation>" of a kernel of `opt` that reports rates (ADR 0029). NULL if none.
+ * kernel and index, if not NULL, get the kernel and the index of the operation in it. */
+const QkOperation *qi_find_operation(const QiOptions *opt, const char *name, const QkKernel **kernel, uint32_t *index);
 /* A native kernel of a room with n cells, by its name: native.diffusion,
  * native.room.refine or native.room.abstract. NULL for another name or for
  * n == 0. The caller frees it with qk_free. */

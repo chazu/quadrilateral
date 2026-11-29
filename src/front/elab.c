@@ -68,6 +68,7 @@ typedef struct {
     VEC(QiPort)       ports;
     VEC(QiProp)       props;
     VEC(QiKernelUse)  kernels;
+    VEC(QiOpUse)      ops;          /* the things that name an operation of a kernel (ADR 0029) */
     VEC(Conn)         conns;        /* every connection, with its phenomenon in ports[port] */
     U64Map            paths;        /* Sym of a path → cell + 1 */
     VEC(QiKind)       kinds;        /* the kinds that cells use, named and anonymous */
@@ -1272,7 +1273,7 @@ static void emit(Law *l, QiOp op, uint32_t z, uint32_t a, uint32_t b)
 {
     Elab *e = l->e;
     QiProp p = { l->phen, l->own == QI_NONE ? QI_NONE : l->phen, l->own, op, { z, a, b }, keep(e, l->name), keep(e, l->law),
-                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false };
+                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0 };
     VEC_PUSH(e->props, p);
 }
 
@@ -1308,7 +1309,7 @@ static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t m
             return QI_NONE;
         }
         QiProp p = { l->phen, mphen, m, QI_EQUAL, { z, mcells[m], QI_NONE }, keep(e, l->name), keep(e, l->law),
-                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false };
+                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0 };
         VEC_PUSH(e->props, p);
     }
     return z;
@@ -1512,6 +1513,23 @@ const QkKernel *qi_find_kernel(const QiOptions *opt, const char *name)
     return NULL;
 }
 
+const QkOperation *qi_find_operation(const QiOptions *opt, const char *name, const QkKernel **kernel, uint32_t *index)
+{
+    for (size_t i = 0; opt && i < opt->nkernels; i++) {
+        const QkKernel *k = opt->kernels[i];
+        if (!k || !(k->flags & QK_RATES) || k->size < sizeof(QkKernel)) continue;
+        const size_t len = strlen(k->name);
+        if (strncmp(name, k->name, len) || name[len] != '.') continue;
+        for (uint32_t o = 0; o < k->nops; o++)
+            if (!strcmp(name + len + 1, k->ops[o].name)) {
+                if (kernel) *kernel = k;
+                if (index) *index = o;
+                return &k->ops[o];
+            }
+    }
+    return NULL;
+}
+
 /* The kernel that a phenomenon names, or that its model `model` names. A
  * slot of the kernel of a model is first a path in the model, and then a
  * path in the phenomenon, as in the world (ADR 0010). */
@@ -1541,6 +1559,82 @@ static unsigned room_cells(Elab *e, uint32_t phen, const char *prefix)
     }
 }
 
+static void dim_unit(Elab *e, Buf *b, const QDim *d);
+
+/* A thing names an operation of a kernel that reports rates (ADR 0029 section 2): the cell of each slot, and the
+ * laws that the operation computes. finish decides if the operation fits the use (cover). */
+static void operation_use(Elab *e, uint32_t phen, uint32_t model, const QkKernel *k, uint32_t op, const char *who, Loc loc)
+{
+    Front *f = e->f;
+    const InstInfo *in = &f->insts.v[e->insts.v[phen]];
+    const QkOperation *o = &k->ops[op];
+    QiOpUse u = { phen, model, keep(e, k->name), keep(e, o->name), op, NULL, 0, NULL, 0, NULL };
+    if (model != QI_NONE) {
+        u.why = "the mark is in a model";
+        VEC_PUSH(e->ops, u);
+        return;
+    }
+    bool ok = true;
+    u.binds = qf_alloc(e->mem, (o->nslots ? o->nslots : 1) * sizeof(QiBind));
+    u.nbinds = o->nslots;
+    for (uint32_t s = 0; s < o->nslots; s++) {
+        const QkSlot *sl = &o->slots[s];
+        const char *open = NULL;
+        uint32_t c = find_cell(e, phen, sl->name, &open), mphen = QI_NONE;
+        if (c != QI_NONE) model_cells(e, phen, sl->name, &mphen);
+        u.binds[s] = (QiBind) { keep(e, sl->name), sl->role, c, QI_NONE, NULL };
+        if (c == QI_NONE) {
+            if (open)
+                err(e, loc, "%s: the operation %s.%s needs %s.%s, and the port %s.%s is not connected", who, k->name, o->name,
+                    who, sl->name, in->name, open);
+            else
+                err(e, loc, "%s: the operation %s.%s needs %s.%s, which is not a cell", who, k->name, o->name, who, sl->name);
+            ok = false;
+            continue;
+        }
+        const QiCell *cell = &e->cells.v[c];
+        QDim want;
+        const bool known = q_parse_dim(sl->dimension, strlen(sl->dimension), (const char *const *) f->bases.v, f->bases.n,
+                                       &want) == Q_OK;
+        if (cell->domain == QI_SET || !known || !qdim_eq(&want, &e->ctypes.v[c].dim)) {
+            Buf has = { 0 };
+            if (cell->domain != QI_SET) dim_unit(e, &has, &e->ctypes.v[c].dim);
+            err(e, loc, "%s: the operation %s.%s needs %s.%s in %s, and %s is %s%s", who, k->name, o->name, who, sl->name,
+                sl->dimension[0] ? sl->dimension : "1", cell->path, cell->domain == QI_SET ? "a set of atoms" : "in ",
+                cell->domain == QI_SET ? "" : has.len ? has.s : "1");
+            qf_buf_free(&has);
+            ok = false;
+        } else if (sl->role == QK_OUT && (cell->stock || cell->phen != phen)) {
+            err(e, loc, "%s: the operation %s.%s computes %s.%s, and %s is %s: an operation computes a field of its own "
+                "thing that is not a stock", who, k->name, o->name, who, sl->name, cell->path,
+                cell->stock ? "a stock" : "a field of another phenomenon");
+            ok = false;
+        }
+        if (mphen != QI_NONE && !u.why) {
+            Buf b = { 0 };
+            qf_buf_printf(&b, "%s.%s goes through a port of the active model of %s", who, sl->name, e->phens.v[mphen].name);
+            u.why = keep(e, b.s);
+            qf_buf_free(&b);
+        }
+    }
+    u.laws = qf_alloc(e->mem, (o->nlaws ? o->nlaws : 1) * sizeof(char *));
+    u.nlaws = o->nlaws;
+    for (uint32_t l = 0; l < o->nlaws; l++) {
+        Buf path = { 0 };
+        qf_buf_printf(&path, "%s.%s", in->name, o->laws[l]);
+        u.laws[l] = keep(e, path.s);
+        bool found = false;
+        for (size_t i = 0; i < e->props.n && !found; i++) found = e->props.v[i].phen == phen && !strcmp(e->props.v[i].name, path.s);
+        if (!found) {
+            err(e, loc, "%s names the operation %s.%s, which computes the law %s, and %s has no law with that name. The law "
+                "is the meaning, and the operation is only faster", who, k->name, o->name, o->laws[l], who);
+            ok = false;
+        }
+        qf_buf_free(&path);
+    }
+    if (ok) VEC_PUSH(e->ops, u);
+}
+
 static void kernel_use(Elab *e, uint32_t phen, uint32_t model)
 {
     Front *f = e->f;
@@ -1553,6 +1647,16 @@ static void kernel_use(Elab *e, uint32_t phen, uint32_t model)
     }
     Loc loc = inst_loc(in);
     qf_buf_printf(&who, "%s%s%s", in->name, mr ? "." : "", mr ? mr->name : "");
+    const QkKernel *rk = NULL;
+    uint32_t rop = 0;
+    if (qi_find_operation(e->opt, name.s, &rk, &rop)) {
+        /* an operation of a kernel that reports rates: it computes laws of the thing, and it is no kernel of the
+         * phenomenon (ADR 0029) */
+        operation_use(e, phen, model, rk, rop, who.s, loc);
+        qf_buf_free(&name);
+        qf_buf_free(&who);
+        return;
+    }
     const QkKernel *k = qi_find_kernel(e->opt, name.s);
     QkKernel *made = NULL;
     unsigned size = 0;
@@ -1779,6 +1883,10 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
     Buf evname = { 0 };
     if (e->fevaluator != QF_BOTTOM) text_value(e, node_arc(mr ? mr->node : ii->node, e->fevaluator), &evname);
     const char *evaluator = evname.s;
+    /* An operation of a kernel that reports rates computes a rate, and it moves no quantity: the interaction has
+     * a rate, as with no mark (ADR 0029 section 2) */
+    const char *operation = evaluator && qi_find_operation(e->opt, evaluator, NULL, NULL) ? evaluator : NULL;
+    if (operation) evaluator = NULL;
 
     QiKernelUse ku = { phen, owner, "native.rate", 0, qf_alloc(e->mem, (inters->n ? inters->n : 1) * 7 * sizeof(QiBind)), 0,
                        qf_alloc(e->mem, (inters->n ? inters->n : 1) * sizeof(QiTransfer)), 0, NULL, 0 };
@@ -1823,6 +1931,10 @@ static void owner_interactions(Elab *e, uint32_t phen, uint32_t owner, const Int
             if (rx) {
                 err(e, loc, "the reaction %s has no rate: give the amount of the reaction for each second, as in `rate: "
                     ".burning`", rtext);
+                ok = false;
+            } else if (operation) {
+                err(e, loc, "%s has no rate, and the operation %s of %s computes a rate and moves no quantity. Give the "
+                    "interaction a rate, as in `rate: .power`", in->text, operation, who.s);
                 ok = false;
             } else if (!evaluator) {
                 err(e, loc, "%s has no rate, and %s names no evaluator: nothing moves the quantity. Give the interaction "
@@ -3577,7 +3689,7 @@ static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t mode
     if (zero == QI_NONE) return QI_NONE;
     for (uint32_t m = 0; m < nmodels(e, mphen); m++) {
         QiProp p = { law->phen, mphen, m, QI_EQUAL, { z, m == model ? far : zero, QI_NONE }, keep(e, law->name), keep(e, law->law),
-                     law->loc.file ? keep(e, law->loc.file) : NULL, law->loc.line, law->loc.col, { 0, 0 }, 0, true };
+                     law->loc.file ? keep(e, law->loc.file) : NULL, law->loc.line, law->loc.col, { 0, 0 }, 0, true, 0 };
         VEC_PUSH(e->props, p);
     }
     return z;
@@ -4641,6 +4753,132 @@ static void add_dep(DepVec *deps, uint32_t cell, bool kernel, uint32_t node, QiU
     VEC_PUSH(*deps, d);
 }
 
+/* Decides for each thing that names an operation if the operation fits the use (ADR 0029 section 3). A law has no
+ * direction, and an operation computes one: its QK_OUT slots from its QK_IN slots. The operation fits if the
+ * content uses the laws in that direction only:
+ *
+ * - No law that runs reads an inner value of the laws: the operation does not compute it.
+ * - A cell that the operation computes has no value and no bound in the content, and no law that runs, no other
+ *   operation and no kernel gives it a value. A law that runs and reads the cell counts: a law has no direction,
+ *   so it can give the cell a value. This rule is strict: the room of a wall of an author keeps its own law.
+ * - A cell that the operation reads has a value of its own: it is a stock, it has one value in the content, or a
+ *   law that runs, another operation or a kernel gives it a value.
+ *
+ * A law that runs is a law that no operation in use computes. So the uses depend on each other: the pass starts
+ * with each use, and it takes a use out until no use changes. If the operation fits, each propagator of the laws
+ * gets the mark `cover`. Else the use gets the reason, and the laws run. This is no error. */
+static void cover(Elab *e, QIr *ir)
+{
+    const uint32_t np = ir->nprops, nc = ir->ncells, nu = ir->nops;
+    if (!nu) return;
+    /* for each propagator: 1 + the use whose laws have it. For each inner cell of such a law: 1 + the use */
+    uint32_t *puse = qf_xcalloc(np ? np : 1, sizeof *puse), *iuse = qf_xcalloc(nc ? nc : 1, sizeof *iuse);
+    /* for each cell: the propagators that can narrow it, and 1 + the use that computes it */
+    uint32_t *first = qf_xcalloc((size_t) nc + 2, sizeof *first), *list = qf_xcalloc((size_t) np * 3 + 1, sizeof *list);
+    uint32_t *ouse = qf_xcalloc(nc ? nc : 1, sizeof *ouse);
+    uint8_t *written = qf_xcalloc(nc ? nc : 1, 1), *two = qf_xcalloc(nc ? nc : 1, 1);
+    /* the propagators and the cells of a phenomenon are together, in the order of their names and paths */
+    uint32_t *pfirst = qf_xcalloc((size_t) ir->nphens + 1, sizeof *pfirst), *cfirst = qf_xcalloc((size_t) ir->nphens + 1, sizeof *cfirst);
+    for (uint32_t i = 0; i < np; i++) pfirst[ir->props[i].phen + 1] = i + 1;
+    for (uint32_t c = 0; c < nc; c++) cfirst[ir->cells[c].phen + 1] = c + 1;
+    for (uint32_t p = 0; p < ir->nphens; p++) {
+        if (pfirst[p + 1] < pfirst[p]) pfirst[p + 1] = pfirst[p];
+        if (cfirst[p + 1] < cfirst[p]) cfirst[p + 1] = cfirst[p];
+    }
+    for (uint32_t ui = 0; ui < nu; ui++) {
+        const QiOpUse *u = &ir->ops[ui];
+        if (u->why) continue;
+        for (uint32_t l = 0; l < u->nlaws; l++) {
+            const size_t len = strlen(u->laws[l]);
+            for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1]; i++)
+                if (!strcmp(ir->props[i].name, u->laws[l])) puse[i] = ui + 1;
+            for (uint32_t c = cfirst[u->phen]; c < cfirst[u->phen + 1]; c++)
+                if (ir->cells[c].inner && !strncmp(ir->cells[c].path, u->laws[l], len) && ir->cells[c].path[len] == '.')
+                    iuse[c] = ui + 1;
+        }
+        for (uint32_t s = 0; s < u->nbinds; s++)
+            if (u->binds[s].role == QK_OUT) {
+                if (ouse[u->binds[s].cell]) two[u->binds[s].cell] = 1;
+                ouse[u->binds[s].cell] = ui + 1;
+            }
+    }
+    #define NARROWS(i, k) (ir->props[i].cell[k] != QI_NONE && (!(k) || !ir->props[i].oneway))
+    for (uint32_t i = 0; i < np; i++)
+        for (int k = 0; k < 3; k++)
+            if (NARROWS(i, k)) first[ir->props[i].cell[k] + 2]++;
+    for (uint32_t c = 0; c < nc; c++) first[c + 2] += first[c + 1];
+    for (uint32_t i = 0; i < np; i++)
+        for (int k = 0; k < 3; k++)
+            if (NARROWS(i, k)) list[first[ir->props[i].cell[k] + 1]++] = i;
+    #undef NARROWS
+    for (uint32_t i = 0; i < ir->nkernels; i++)
+        for (uint32_t s = 0; s < ir->kernels[i].nbinds; s++)
+            if (ir->kernels[i].binds[s].role == QK_OUT || ir->kernels[i].binds[s].role == QK_STATE)
+                written[ir->kernels[i].binds[s].cell] = 1;
+
+    /* a use is in while its `why` is NULL */
+    #define RUNS(i) (!puse[i] || ir->ops[puse[i] - 1].why)      /* the propagator runs as a law */
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (uint32_t ui = 0; ui < nu; ui++) {
+            QiOpUse *u = &ir->ops[ui];
+            if (u->why) continue;
+            Buf why = { 0 };
+            for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1] && !why.len; i++)
+                if (puse[i] == ui + 1 && ir->props[i].model != QI_NONE)
+                    qf_buf_printf(&why, "the law %s reads through a port of an active model", ir->props[i].name);
+            /* an inner value of a law is a cell of the phenomenon of the law, and so is each law that reads it */
+            for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1] && !why.len; i++)
+                for (int k = 0; k < 3 && RUNS(i) && !why.len; k++)
+                    if (ir->props[i].cell[k] != QI_NONE && iuse[ir->props[i].cell[k]] == ui + 1)
+                        qf_buf_printf(&why, "the law %s reads %s, an inner value of a law of the operation", ir->props[i].name,
+                                      ir->cells[ir->props[i].cell[k]].path);
+            for (uint32_t s = 0; s < u->nbinds && !why.len; s++) {
+                const uint32_t c = u->binds[s].cell;
+                const QiCell *cell = &ir->cells[c];
+                bool law = false;       /* a law that runs can give the cell a value */
+                uint32_t by = 0;
+                for (uint32_t j = first[c]; j < first[c + 1] && !law; j++) {
+                    law = RUNS(list[j]);
+                    by = list[j];
+                }
+                if (u->binds[s].role == QK_OUT) {
+                    if (cell->base.lo != Q_NINF || cell->base.hi != Q_INF)
+                        qf_buf_printf(&why, "%s has a value or a bound in the content, and the operation computes it", cell->path);
+                    else if (law)
+                        qf_buf_printf(&why, "the law %s can give %s a value, and the operation computes it", ir->props[by].name,
+                                      cell->path);
+                    else if (written[c] || two[c])
+                        qf_buf_printf(&why, "another operation or a kernel gives %s a value, and the operation computes it",
+                                      cell->path);
+                } else {
+                    const bool one = cell->base.lo == cell->base.hi && cell->base.lo != Q_NINF && cell->base.hi != Q_INF;
+                    if (!cell->stock && !one && !law && !written[c] && !ouse[c])
+                        qf_buf_printf(&why, "%s has no one value in the content, and no other law gives it one: the laws can "
+                                      "compute it", cell->path);
+                }
+            }
+            if (why.len) {
+                u->why = keep(e, why.s);
+                changed = true;
+            }
+            qf_buf_free(&why);
+        }
+    }
+    #undef RUNS
+    for (uint32_t i = 0; i < np; i++)
+        if (puse[i] && !ir->ops[puse[i] - 1].why) ir->props[i].cover = puse[i];
+    free(puse);
+    free(iuse);
+    free(first);
+    free(list);
+    free(ouse);
+    free(written);
+    free(two);
+    free(pfirst);
+    free(cfirst);
+}
+
 static QIr *finish(Elab *e)
 {
     Front *f = e->f;
@@ -4697,6 +4935,8 @@ static QIr *finish(Elab *e)
             REMAP(e->kernels.v[i].gains[r].cell);
         }
     }
+    for (size_t i = 0; i < e->ops.n; i++)
+        for (uint32_t s = 0; s < e->ops.v[i].nbinds; s++) REMAP(e->ops.v[i].binds[s].cell);
 #undef REMAP
     free(newix);
 
@@ -4756,6 +4996,9 @@ static QIr *finish(Elab *e)
     ir->nprops = (uint32_t) np;
     ir->kernels = take(e, e->kernels.v, e->kernels.n, sizeof(QiKernelUse));   /* in the order of the phenomena */
     ir->nkernels = (uint32_t) e->kernels.n;
+    ir->ops = take(e, e->ops.v, e->ops.n, sizeof(QiOpUse));                   /* in the order of the phenomena */
+    ir->nops = (uint32_t) e->ops.n;
+    cover(e, ir);
 
     /* the dependency graph */
     DepVec deps = { 0 };
@@ -4885,6 +5128,7 @@ QIr *qf_elaborate(Front *f, const QiOptions *opt)
     VEC_FREE(e.ports);
     VEC_FREE(e.props);
     VEC_FREE(e.kernels);
+    VEC_FREE(e.ops);
     VEC_FREE(e.kinds);
     VEC_FREE(e.models);
     VEC_FREE(e.model0);

@@ -107,6 +107,21 @@ typedef struct {
 
 typedef struct { QWorld *w; QwPhen id; int model; } NarrowCtx;
 
+/* An operation of a kernel that reports rates, with its rows (qw_operation). The cells of a row are in the
+ * order of qn_table: the slots that the operation reads, and then the slots that it computes. */
+typedef struct {
+    QWorld            *w;
+    const QkKernel    *k;
+    const QkOperation *op;
+    size_t             nrows, nin, nout;
+    uint32_t          *slot;     /* for each cell of a row: its slot */
+    QDecIv           **col;      /* for each slot: its column of the table, nrows values */
+    const QDecIv     **in;       /* the columns of the slots with the role QK_IN, for QkTable */
+    QDecIv           **out;      /* the columns of the slots with the role QK_OUT */
+    bool               check;    /* the operation tells no cell: the world compares its result with the laws */
+} OpCtx;
+static void free_opctx(OpCtx *o);
+
 enum { M_CREATE, M_PREDICT, M_ADVANCE, M_NARROW, M_MAP };
 
 struct QkCall {
@@ -135,6 +150,11 @@ struct QWorld {
     size_t     nphens, capphens;
     NarrowCtx **nctx;
     size_t     nnctx, capnctx;
+    OpCtx    **opctx;        /* qw_operation */
+    size_t     nopctx, capopctx;
+    bool       op_failed;    /* an operation gave no range, or its result does not agree with the laws: each
+                                settle fails from then on */
+    char       op_msg[400];
 
     int64_t    now;
     uint64_t   boundaries, advances, switches, starts, ends;
@@ -589,6 +609,8 @@ void qw_free(QWorld *w)
     for (size_t i = 0; i < w->ncells; i++) free(w->cells[i].path);
     for (size_t i = 0; i < w->naliases; i++) free(w->aliases[i].path);
     for (size_t i = 0; i < w->nnctx; i++) free(w->nctx[i]);
+    for (size_t i = 0; i < w->nopctx; i++) free_opctx(w->opctx[i]);
+    free(w->opctx);
     free(w->aliases);
     free(w->bases);
     free(w->kinds);
@@ -1102,12 +1124,14 @@ static bool is_stock_role(QkRole r) { return r == QK_STOCK || r == QK_LINK; }
 
 static QwStatus check_contract(QWorld *w, const char *pn, const QkKernel *k)
 {
-    if (k->abi_version != QK_ABI_VERSION || k->size < sizeof(QkKernel))
+    if (k->abi_version != QK_ABI_VERSION || k->size < QK_SIZE_V1)
         return fail(w, QW_EKERNEL, "%s: kernel '%s' has interface version %u, expected %u", pn, k->name,
                     k->abi_version, QK_ABI_VERSION);
     if (k->qr_version != QR_VERSION)
         return fail(w, QW_EKERNEL, "%s: kernel '%s' expects random version %u", pn, k->name, k->qr_version);
-    if (k->flags & QK_RATES) return fail(w, QW_EKERNEL, "%s: kernel '%s': rate kernels are not supported yet", pn, k->name);
+    if (k->flags & QK_RATES)
+        return fail(w, QW_EKERNEL, "%s: kernel '%s' reports rates: it does not belong to one phenomenon. Use qw_operation",
+                    pn, k->name);
     if ((k->flags & QK_EVOLVE) && (!k->predict || !k->advance))
         return fail(w, QW_EKERNEL, "%s: kernel '%s' is an evolution kernel without predict or advance", pn, k->name);
     if ((k->flags & QK_NARROW) && !k->narrow)
@@ -1348,11 +1372,139 @@ QwStatus qw_model_attach(QWorld *w, QwPhen pid, const char *model, const QkKerne
     return attach(w, pid, m, k);
 }
 
+/* --- an operation of a kernel that reports rates (ADR 0029) -------------------------- */
+
+static void op_fail(OpCtx *o, QnCell cell, const char *what, QDecIv laws, QDecIv got)
+{
+    QWorld *w = o->w;
+    if (w->op_failed) return;
+    char a[96], b[96];
+    qd_format_interval(laws, a, sizeof a);
+    qd_format_interval(got, b, sizeof b);
+    w->op_failed = true;
+    snprintf(w->op_msg, sizeof w->op_msg, "the operation %s.%s %s for '%s': the laws give %s, and the operation gives %s",
+             o->k->name, o->op->name, what, w->cells[cell].path, a, b);
+}
+
+/* The function of the table propagator of an operation: one call of the kernel for all rows */
+static void op_trampoline(QNet *net, void *ctx, const QnCell *cells, size_t n)
+{
+    OpCtx *o = ctx;
+    const size_t width = o->nin + o->nout;
+    (void) n;
+    for (size_t r = 0; r < o->nrows; r++)
+        for (size_t i = 0; i < o->nin; i++) o->col[o->slot[i]][r] = qn_get_dec(net, cells[r * width + i]);
+    const QkTable table = { (uint32_t) o->nrows, o->in, o->out };
+    o->op->rates(&table);
+    for (size_t r = 0; r < o->nrows; r++)
+        for (size_t i = o->nin; i < width; i++) {
+            const QnCell c = cells[r * width + i];
+            const QDecIv v = o->col[o->slot[i]][r], laws = qn_get_dec(net, c);
+            QDecIv m;
+            if (!qd_iv_valid(v)) op_fail(o, c, "gives no range", laws, qd_top());
+            else if (!o->check) qn_tell_dec(net, c, v);
+            else if (!qd_meet(laws, v, &m)) op_fail(o, c, "does not agree with the laws", laws, v);
+        }
+}
+
+static void free_opctx(OpCtx *o)
+{
+    if (!o) return;
+    for (uint32_t s = 0; o->col && s < o->op->nslots; s++) free(o->col[s]);
+    free(o->col);
+    free(o->in);
+    free(o->out);
+    free(o->slot);
+    free(o);
+}
+
+QwStatus qw_operation(QWorld *w, const QkKernel *k, uint32_t op, const QnCell *cells, size_t nrows, bool check)
+{
+    if (!k || k->abi_version != QK_ABI_VERSION || k->size < sizeof(QkKernel))
+        return fail(w, QW_EKERNEL, "kernel '%s' has no operations in its table", k && k->name ? k->name : "?");
+    if (!(k->flags & QK_RATES) || op >= k->nops)
+        return fail(w, QW_EKERNEL, "kernel '%s' has no operation %u: a kernel with operations has the flag QK_RATES", k->name, op);
+    const QkOperation *o = &k->ops[op];
+    if (!o->rates || !o->nslots) return fail(w, QW_EKERNEL, "the operation %s.%s has no function or no slots", k->name, o->name);
+    if (!nrows) return QW_OK;
+    size_t nin = 0, nout = 0;
+    for (uint32_t s = 0; s < o->nslots; s++) {
+        if (o->slots[s].role == QK_IN) nin++;
+        else if (o->slots[s].role == QK_OUT) nout++;
+        else return fail(w, QW_EKERNEL, "the operation %s.%s: slot '%s' must have the role in or out", k->name, o->name,
+                         o->slots[s].name);
+    }
+    if (!nin || !nout) return fail(w, QW_EKERNEL, "the operation %s.%s needs a slot that it reads and a slot that it computes",
+                                   k->name, o->name);
+    for (size_t r = 0; r < nrows; r++)
+        for (uint32_t s = 0; s < o->nslots; s++) {
+            const QkSlot *sl = &o->slots[s];
+            const QnCell c = cells[r * o->nslots + s];
+            if (c >= w->ncells) return fail(w, QW_ENAME, "the operation %s.%s: row %zu, slot '%s': no such cell", k->name, o->name, r, sl->name);
+            const CellInfo *ci = &w->cells[c];
+            const Kind *kind = &w->kinds[ci->kind];
+            QDim d;
+            if (parse_dim(w, sl->dimension, &d) != Q_OK)
+                return fail(w, QW_ETYPE, "the operation %s.%s: slot '%s': cannot read dimension '%s'", k->name, o->name, sl->name,
+                            sl->dimension);
+            if (kind->natoms || !qdim_eq(&d, &kind->type.dim))
+                return fail(w, QW_ETYPE, "the operation %s.%s: slot '%s' has dimension '%s', but '%s' is a %s", k->name, o->name,
+                            sl->name, sl->dimension, ci->path, kind->name);
+            if (sl->role == QK_OUT && (kind->conserved || ci->host_only))
+                return fail(w, QW_EOWNER, "the operation %s.%s: slot '%s' would compute '%s', which is a stock or a cell of "
+                            "the host", k->name, o->name, sl->name, ci->path);
+        }
+    OpCtx *x = calloc(1, sizeof *x);
+    if (!x) return QW_ENOMEM;
+    x->w = w;
+    x->k = k;
+    x->op = o;
+    x->nrows = nrows;
+    x->nin = nin;
+    x->nout = nout;
+    x->check = check;
+    x->slot = calloc(o->nslots, sizeof *x->slot);
+    x->col = calloc(o->nslots, sizeof *x->col);
+    x->in = calloc(o->nslots, sizeof *x->in);
+    x->out = calloc(o->nslots, sizeof *x->out);
+    QnCell *order = calloc(nrows * o->nslots, sizeof *order);
+    bool ok = x->slot && x->col && x->in && x->out && order;
+    for (uint32_t s = 0, i = 0, j = (uint32_t) nin; ok && s < o->nslots; s++) {
+        ok = (x->col[s] = calloc(nrows, sizeof **x->col)) != NULL;
+        if (o->slots[s].role == QK_IN) {
+            x->slot[i++] = s;
+            x->in[s] = x->col[s];
+        } else {
+            x->slot[j++] = s;
+            x->out[s] = x->col[s];
+        }
+    }
+    for (size_t r = 0; ok && r < nrows; r++)
+        for (uint32_t i = 0; i < o->nslots; i++) order[r * o->nslots + i] = cells[r * o->nslots + x->slot[i]];
+    ok = ok && grow((void **) &w->opctx, &w->capopctx, w->nopctx + 1, sizeof *w->opctx);
+    if (!ok) {
+        free(order);
+        free_opctx(x);
+        return QW_ENOMEM;
+    }
+    w->opctx[w->nopctx++] = x;
+    /* With the check, the operation reads the cells that the laws compute, so it runs again when one of them
+     * narrows: a custom propagator. Else it is a table propagator. */
+    qn_set_group(w->net, 0);
+    QnStatus s = check ? qn_custom(w->net, order, nrows * o->nslots, op_trampoline, x)
+                       : qn_table(w->net, order, nrows, nin, nout, op_trampoline, x);
+    qn_set_group(w->net, w->build_group);
+    free(order);
+    if (s != QN_OK) return fail(w, QW_ENOMEM, "the operation %s.%s: %s", k->name, o->name, qn_status_str(s));
+    return QW_OK;
+}
+
 /* --- running ------------------------------------------------------------------------- */
 
 static QwStatus settle(QWorld *w)
 {
     QnStatus s = qn_propagate(w->net);
+    if (w->op_failed) return fail(w, QW_EKERNEL, "%s", w->op_msg);
     if (w->narrow_failed) {
         w->narrow_failed = false;
         return fail(w, QW_EKERNEL, "%s", w->narrow_msg);

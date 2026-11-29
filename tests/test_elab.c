@@ -1214,7 +1214,7 @@ void test_elab_kernels(void)
     QkKernel mine = *qk_conduction();
     mine.name = "test.conduction";
     const QkKernel *list[1] = { &mine };
-    QiOptions opt = { list, 1 };
+    QiOptions opt = { .kernels = list, .nkernels = 1 };
     const char *src = "roomA: #LumpedRoom & { energy: 3031500J, capacity: 10000J/K }\n"
                       "roomB: #LumpedRoom & { energy: 2931500J, capacity: 10000J/K }\n"
                       "#MyWall: #Wall & { evaluator: \"test.conduction\" }\n"
@@ -1253,7 +1253,7 @@ void test_elab_kernels(void)
     writer.nslots = 3;
     writer.ntransfers = 0;
     const QkKernel *wlist[1] = { &writer };
-    QiOptions wopt = { wlist, 1 };
+    QiOptions wopt = { .kernels = wlist, .nkernels = 1 };
     ir = compile("#Tank: #Phenomenon & { level: %temperature, shown: %temperature, rate: %temperature,\n"
                  "    evaluator: \"test.writer\" }\n"
                  "tank: #Tank & { level: 1K, shown: 1K, rate: 1K }\n",
@@ -1956,7 +1956,7 @@ void test_elab_start(void)
     writer.nslots = 2;
     writer.ntransfers = 0;
     const QkKernel *wlist[1] = { &writer };
-    QiOptions wopt = { wlist, 1 };
+    QiOptions wopt = { .kernels = wlist, .nkernels = 1 };
     {
         const char *names[2] = { "thermal.quad", "world.quad" };
         const char *srcs[2] = { thermal(), "#Tank: #Phenomenon & { level: %temperature @derived, rate: %temperature,\n"

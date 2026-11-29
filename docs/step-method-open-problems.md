@@ -10,7 +10,7 @@ The proposed solution has two parts: the new step method (ADR 0027) and 18-digit
 |---|---|---|---|---|
 | A | Three inputs with many decimals never finish | ADR 0028: the parts of a law have 18 digits. | Measured. | Done, on `main`. The three inputs end at exactly 0. |
 | B | The plant is 6 times slower | Read only the laws that changed: today all laws run about 6 times for each step. Add a faster division. | Measured. | Done, on `main`. The plant with the group step now needs 12.0 s. The rate kernel needed 3.66 s before and needs 3.13 s now. The rest is in the count of the reads for each step: see the results. |
-| C | Walls and other parts in C are outside the method. This costs the heater, the pipe and the plant most of their steps. | A wall reports its rate to the stepper (ADR 0009 section 9). | Medium to high. Not built. | Open (step 2). Measured on 2026-11-27: the wall limits 99 % of the steps of the pipe input and 63 % of the steps of the plant. In the heater input 73 % of the steps have a trial that fails the accuracy rule, because the wall moves the stock outside the trial. |
+| C | Walls and other parts in C are outside the method. This costs the heater, the pipe and the plant most of their steps. | A wall reports its rate to the stepper (ADR 0009 section 9). | Built and measured. | Built on `implicit-lab` (ADR 0029, 2026-11-29): see the results. Before: Measured on 2026-11-27: the wall limits 99 % of the steps of the pipe input and 63 % of the steps of the plant. In the heater input 73 % of the steps have a trial that fails the accuracy rule, because the wall moves the stock outside the trial. |
 | D | Smooth runs take about 1000 steps where the rate kernel takes about 150 | Accept it for now: the runs are more exact. A larger tolerance gives fewer steps. A method of the second order can come later. | High that it is only cost. | Parked |
 | E | The input with two ponds takes 110000 steps, 10 times the expected count | Half known. The field `fill` has 9 decimals, and that makes a third of the trials fail. With the field written into the law, no trial fails, and the run still needs 98373 steps of 6 ms at its balance. The rate kernel needs 22260. The cause of the short steps is not known. | Low. | Open |
 | F | Models that switch are only partly supported | Build work. No known design question. | Medium. | Open |
@@ -48,7 +48,7 @@ The owner decided the direction: a library owns each common law, a library type 
 3. Make it fast: changed laws only, and a faster division.
 4. Retire the rate kernel with its five guards.
 
-Steps 1 and 3 are done, and the owner merged them to `main` on 2026-11-27. ADR 0028 is accepted with that merge. Steps 2 and 4 wait.
+Steps 1 and 3 are done, and the owner merged them to `main` on 2026-11-27. ADR 0028 is accepted with that merge. Step 2 is built on the branch `implicit-lab` (ADR 0029 and ADR 0030, 2026-11-29). Step 4 waits.
 
 ## The checks for each step
 
@@ -168,3 +168,64 @@ The end value is 290.00006 K in each run. With 6 decimals and with 12 decimals t
 
 - A rate cell with no mark keeps its fixed scale (open point 3 of the ADR).
 - The wall in C still limits the pipe: 49694 steps with the wall in C, and 4181 steps with the wall as content. ADR 0029 is the cure.
+
+### ADR 0029: the heat kernel, 2026-11-29
+
+The code is on the branch `implicit-lab`, after the build of ADR 0030. ADR 0029 keeps the status "proposed" until the owner accepts the build.
+
+**What was built**
+
+- **The kernel interface.** A kernel with the flag `QK_RATES` has operations (`QkOperation` in `include/quad/kernel.h`). An operation gets one table for all the things that it computes. The table has a row for each thing, and a column of ranges of 18 digits for each slot.
+- **The network.** A table propagator (`qn_table`): one function for many rows. An epoch in part starts the result of a row again only if an input of that row changed.
+- **The world.** `qw_operation` gives the world an operation with its rows. The world calls it at each read of the laws, also at a trial state and over the path of a step.
+- **The compiler.** A type names an operation with `evaluator: "heat.conduction"`. The type keeps its law and its interaction with a rate. The compiler decides for each marked thing if the operation fits. `quad ir` shows the decision, with the reason if the laws run.
+- **The kernel `heat`**, in the new directory `kernels/`, with two operations: `conduction` (the power of a wall) and `storage` (the temperature of a room from its energy). It is the library `libquadkernels.a`. `libquad.a` and the front end do not have its name.
+- **The standard library** `library/heat.quad`, with the types `#HeatStore` and `#Conduction`. `examples/heat-rooms.quad` uses it: `#Room: #HeatStore` and `#Wall: #Conduction`.
+- **The tool.** `quad run --laws` runs each law with no kernel. `quad run --check-kernels` runs both and compares them at each read.
+
+**The inputs of problem C, with a marked wall**
+
+The marked wall is `tests/regress/in/noise/thermal-heat.quad`: the wall of `examples/thermal.quad` with its law, a rate, and the mark.
+
+| Input | Group step, wall in C | Group step, marked wall | Rate kernel, wall in C | Rate kernel, marked wall |
+|---|---|---|---|---|
+| Pipe and wall, 12 h | 49694 steps | 4181 steps | 49742 steps | 2983 steps |
+| Heater next to a wall | 16793 steps | 1931 steps | 1435 steps | 1221 steps |
+| The plant, 10 h | 142857 steps, 11.75 s | 14971 steps, 1.36 s | 175417 steps, 3.17 s | 8551 steps, 0.16 s |
+
+These are the step counts of "wall as content" in the finding on problem C. The end values agree with the runs before, inside the tolerance of 1 %.
+
+**The kernel and the laws**
+
+In each input of this section, a run with the kernel and a run with `--laws` end at the same hash. They have the same count of steps. ADR 0029 asks only for agreement inside the tolerance. The runs agree bit for bit because the kernel does the arithmetic of the law in the same order.
+
+| Input | Propagator runs, laws | Propagator runs, kernel | Time, laws | Time, kernel |
+|---|---|---|---|---|
+| The plant, group step | 20.1 million | 18.1 million | 1.48 s | 1.36 s |
+| A ring of 100 rooms, group step | 2.64 million | 0.71 million | 0.51 s | 0.35 s |
+| A ring of 1000 rooms, group step | 26.4 million | 6.7 million | 18.5 s | 16.8 s |
+| A ring of 1000 rooms, rate kernel | 2.12 million | 0.57 million | 2.65 s | 2.51 s |
+
+A ring has library rooms, library walls, and one wall of an author. The plant has few walls, so the kernel gives it 8 %.
+
+**The acceptance tests of ADR 0029**
+
+| # | Test | Result |
+|---|---|---|
+| 1 | The two rooms agree with the marks and with no marks | Passes, bit for bit (`test_heat_two_rooms`). |
+| 2 | The pipe, the heater and the plant with marked walls | Passes: 4181, 1931 and 14971 steps, and the plant needs 1.36 s. |
+| 3 | The runs for each step do not grow with the library walls | In part. No law of the library runs (`test_heat_mixed`). The runs still grow with the walls: see the open points. |
+| 4 | A kernel with a wrong factor | Passes: the check reports it at the first read (`test_heat_check_finds_a_defect`). |
+| 5 | No file of the system has the name of a kernel | In part. The system does not have the name `heat`. The older kernels (`native.conduction`, `native.rate`, the room kernels) are still in `libquad.a`. |
+| 6 | A wall with a known power and no conductance | Passes: the laws compute the conductance, and `quad ir` gives the reason (`test_heat_other_direction`). |
+| 7 | Each test, the sanitizers, the regression cases | Passes: 310 tests (7 new), 66 regression cases (4 new, 62 with no difference). The test build `QN_CHECK_EPOCH` finds no difference in the tests, in a ring of 100 rooms and in the plant. |
+
+**Open after this build**
+
+- **The fit test is strict.** A law has no direction. So a law of an author that reads the temperature of a room can give that temperature a value. The storage law of that room then runs as propagators. The result is correct, and the cost is for that room only. A test that knows the direction of a law is the cure.
+- **The machinery of the rate kernel.** For each wall, the compiler makes copies of its rate and of its gains for the rate kernel (ADR 0024, ADR 0025). They are propagators, and they are what still grows with the count of the walls. They go with the rate kernel (step 4).
+- **A large world.** In the ring of 1000 rooms the propagators are no longer the largest cost. The build of the world needs about 2.5 s, because it finds each path with a search. The solve of the stepper is problem G.
+- **Marks that the kernels do not support yet.** A mark in a model, and a slot behind a port of an active model. The laws run, and `quad ir` gives the reason.
+- **`native.conduction` is still there**, and `examples/thermal.quad` still names it. The change of the examples and of the tests to `library/heat.quad` is the next step. It changes the expected values of each test with a wall.
+- **The dependencies in `quad ir`** do not list an operation.
+- **The gains.** The compiler makes the gains from the law, as before. No measurement asked for a change.

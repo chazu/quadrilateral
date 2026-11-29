@@ -231,8 +231,12 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
     }
     for (uint32_t i = 0; i < ir->naliases && !s; i++)
         s = qw_alias(w, ir->aliases[i].path, ir->cells[ir->aliases[i].cell].path);
+    /* The operations of kernels that compute laws (ADR 0029). With the kernels in use, the laws that an operation
+     * computes get no propagator. With the check, each law runs, and the world compares each operation with it. */
+    const bool laws_only = opt && opt->laws_only, check_ops = opt && opt->check_operations && !laws_only;
     for (uint32_t i = 0; i < ir->nprops && !s; i++) {
         const QiProp *p = &ir->props[i];
+        if (p->cover && !laws_only && !check_ops) continue;
         QnCell z = cells[p->cell[0]], x = cells[p->cell[1]], y = p->cell[2] == QI_NONE ? 0 : cells[p->cell[2]];
         QNet *net = qw_net(w);
         QStatus q = Q_OK;
@@ -247,6 +251,43 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
             why = b.s;
             s = n == QN_ENOMEM ? QW_ENOMEM : QW_ETYPE;
         }
+    }
+    /* one call of an operation for all the things that it computes: the rows of its table */
+    for (uint32_t i = 0; i < ir->nops && !s && !laws_only; i++) {
+        const QiOpUse *u = &ir->ops[i];
+        if (u->why) continue;
+        bool first = true;
+        uint32_t nrows = 0;
+        for (uint32_t j = 0; j < ir->nops; j++) {
+            const QiOpUse *v = &ir->ops[j];
+            if (v->why || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
+            if (j < i) first = false;
+            nrows++;
+        }
+        if (!first) continue;
+        Buf name = { 0 };
+        qf_buf_printf(&name, "%s.%s", u->kernel, u->operation);
+        const QkKernel *k = NULL;
+        uint32_t op = 0;
+        if (!qi_find_operation(opt, name.s, &k, &op) || op != u->op || k->ops[op].nslots != u->nbinds) {
+            Buf b = { 0 };
+            qf_buf_printf(&b, "%s: unknown evaluator \"%s\": give qi_instantiate the kernels of qi_compile", ir->phens[u->phen].name,
+                          name.s);
+            why = b.s;
+            s = QW_EKERNEL;
+        }
+        qf_buf_free(&name);
+        if (s) break;
+        QnCell *rows = qf_xcalloc((size_t) nrows * u->nbinds, sizeof *rows);
+        uint32_t r = 0;
+        for (uint32_t j = 0; j < ir->nops; j++) {
+            const QiOpUse *v = &ir->ops[j];
+            if (v->why || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
+            for (uint32_t b = 0; b < v->nbinds; b++) rows[(size_t) r * u->nbinds + b] = cells[v->binds[b].cell];
+            r++;
+        }
+        s = qw_operation(w, k, op, rows, nrows, check_ops);
+        free(rows);
     }
     for (uint32_t i = 0; i < ir->nports && !s; i++) {
         const QiPort *pt = &ir->ports[i];

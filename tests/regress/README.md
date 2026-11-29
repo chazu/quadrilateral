@@ -14,6 +14,8 @@ Each case runs twice: with the rate kernel, and with the group step (ADR 0027). 
 
 A change that is only faster must give no difference. A change of a result needs a reason, and then `--update` writes the new lines in the same commit.
 
+The runner knows the standard kernels of `kernels/` (ADR 0029). The cases with `-heat` in their names, and `heat-rooms`, have library types that name a kernel operation. `QUAD_LAWS=1` in the environment runs each such law with no kernel, and `QUAD_CHECK=1` compares each kernel operation with its law. With `QUAD_LAWS=1` these cases give the same lines.
+
 Four cases have a stock below zero by design: their stocks have a sign (`dhd-charge`, `dhd-osc`, `dhd-minus1`, `dhd-sc18`).
 
 A run takes about 30 s.

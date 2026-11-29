@@ -9,11 +9,15 @@
  * lowest value of each stock that was below zero at a boundary. It prints
  * the net change of each conserved kind and the hash of the world.
  *
- * QUAD_GROUP=1 in the environment turns the group step on (ADR 0027). */
+ * QUAD_GROUP=1 in the environment turns the group step on (ADR 0027).
+ * The runner knows the standard set of kernels (ADR 0029). QUAD_LAWS=1 runs
+ * each law with no kernel, and QUAD_CHECK=1 compares each kernel operation
+ * with its law. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "kernels.h"
 #include "quad/ir.h"
 #include "quad/network.h"
 #include "quad/world.h"
@@ -41,14 +45,19 @@ int main(int argc, char **argv)
         else { names[n] = argv[i]; src[n] = slurp(argv[i]); n++; }
     }
     char *diag = NULL;
-    QIr *ir = qi_compile(names, src, n, NULL, &diag);
+    QiOptions options = { 0 };
+    options.kernels = qk_standard(&options.nkernels);
+    const char *lenv = getenv("QUAD_LAWS"), *cenv = getenv("QUAD_CHECK");
+    options.laws_only = lenv && !strcmp(lenv, "1");
+    options.check_operations = cenv && !strcmp(cenv, "1");
+    QIr *ir = qi_compile(names, src, n, &options, &diag);
     if (!ir) { fprintf(stderr, "%s", diag); return 1; }
     QWorld *w = NULL; char *err = NULL;
 #ifdef QI_HAS_GROUP
     const char *genv = getenv("QUAD_GROUP");
-    if (qi_instantiate_group(ir, 1, NULL, genv && !strcmp(genv, "1"), &w, &err) != QW_OK) { fprintf(stderr, "%s\n", err ? err : "no world"); return 1; }
+    if (qi_instantiate_group(ir, 1, &options, genv && !strcmp(genv, "1"), &w, &err) != QW_OK) { fprintf(stderr, "%s\n", err ? err : "no world"); return 1; }
 #else
-    if (qi_instantiate(ir, 1, NULL, &w, &err) != QW_OK) { fprintf(stderr, "%s\n", err ? err : "no world"); return 1; }
+    if (qi_instantiate(ir, 1, &options, &w, &err) != QW_OK) { fprintf(stderr, "%s\n", err ? err : "no world"); return 1; }
 #endif
     char cells[16][128]; int scale[16]; size_t nc = 0;
     char *list = strdup(show);

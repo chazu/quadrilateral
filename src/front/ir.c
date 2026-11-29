@@ -97,6 +97,8 @@ char *qi_text(const QIr *ir)
             const QiProp *pr = &ir->props[i];
             if (pr->phen != p) continue;
             qf_buf_printf(&b, "  propagator P%u, in an epoch", i);
+            /* an operation of a kernel computes its law (ADR 0029): it runs only with no kernel */
+            if (pr->cover) qf_buf_puts(&b, ", with no kernel");
             if (pr->model != QI_NONE)
                 qf_buf_printf(&b, ", in the model %s.%s", ir->phens[pr->mphen].name, ir->phens[pr->mphen].models[pr->model]);
             if (pr->oneway) qf_buf_puts(&b, ", one way");     /* it computes the left side only (ADR 0025) */
@@ -184,6 +186,21 @@ char *qi_text(const QIr *ir)
                 else
                     qf_buf_printf(&b, "    transfer %s: no gain\n", k->transfers[gn->transfer].name);
             }
+        }
+        /* the operations of kernels that compute laws of the phenomenon (ADR 0029) */
+        for (uint32_t i = 0; i < ir->nops; i++) {
+            const QiOpUse *u = &ir->ops[i];
+            if (u->phen != p) continue;
+            qf_buf_printf(&b, "  operation %s.%s", u->kernel, u->operation);
+            if (u->model != QI_NONE) qf_buf_printf(&b, ", in the model %s", ph->models[u->model]);
+            if (u->why) qf_buf_printf(&b, ": not in use, the laws run: %s\n", u->why);
+            else {
+                qf_buf_puts(&b, ", in an epoch: computes");
+                for (uint32_t l = 0; l < u->nlaws; l++) qf_buf_printf(&b, "%s %s", l ? "," : "", u->laws[l]);
+                qf_buf_putc(&b, '\n');
+            }
+            for (uint32_t s = 0; s < u->nbinds; s++)
+                qf_buf_printf(&b, "    %s %s = %s\n", roles[u->binds[s].role], u->binds[s].slot, cell_path(ir, u->binds[s].cell));
         }
         for (uint32_t i = 0; i < ir->nmaps; i++) {
             const QiMap *mp = &ir->maps[i];

@@ -72,6 +72,17 @@ QnStatus qn_quotient(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why);
 typedef void (*QnFn)(QNet *net, void *ctx, const QnCell *cells, size_t n);
 QnStatus qn_custom(QNet *net, const QnCell *cells, size_t n, QnFn fn, void *ctx);
 
+/* A table propagator (ADR 0029): one function for many rows. Each row has
+ * `nin` cells that the function reads and then `nout` cells that it tells:
+ * `cells` has the rows one after the other. The function gets all rows in
+ * one call. It reads with qn_get_dec or qn_get and tells with qn_tell_dec or
+ * qn_tell. Its result for a row depends only on the cells that the row
+ * reads, and it never narrows one of them. The function runs again when a
+ * cell that a row reads narrows. An epoch in part starts the cells that a
+ * row tells again only if a cell that the row reads started again. A cell is
+ * an interval cell or a floating cell. */
+QnStatus qn_table(QNet *net, const QnCell *cells, size_t nrows, size_t nin, size_t nout, QnFn fn, void *ctx);
+
 /* A one-way propagator: z = x op y, or z = x for QN_COPY (then y is not
  * used). It computes z from x and y, and it never narrows x or y. It runs
  * again when x or y narrows. A quotient by an interval with 0 in it gives z no
