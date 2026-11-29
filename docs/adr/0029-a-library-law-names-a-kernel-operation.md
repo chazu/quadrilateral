@@ -40,6 +40,15 @@ The project owner decided these six points in the discussion that ended on 2026-
 5. In one problem, a kernel handles each part that it can handle. Only the part with the laws of the author costs more.
 6. A kernel reports rates and does not step. One stepper in the host steps all flows together.
 
+The owner decided six more points on 2026-11-29:
+
+7. The mark is the field `evaluator`.
+8. A run with the kernels and a run with the laws only agree inside the tolerance, and not bit for bit.
+9. A kernel of the standard set computes with ranges and with whole numbers. A kernel with single values in floating point can come later, for kernels from outside.
+10. If an operation cannot do what the content needs, the system uses the laws for that thing. `quad ir` shows which things run on a kernel, which do not, and why.
+11. The system sets the digits of a computed field. ADR 0030 has this point.
+12. The library names a type by its law, such as `#Conduction`. A component such as `#Wall` is content.
+
 Each other point of this ADR is a detail that the owner did not decide. The section "What this ADR adds to the short form" lists them.
 
 No code of this ADR exists, and no measurement supports it.
@@ -56,10 +65,10 @@ No code of this ADR exists, and no measurement supports it.
 
 ### 2. The law and its mark
 
-A library type has the complete law and one line that names a kernel operation:
+A library type has the complete law and one line that names a kernel operation. The type has the name of its law:
 
 ```
-#Wall: #Phenomenon & {
+#Conduction: #Phenomenon & {
     hot:  #ThermalPort
     cold: #ThermalPort
     conductance: %conductance
@@ -69,6 +78,8 @@ A library type has the complete law and one line that names a kernel operation:
     evaluator: "heat.conduction"
 }
 ```
+
+A component is content, in one line: `#Wall: #Conduction`. A door, a window and the wall of a pipe use the same library type.
 
 - The law is the meaning. The type is complete with no mark, and it then runs as the content of an author runs.
 - The mark is the last line. It is only for speed. `heat` is the kernel, and `conduction` is its operation.
@@ -80,6 +91,7 @@ A library type has the complete law and one line that names a kernel operation:
 - An operation names the laws of the type that it computes (here `flow`). The compiler checks that the type has them. The host does not run the propagators of those laws while the kernel is in use.
 - The system collects each marked thing of the world. The kernel gets all rows of an operation in one call: one row for each marked thing.
 - A kernel does not belong to one phenomenon. Today the world gives a phenomenon at most two kernels of its own.
+- **An operation that does not fit.** A law has no direction, and an operation computes one direction. If the content needs another direction (for example a conductance from a known power), the system uses the propagators of the law for that thing. This is no error. `quad ir` shows for each marked thing if a kernel runs it, and if not, why.
 
 ### 4. The kernel reports rates
 
@@ -88,6 +100,7 @@ A library type has the complete law and one line that names a kernel operation:
 - The stepper of ADR 0027 reads a rate cell of a kernel as it reads a rate cell of a law. A flow of a marked thing is a flow of the group.
 - So one place decides the length of a step of a group: the stepper. An operation has no step rule.
 - The stepper also reads the laws over the path of a step (ADR 0027 section 3a). There each stock has a range. So an operation computes with ranges: its result contains each value that the law gives for the inputs in their ranges.
+- A kernel with single values in floating point is not in this ADR. For such a kernel the host would run the laws for the path check.
 
 ### 5. The law of an author
 
@@ -119,16 +132,20 @@ The kind Evolution of ADR 0009 stays, for a domain whose kernel does more than a
 
 The owner did not decide these points:
 
-1. The mark is the field `evaluator`. The sketch in the discussion had `kernel:`. The prelude and the design document have `evaluator` already.
-2. The mark has the form `kernel.operation`.
-3. An operation names the laws that it computes, and the host does not run their propagators (section 3).
-4. The kernel gets all rows of an operation in one call (section 3). The discussion said "the whole problem", and the owner did not object.
-5. An operation computes with ranges, for the path check (section 4).
-6. "The same result" means inside the tolerance, and not bit for bit (section 6).
-7. The check build, and the option that turns all marks off (section 6).
-8. The kind Evolution stays as the exception (section 7).
-9. The kernels are a library of their own, and the front end gets them as a list (section 8).
-10. The room kernels do not change (section 9).
+1. The mark has the form `kernel.operation`.
+2. An operation names the laws that it computes, and the host does not run their propagators (section 3).
+3. The kernel gets all rows of an operation in one call (section 3). The discussion said "the whole problem", and the owner did not object.
+4. The check build, and the option that turns all marks off (section 6).
+5. The kind Evolution stays as the exception (section 7).
+6. The kernels are a library of their own, and the front end gets them as a list (section 8).
+7. The room kernels do not change (section 9).
+
+On 2026-11-29 the owner left four points to the build:
+
+- The gains of a covered law.
+- An operation for the law that gives a room its temperature.
+- The layout of the kernel library.
+- Marked types inside models.
 
 ## Acceptance tests
 
@@ -137,18 +154,18 @@ The owner did not decide these points:
 3. A world has many library walls and one wall of an author. The count of the propagator runs for each step does not grow with the count of the library walls.
 4. A test kernel has a wrong factor. The check build reports it at the first read.
 5. No file of the system or of the front end has the name of a kernel.
-6. Each test passes, also with the sanitizers, and `tests/regress/run.sh` passes.
+6. A marked wall has a known power and no conductance. The laws compute the conductance, and `quad ir` says that no kernel runs this wall, with the reason.
+7. Each test passes, also with the sanitizers, and `tests/regress/run.sh` passes.
 
 ## Open points
 
-1. **Direction.** A law has no direction, and an operation computes one direction. The compiler must see a use that needs another direction (for example a conductance from a known power), and then use the propagators. The rule is not written.
-2. **Gains.** The stepper uses the gain of a flow as a hint (ADR 0027 section 4). The compiler makes gain cells from the law. For a covered law, the kernel can report the gain, or the stepper can work with no gain. Not decided.
-3. **Derived values.** A wall reads the temperature of a room, and the law `storage` of the room computes it. If that law has no mark, its propagators run at each read. A second operation (`heat.storage`) is the probable answer.
-4. **The decimals of a computed value.** The work list asks if a derived field keeps the decimals of its kind or has 18 digits. This ADR does not answer it.
-5. **One thing with no kernel.** An author can copy a library type with no mark. A shorter form for one instance is not designed.
-6. **Models.** A marked type inside a model that switches. The group step supports models only in part (problem F of the work list).
-7. **Names.** The names of the standard kernels, of their operations, and of the directories.
-8. **Two kernels for one law.** The design allows several evaluators for a phenomenon, and the runtime selects one. With the mark in the library, a second kernel needs a second mark or a list of the kernel. Later.
+1. **The test for the direction.** Section 3 says what the system does when an operation does not fit. How the compiler sees that case is not written.
+2. **Gains.** The stepper uses the gain of a flow as a hint (ADR 0027 section 4). The compiler makes gain cells from the law. For a covered law, the kernel can report the gain, or the stepper can work with no gain. A measurement in the build decides.
+3. **Derived values.** A wall reads the temperature of a room, and the law `storage` of the room computes it. If that law has no mark, its propagators run at each read. A second operation (`heat.storage`) is the probable answer. The build decides.
+4. **One thing with no kernel.** An author can copy a library type with no mark, and the tool has the option for all marks. A shorter form for one instance waits until someone needs it.
+5. **Models.** A marked type inside a model that switches. The group step supports models only in part (problem F of the work list).
+6. **Names.** The names of the standard kernels, of their operations, and of the directories.
+7. **Two kernels for one law.** The design allows several evaluators for a phenomenon, and the runtime selects one. With the mark in the library, a second kernel needs a second mark or a list of the kernel. Later.
 
 ## Considered options
 
