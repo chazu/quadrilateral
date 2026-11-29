@@ -37,6 +37,10 @@ The owner said: a wall is a simulated component, and it does not belong inside a
 - The 12 decimals are necessary. With the wall as content and 6 decimals, the pipe input needs 858323 steps with the group step. The temperature is a derived field, and a law reads it: one quantum of the temperature is 10^10 quanta of the energy of a large room. This is the problem of ADR 0028 again, for a derived field with a kind.
 - So problem C has two cures in content and one open question for the runtime: does a derived field keep the decimals of its kind, or does it have 18 digits as an inner value has?
 
+## A direction for problem C (2026-11-28)
+
+The owner decided the direction: a library owns each common law, a library type names the kernel operation that computes its law, and a kernel reports rates to the stepper. ADR 0029 has it, with the status "proposed". Its details wait for the owner. Nothing is built.
+
 ## The order of the work
 
 1. Build the 18-digit parts of a law, and confirm that the stall is gone.
