@@ -279,3 +279,109 @@ void test_float_world_kind(void)
     CHECK(qw_input(w, "t.c", qi_point(1)) == QW_EOWNER);
     qw_free(w);
 }
+
+/* --- ADR 0030: the system sets the digits of a derived field ------------------------ */
+
+/* A floating cell with a base in the network: an epoch starts the cell at
+ * its base, and the base holds. qn_get and qn_base give whole quanta of the
+ * scale of the type, rounded outward. */
+void test_derived_digits_network(void)
+{
+    QNet *net = qn_new();
+    QDim joule = qdim_none(), kelvin = qdim_none(), capacity;
+    joule.exp[Q_BASE_LENGTH] = 2;
+    joule.exp[Q_BASE_MASS] = 1;
+    joule.exp[Q_BASE_TIME] = -2;
+    kelvin.exp[Q_BASE_TEMPERATURE] = 1;
+    capacity = joule;
+    capacity.exp[Q_BASE_TEMPERATURE] = -1;
+    QType te = qtype_make(0, joule, -3), tc = qtype_make(0, capacity, -3), tt = qtype_make(0, kelvin, -6);
+    QnCell e, c, t;
+    CHECK(qn_cell(net, &te, qi_point(1000), &e) == QN_OK);                  /* 1 J */
+    CHECK(qn_cell(net, &tc, qi_point(3000), &c) == QN_OK);                  /* 3 J/K */
+    CHECK(qn_float_cell_in(net, &tt, (QInterval) { 0, Q_INF }, &t) == QN_OK);
+    CHECK(qn_is_float(net, t));
+    CHECK(qn_base(net, t).lo == 0 && qn_base(net, t).hi == Q_INF);
+    CHECK(qn_stage(net, t, qi_point(1)) == QN_EDOMAIN);                     /* no input: the laws give the value */
+    CHECK(qn_float_cell_in(net, &tt, (QInterval) { 1, 0 }, &t) == QN_EVALUE);
+    CHECK(qn_product(net, e, c, t, NULL) == QN_OK);                         /* energy == capacity * temperature */
+    CHECK(qn_propagate(net) == QN_OK);
+    /* 1/3 K: whole quanta for a reader of the scale, and 18 digits for a law */
+    CHECK(qn_get(net, t).lo == 333333 && qn_get(net, t).hi == 333334);
+    QInterval fine = qd_to_fixed(qn_get_dec(net, t), -17);
+    CHECK(fine.lo == 33333333333333333 && fine.hi == 33333333333333334);
+    /* each epoch starts the cell at its base: another energy gives another value */
+    CHECK(qn_stage(net, e, qi_point(6000)) == QN_OK);
+    CHECK(qn_begin_epoch(net) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK(qn_get(net, t).lo == 2000000 && qn_get(net, t).hi == 2000000);
+    /* the base holds: an energy below zero gives a temperature below the base */
+    CHECK(qn_stage(net, e, qi_point(-1000)) == QN_OK);
+    CHECK(qn_begin_epoch(net) == QN_OK);
+    CHECK(qn_propagate(net) == QN_CONTRADICTION);
+    CHECK(qn_stage(net, e, qi_point(9000)) == QN_OK);
+    CHECK(qn_begin_epoch(net) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK(qn_get(net, t).lo == 3000000 && qn_get(net, t).hi == 3000000);
+    qn_free(net);
+}
+
+#define GAUGE                                                                                                    \
+    "%level: { dimension: \"m\", scale: -3 }\n"                                                                  \
+    "%area:  { dimension: \"m^2\", scale: -3 }\n"                                                                \
+    "%fill:  { dimension: \"m^3\", scale: -3 }\n"                                                                \
+    "#Tank: #Phenomenon & {\n"                                                                                   \
+    "    shown:  %level & >=0m @derived\n"                                                                       \
+    "    twice:  %level @derived\n"                                                                              \
+    "    volume: %fill\n"                                                                                        \
+    "    base:   %area\n"                                                                                        \
+    "    rule:   .volume == .base * .shown\n"                                                                    \
+    "    double: .twice == 2 * .shown\n"                                                                         \
+    "}\n"                                                                                                        \
+    "t: #Tank & { volume: 1m^3, base: 3m^2 }\n"
+
+/* A derived field in source is a cell of 18 digits with the kind of its
+ * field. A law that reads it reads each digit. A reader of whole quanta
+ * gets the value rounded outward to the scale of the kind. The range of its
+ * types holds in each epoch. */
+void test_derived_digits_field(void)
+{
+    QIr *ir = compile(GAUGE);
+    if (!ir) return;
+    const QiCell *shown = NULL;
+    for (uint32_t i = 0; i < ir->ncells; i++)
+        if (!strcmp(ir->cells[i].path, "t.shown")) shown = &ir->cells[i];
+    CHECK(shown != NULL);
+    if (shown) {
+        CHECK(shown->domain == QI_FLOAT && shown->derived && !shown->inner);
+        CHECK(!strcmp(ir->kinds[shown->kind].name, "%level") && !ir->kinds[shown->kind].floating);
+        CHECK(ir->kinds[shown->kind].scale == -3);
+        CHECK(shown->base.lo == 0 && shown->base.hi == Q_INF);
+    }
+    char *text = qi_text(ir);
+    CHECK(strstr(text, "  derived t.shown: %level = >= 0\n") != NULL);
+    CHECK(strstr(text, "  derived t.twice: %level = any\n") != NULL);
+    free(text);
+    QWorld *w = build(ir, false);
+    if (w) {
+        QnCell c;
+        OK(qw_run(w, 0));
+        OK(qw_find(w, "t.shown", &c));
+        CHECK(qn_is_float(qw_net(w), c));
+        /* 1/3 m: one or two steps of the kind for a reader of whole quanta */
+        CHECK(qw_get(w, "t.shown").lo == 333 && qw_get(w, "t.shown").hi == 334);
+        /* the second law reads each digit: 2/3 m is 0.666 .. 0.667, and not 0.666 .. 0.668 */
+        CHECK(qw_get(w, "t.twice").lo == 666 && qw_get(w, "t.twice").hi == 667);
+        QInterval fine = qd_to_fixed(qw_get_dec(w, "t.twice"), -17);
+        CHECK(fine.lo == 66666666666666666 && fine.hi == 66666666666666667);
+        CHECK(qw_input(w, "t.shown", qi_point(1)) == QW_EOWNER);            /* the laws give its value */
+        uint64_t before = qw_hash(w);
+        OK(qw_input(w, "t.volume", qi_point(6000)));
+        CHECK(qw_get(w, "t.shown").lo == 2000 && qw_get(w, "t.shown").hi == 2000);
+        CHECK(qw_hash(w) != before);
+        /* the range of the types holds: a volume below zero contradicts `>=0m` */
+        CHECK(qw_input(w, "t.volume", qi_point(-3000)) == QW_ECONTRADICTION);
+    }
+    qw_free(w);
+    qi_free(ir);
+}

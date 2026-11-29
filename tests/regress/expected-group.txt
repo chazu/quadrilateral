@@ -8,7 +8,7 @@ control:       a.volume end 0.333333333 min 0.333333333 max 0.333333334 | b.volu
 kxg+wall:      basin.volume end 0.2 min 0.2 max 0.2 | boundaries 1387 stocks below zero at a boundary: 0 | stock changes 3855 | hash ed2bda7f73aea084
 tank-readme:   tank.volume end 0.199998653 min 0.199492089 max 0.199998653 | boundaries 1113 stocks below zero at a boundary: 0 | stock changes 1113 | hash 5ed9737faf1cd815
 fire-decay:    stove.wood end 0.250749 min 0.250749 max 5 | boundaries 761 stocks below zero at a boundary: 0 | stock changes 2277 | hash 259c07f409890fbc
-plant-10h:     bunker.coal end 4.1e-05 min 4.1e-05 max 7546.3842 | turbine.electric end 108352.881 min 108352.881 max 3854342.92 | boundaries 143191 stocks below zero at a boundary: 0 | stock changes 1259908 | hash b87ccfc5fcbfe25d
+plant-10h:     bunker.coal end 4.1e-05 min 4.1e-05 max 7546.3842 | turbine.electric end 108353.519 min 108353.519 max 3854342.79 | boundaries 142857 stocks below zero at a boundary: 0 | stock changes 1257065 | hash 917e7e802f2c8885
 ysx-jump:      tank.volume end 0.19862502 min 0 max 0.19862502 | boundaries 638 stocks below zero at a boundary: 0 | stock changes 618 | hash d461f89ac808fd7a
 4v9-inputs:    store.power end 1500 min 0 max 1500 | boundaries 23 stocks below zero at a boundary: 0 | stock changes 9 | hash 57b48c8c2e12ad30
 vdp-unset:     tank.volume end 0.2 min 0.2 max 0.2 | boundaries 1064 stocks below zero at a boundary: 0 | stock changes 1055 | hash 91bf32afe234b253
@@ -28,11 +28,12 @@ ysx-quadleak:  tank.volume end 10 min 0 max 10 | boundaries 1552 stocks below ze
 txi-pieces0:   store.stock end 50 min 50 max 50 | boundaries 33 stocks below zero at a boundary: 0 | stock changes 13 | hash a9b2ca56b82491dd
 txi-pieces:    store.stock end 50 min 49 max 51 | boundaries 36 stocks below zero at a boundary: 0 | stock changes 22 | hash f39a8b69b26a8e7c
 pieces1000:    store.stock end 0 min 0 max 0 | boundaries 63 stocks below zero at a boundary: 0 | stock changes 43 | hash bb8a710b29fae237
-lop-heater:    hall.temperature end 292.897321 min 292.896843 max 292.897384 | boundaries 18089 stocks below zero at a boundary: 0 | stock changes 36178 | hash e7d2e5c62d63c391
+lop-heater:    hall.temperature end 292.896749 min 292.896749 max 292.897164 | boundaries 16793 stocks below zero at a boundary: 0 | stock changes 33586 | hash 7091b0d731562f7b
 lop-dose:      basin.volume end 0.001 min 0.000999999997 max 0.001 | boundaries 1268 stocks below zero at a boundary: 0 | stock changes 1262 | hash c78ad03e4164ec7c
 lop-slow:      basin.volume end 0.2 min 0.2 max 0.2 | boundaries 1071 stocks below zero at a boundary: 0 | stock changes 1057 | hash 210137266fb2c4c4
 ratio0:        basin.volume end 0.2 min 0.199999998 max 0.2 | boundaries 860 stocks below zero at a boundary: 0 | stock changes 855 | hash 975c8c3e12c5ebda
-a43-pipe-12h:  condenser.temperature end 290.000059 min 290 max 290.023173 | boundaries 50349 stocks below zero at a boundary: 0 | stock changes 149537 | hash 3de0f043f4cc8bb8
+a43-pipe-12h:  condenser.temperature end 290.000059 min 290 max 290.023173 | boundaries 49694 stocks below zero at a boundary: 0 | stock changes 147896 | hash 5e5d80694223f8bd
+a43-pipe-law:  condenser.temperature end 290.00006 min 290 max 290.023438 | boundaries 4181 stocks below zero at a boundary: 0 | stock changes 12538 | hash fc37e73ed509404a
 sat18:         tank.volume end 0 min 0 max 1 | boundaries 3073 stocks below zero at a boundary: 0 | stock changes 3066 | hash 517917f54f787734
 sat18-10:      tank.volume end 0 min 0 max 1 | boundaries 3096 stocks below zero at a boundary: 0 | stock changes 3073 | hash 3e3633567cc44d71
 sat-16:        tank.volume end 0 min 0 max 1 | boundaries 2498 stocks below zero at a boundary: 0 | stock changes 2492 | hash 141f529705bd012e

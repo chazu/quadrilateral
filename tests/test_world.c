@@ -756,6 +756,25 @@ void test_host_narrow(void)
         qw_free(w);
     }
     narrow_misbehave = false;
+
+    /* a derived field of 18 digits (ADR 0030): the kernel reads it and narrows it in whole quanta (ADR 0019
+     * section 4), and the base of the cell holds */
+    QWorld *w = qw_new(1, -6);
+    QwKind n;
+    QwPhen p;
+    QnCell low;
+    OK(qw_kind(w, "n", "", 0, false, &n));
+    OK(qw_phenomenon(w, "o", &p));
+    OK(qw_float_cell(w, "o.low", n, iv(0, 100), &low));
+    OK(qw_cell(w, "o.high", n, iv(-50, 40), NULL));
+    CHECK(qn_is_float(qw_net(w), low));
+    OK(qw_attach(w, p, &narrower));
+    OK(qw_run(w, 1000));
+    CHECK(qw_get(w, "o.low").lo == 0 && qw_get(w, "o.low").hi == 40);
+    CHECK(qw_get(w, "o.high").lo == 0);
+    OK(qw_input(w, "o.high", iv(-50, 7)));
+    CHECK(qw_get(w, "o.low").lo == 0 && qw_get(w, "o.low").hi == 7);
+    qw_free(w);
 }
 
 /* An alias is a second path for a cell of the same phenomenon (ADR 0016). */

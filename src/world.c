@@ -886,7 +886,7 @@ QwStatus qw_find(const QWorld *w, const char *path, QnCell *out)
 const char *qw_cell_path(const QWorld *w, QnCell c) { return c < w->ncells ? w->cells[c].path : "?"; }
 
 static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, QInterval base, uint64_t mask,
-                         bool host_only, bool derived, QnCell *out)
+                         bool host_only, bool derived, bool floats, QnCell *out)
 {
     const char *dot = strchr(path, '.');
     QwPhen owner;
@@ -929,6 +929,7 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
     QnCell c;
     QnStatus s = is_set       ? qn_set_cell(w->net, k->type.kind, k->natoms, mask, &c)
                  : k->floating ? qn_float_cell(w->net, &k->type, &c)
+                 : floats      ? qn_float_cell_in(w->net, &k->type, base, &c)
                                : qn_cell(w->net, &k->type, base, &c);
     if (s == QN_EVALUE) return fail(w, QW_ETYPE, "cell '%s': invalid value", path);
     if (s) return fail(w, QW_ENOMEM, "cell '%s': %s", path, qn_status_str(s));
@@ -952,7 +953,7 @@ static QwStatus add_cell(QWorld *w, const char *path, QwKind kind, bool is_set, 
 
 QwStatus qw_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out)
 {
-    return add_cell(w, path, kind, false, base, 0, false, false, out);
+    return add_cell(w, path, kind, false, base, 0, false, false, false, out);
 }
 
 QwStatus qw_derived_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out)
@@ -960,21 +961,28 @@ QwStatus qw_derived_cell(QWorld *w, const char *path, QwKind kind, QInterval bas
     if (kind < w->nkinds && w->kinds[kind].conserved)
         return fail(w, QW_ESTOCK, "derived cell '%s': a stock is state, so it cannot be derived", path);
     QnCell c;
-    QwStatus s = add_cell(w, path, kind, false, base, 0, false, true, &c);
+    QwStatus s = add_cell(w, path, kind, false, base, 0, false, true, false, &c);
     if (s) return s;
     if (out) *out = c;
     return QW_OK;
 }
 
+QwStatus qw_float_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out)
+{
+    if (kind < w->nkinds && w->kinds[kind].conserved)
+        return fail(w, QW_ESTOCK, "derived cell '%s': a stock is state, so it cannot be derived", path);
+    return add_cell(w, path, kind, false, base, 0, false, true, true, out);
+}
+
 QwStatus qw_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, QnCell *out)
 {
-    return add_cell(w, path, kind, true, qi_top(), base, false, false, out);
+    return add_cell(w, path, kind, true, qi_top(), base, false, false, false, out);
 }
 
 QwStatus qw_derived_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, QnCell *out)
 {
     QnCell c;
-    QwStatus s = add_cell(w, path, kind, true, qi_top(), base, false, true, &c);
+    QwStatus s = add_cell(w, path, kind, true, qi_top(), base, false, true, false, &c);
     if (s) return s;
     if (out) *out = c;
     return QW_OK;
@@ -1610,7 +1618,7 @@ QwStatus qw_group(QWorld *w, const QwFlow *flows, size_t nflows, const QwFlowGai
         }
         const QnCell read[3] = { f->rate, f->tolerance, f->ratio };
         for (int r = 0; r < 3; r++)
-            if (read[r] != QW_NO_CELL && qn_is_float(w->net, read[r]))
+            if (read[r] != QW_NO_CELL && w->kinds[w->cells[read[r]].kind].floating)
                 return fail(w, QW_ETYPE, "the flow %zu of the group reads '%s', which has 18 digits: the step reads a cell of "
                             "a fixed scale", k, w->cells[read[r]].path);
         g->src = group_stock(w, f->from, true);
@@ -2118,7 +2126,7 @@ QwStatus qw_instance(QWorld *w, const char *key, QwPhen *out)
     if (qn_new_group(w->net, false, &p->group) != QN_OK) return QW_ENOMEM;
     char path[300];
     snprintf(path, sizeof path, "%s.alive", key);
-    if ((st = add_cell(w, path, w->boolean, true, qi_top(), 1, true, false, &p->alive_cell))) return st;
+    if ((st = add_cell(w, path, w->boolean, true, qi_top(), 1, true, false, false, &p->alive_cell))) return st;
     *out = pid;
     return QW_OK;
 }

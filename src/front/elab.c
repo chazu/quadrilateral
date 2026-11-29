@@ -703,13 +703,17 @@ static void add_cell(Walk *w, size_t first, const Leaf *l)
             c.derived |= leaf_derived(w, o);
             type_range(w, o, qt.scale, &typed);
         }
-        if (c.derived) c.base = typed;
+        if (c.derived) {
+            /* a derived field has 18 digits (ADR 0030): its kind gives the scale for a reader of whole quanta */
+            c.base = typed;
+            c.domain = QI_FLOAT;
+        }
     }
     /* A model that is not active at the start has no state: each of its
      * stocks is zero, and a derived field has no value (ADR 0021 section 3).
      * The map gives the model its state at a switch. */
     uint32_t active = e->mstart.v[w->phen];
-    if (l->model != QI_NONE && active != QI_NONE && l->model != active && c.domain == QI_INTERVAL && (c.stock || c.derived)) {
+    if (l->model != QI_NONE && active != QI_NONE && l->model != active && c.domain != QI_SET && (c.stock || c.derived)) {
         bool given = c.stock ? !(start.lo == Q_NINF && start.hi == Q_INF) && !(start.lo == 0 && start.hi == 0)
                              : start.lo != c.base.lo || start.hi != c.base.hi;
         if (given)
@@ -1293,7 +1297,10 @@ static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t m
     QType qt = e->ctypes.v[cell];
     qt.kind = 0;                                     /* the copy is not state, so it has no conserved kind */
     uint32_t en = e->cells.v[cell].kind;
-    uint32_t z = e->cells.v[cell].domain == QI_SET ? inner_set(l, en, all_atoms(&e->enums.v[en])) : inner(l, &qt, qi_top());
+    /* the copy of a value of 18 digits has 18 digits: a derived field (ADR 0030) */
+    uint32_t z = e->cells.v[cell].domain == QI_SET ? inner_set(l, en, all_atoms(&e->enums.v[en]))
+                 : is_float(e, cell)               ? inner_float(l, &qt)
+                                                   : inner(l, &qt, qi_top());
     for (uint32_t m = 0; z != QI_NONE && m < nmodels(e, mphen); m++) {
         if (mcells[m] == QI_NONE) {
             err(e, l->loc, "the law %s reads %s through a port of %s, and the model %s gives no cell for it", l->law,
@@ -2458,6 +2465,14 @@ static bool map_condition(Elab *e, uint32_t phen, uint32_t mapfeat, const QfNode
             err(e, loc, "the condition of the map %s.%s reads %s.%s, which is not a cell of %s", in->name, name, in->name,
                 rel.s ? rel.s : "", in->name);
             ok = false;
+        }
+        /* a derived field has 18 digits, and no steps (ADR 0030): a cell at `when` has the value */
+        if (ok && is_float(e, cell)) {
+            ok = when_cell(e, phen, name, use, text.s, out);
+            qf_buf_free(&rel);
+            qf_buf_free(&text);
+            qf_records_free(&uses);
+            return ok;
         }
         if (ok && e->cells.v[cell].domain == QI_SET) {
             const QiEnum *en = &e->enums.v[e->cells.v[cell].kind];
@@ -3642,7 +3657,7 @@ static uint32_t net_flow(Elab *e, const QiKernelUse *ku, Law *law, uint32_t s, c
         }
     /* The kernel reads the net flow, so it has a fixed scale (see net_start_scales). The sums and the
      * products before it are inner values of 18 digits. */
-    if (sum.k == G_CELL && is_float(e, sum.cell)) e->cells.v[sum.cell].domain = QI_INTERVAL;
+    if (sum.k == G_CELL && is_float(e, sum.cell) && e->cells.v[sum.cell].inner) e->cells.v[sum.cell].domain = QI_INTERVAL;
     if (sum.k == G_CELL && rec.made.n) VEC_PUSH(*nets, rec);
     else {
         VEC_FREE(rec.terms);
@@ -4418,7 +4433,7 @@ static QNet *law_net(Elab *e, const QInterval *values, QnCell *id, uint32_t *whi
     size_t added = 0;
     for (size_t i = 0; ok && i < e->cells.n; i++)
         ok = (e->cells.v[i].domain == QI_INTERVAL ? qn_cell(net, &e->ctypes.v[i], values[i], &id[i])
-              : e->cells.v[i].domain == QI_FLOAT  ? qn_float_cell(net, &e->ctypes.v[i], &id[i])
+              : e->cells.v[i].domain == QI_FLOAT  ? qn_float_cell_in(net, &e->ctypes.v[i], values[i], &id[i])
                                                   : qn_set_cell(net, e->cells.v[i].kind + 1, e->enums.v[e->cells.v[i].kind].natoms,
                                                                 e->cells.v[i].mask, &id[i])) == QN_OK;
     for (size_t i = 0; i < e->props.n; i++) which[i] = QI_NONE;

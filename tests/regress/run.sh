@@ -51,6 +51,8 @@ cases() {
     run "lop-slow"    $N/through-slow.quad --until 10000000 --every 1000000 --from 5000000 --show basin.volume
     run "ratio0"      $N/ratio0.quad --until 6000 --every 600 --from 2400 --show basin.volume
     run "a43-pipe-12h" $E/thermal.quad $N/pipe.quad --until 43200 --every 10800 --show condenser.temperature
+    # the wall as content, with 6 decimals for the temperature (ADR 0030)
+    run "a43-pipe-law" $N/thermal-law.quad $N/pipe.quad --until 43200 --every 10800 --show condenser.temperature
     # leaks to zero, bands, and other inputs of the checks of 2026-11-26
     for f in sat18 sat-16 lin18 m4 m5 mix18; do
         run $f $I/hunt5/$f.quad --until 300 --every 300 --show tank.volume

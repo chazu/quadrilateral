@@ -67,7 +67,9 @@ typedef struct {
 /* An interval of quanta of a fixed scale, a set of atoms (ADR 0012), or a
  * floating cell: an interval of numbers of 18 digits (ADR 0028). A floating
  * cell is an inner value of a law, with a kind of 18 digits and the whole
- * range as its base. */
+ * range as its base. Or it is a derived field (ADR 0030), with the kind of
+ * its field: `base` is the range of its types in quanta of that kind, and a
+ * reader of whole quanta gets the value rounded outward to that scale. */
 typedef enum { QI_INTERVAL, QI_SET, QI_FLOAT } QiDomain;
 
 typedef struct {

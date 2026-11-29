@@ -225,6 +225,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         const QiCell *c = &ir->cells[i];
         s = c->domain == QI_SET && c->derived ? qw_derived_set_cell(w, c->path, kinds[ir->nkinds + c->kind], c->mask, &cells[i])
             : c->domain == QI_SET ? qw_set_cell(w, c->path, kinds[ir->nkinds + c->kind], c->mask, &cells[i])
+            : c->domain == QI_FLOAT && !ir->kinds[c->kind].floating ? qw_float_cell(w, c->path, kinds[c->kind], c->base, &cells[i])
             : c->derived        ? qw_derived_cell(w, c->path, kinds[c->kind], c->base, &cells[i])
                                 : qw_cell(w, c->path, kinds[c->kind], c->base, &cells[i]);
     }

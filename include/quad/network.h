@@ -125,10 +125,13 @@ QnStatus qn_not(QNet *net, QnCell r, QnCell a);
 /* --- floating cells (ADR 0028) ------------------------------------------------------ */
 
 /* A floating cell holds an interval of numbers of 18 digits, each bound with
- * its own exponent (quad/decimal.h). It is a derived cell: it has no base
- * value, it takes no stage, and each epoch starts it with no bound. The
- * type gives its dimension and its kind for the checks of a propagator. The
- * scale of the type has no meaning for the cell.
+ * its own exponent (quad/decimal.h). It is a derived cell: it takes no
+ * stage, and each epoch starts it at its base. An inner value of a law has
+ * no base: each epoch starts it with no bound, and the scale of its type has
+ * no meaning. A derived field (ADR 0030) has the range of its types as its
+ * base, and the scale of its kind: qn_get and qn_base give whole quanta of
+ * that scale, rounded outward. The type gives the dimension and the kind for
+ * the checks of a propagator.
  *
  * A propagator whose cells are all fixed computes as before. A propagator
  * with a floating cell takes each fixed cell as an exact number, quanta ×
@@ -137,9 +140,14 @@ QnStatus qn_not(QNet *net, QnCell r, QnCell a);
  * For a floating cell, a < b removes one unit of the 18th digit of the bound.
  * qn_reify_in takes a sign range for a floating cell: each finite bound is
  * -1, 0 or 1, where -1 is the largest number below 0 and 1 the smallest
- * number above 0. So `x < 0` is the range up to -1. qn_element and a custom
- * propagator do not take a floating cell. */
+ * number above 0. So `x < 0` is the range up to -1. qn_element does not take
+ * a floating cell. A custom propagator reads and tells a floating cell with
+ * qn_get and qn_tell, in whole quanta of the scale of its type. So it takes a
+ * derived field, and not an inner value: the world refuses a kernel slot on
+ * an inner value. */
 QnStatus qn_float_cell(QNet *net, const QType *type, QnCell *out);
+/* A floating cell with a base: `base` is in quanta of the scale of the type. A bound of 19 digits rounds outward. */
+QnStatus qn_float_cell_in(QNet *net, const QType *type, QInterval base, QnCell *out);
 bool     qn_is_float(const QNet *net, QnCell c);
 /* The value of a cell as numbers of 18 digits: exact for a fixed cell (a
  * bound of 19 digits rounds outward). Top for a set cell. */

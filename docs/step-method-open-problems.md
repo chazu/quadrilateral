@@ -114,3 +114,57 @@ A step of the group step needs about 6 reads of the laws. Two of them are large:
 - ADR 0028 differed from the build in three small points. The ADR has them now.
 - Two inner cells stay fixed because the rate kernel reads them: the product of a ratio and a rate, and the last sum of the net flow of a stock.
 - `proto/scale/limits.patch` applies only to commits before the 18-digit parts.
+
+### ADR 0030: the digits of a derived field, 2026-11-29
+
+The code is on the branch `implicit-lab`. The base for each comparison is commit e4e1e7e. ADR 0030 keeps the status "proposed" until the owner accepts the build.
+
+**What was built**
+
+- A field with the mark `@derived` is a cell of 18 digits, with the kind of its field. A law that reads it reads each digit.
+- `qw_get`, a kernel slot, the stepper and a print read whole quanta of the kind, rounded outward. The print of `quad run` does not change.
+- A cell of 18 digits can have a base in the network: the range of the types of the field, such as `>=0K`. This was open point 1 of the ADR.
+- A kernel that narrows takes a derived field of 18 digits. This was open point 2 of the ADR.
+
+**Three points where the build goes further than the ADR**
+
+- A condition on a derived field compares the 18 digits. The compiler makes a cell at `when` with the sign of the difference of the field and the number. Before, a condition was a range of whole quanta of the field. So `when: .temperature == 300.0000005K` is now a valid condition. Before, it was the error "the number is between two steps of the field". That error stays for a field with no mark.
+- `qw_condition` gives the cell at `when` for such a condition, where it gave the field and a range.
+- The copy of a derived field behind a port of the active model has 18 digits also.
+
+**The pipe with the wall as content, and 6 decimals for the temperature**
+
+| | Before | Now | With 12 decimals, before |
+|---|---|---|---|
+| Group step | 858323 steps | 4181 steps | 4181 steps |
+| Rate kernel | 16164025 steps | 2983 steps | 2983 steps |
+
+The end value is 290.00006 K in each run. With 6 decimals and with 12 decimals the run now has the same hash. The decimals of the kind do not change the steps. This input is the new regression case `a43-pipe-law`.
+
+**Regressions**
+
+- 303 tests pass (301 old, 2 new), also with the sanitizers. The test build `QN_CHECK_EPOCH` finds no difference in the tests, in the pipe with the wall as content, and in the heater input.
+- Three tests of conditions have new expected values. The reason is the first point of the list above. The old expected values are now in the same tests for a field with no mark.
+- 58 of the 61 regression cases do not change, in each mode. The three cases with a temperature change:
+
+| Case | Rate kernel, before | Rate kernel, now | Group step, before | Group step, now |
+|---|---|---|---|---|
+| `a43-pipe-12h` (the wall in C) | 2061362 steps | 49742 steps | 50349 steps | 49694 steps |
+| `lop-heater` | 1603 steps | 1435 steps | 18089 steps | 16793 steps |
+| `plant-10h` | 175494 steps | 175417 steps | 143191 steps | 142857 steps |
+
+- The end values of the three cases agree with the values before, inside the tolerance of 1 %. The largest change is in `turbine.electric` of the plant with the group step: 108352.881 became 108353.519.
+- The two rooms give the same print and the same hash as before, in each mode.
+- A rate can be a derived field: `outflow: %volume / %time @derived` in the tank example. It gives the same steps and the same values as a rate with no mark, in each mode.
+
+**Speed: the plant for 10 h**
+
+| | Rate kernel | Group step |
+|---|---|---|
+| Before | 3.09 s | 11.89 s |
+| Now | 3.17 s | 11.75 s |
+
+**Open after this build**
+
+- A rate cell with no mark keeps its fixed scale (open point 3 of the ADR).
+- The wall in C still limits the pipe: 49694 steps with the wall in C, and 4181 steps with the wall as content. ADR 0029 is the cure.

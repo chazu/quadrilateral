@@ -53,13 +53,16 @@ enum { D_INTERVAL, D_SET, D_FLOAT };
 /* A floating cell (ADR 0028) keeps the mantissas of its two bounds in cur,
  * and their exponents in elo and ehi. Q_NINF and Q_INF in cur are no bound,
  * as in a fixed cell, and no mantissa of 18 digits is equal to them. Its
- * base is always the top interval, so the start of an epoch (cur = base)
- * gives it no bound, and the exponents then have no meaning. */
+ * base has the same form, with the exponents belo and behi. The base of an
+ * inner value is the top interval. The base of a derived field is the range
+ * of its types (ADR 0030). An exponent has no meaning where the cell has no
+ * bound. */
 typedef struct {
     QInterval base, cur, staged;
     bool      has_staged;
     uint8_t   domain;
     int32_t   elo, ehi;   /* a floating cell: the exponents of the bounds in cur */
+    int32_t   belo, behi; /* a floating cell: the exponents of the bounds in base */
     QType     type;
     List      watchers;   /* propagators, in the order they were added */
     List      feeders;    /* propagators that tell the cell and do not watch it (qn_compute) */
@@ -221,7 +224,29 @@ QInterval qn_get(const QNet *net, QnCell c)
     const Cell *cell = &net->cells[c];
     return cell->domain == D_FLOAT ? qd_to_fixed(fget(cell), cell->type.scale) : cell->cur;
 }
-QInterval qn_base(const QNet *net, QnCell c) { return valid_cell(net, c) ? net->cells[c].base : qi_top(); }
+/* The base of a floating cell */
+static QDecIv fbase(const Cell *c)
+{
+    QDecIv r;
+    r.lo = c->base.lo == Q_NINF ? qd_ninf() : (QDec) { c->base.lo, c->belo };
+    r.hi = c->base.hi == Q_INF ? qd_inf() : (QDec) { c->base.hi, c->behi };
+    return r;
+}
+
+/* The cell starts an epoch: its value is its base */
+static void to_base(Cell *c)
+{
+    c->cur = c->base;
+    c->elo = c->belo;
+    c->ehi = c->behi;
+}
+
+QInterval qn_base(const QNet *net, QnCell c)
+{
+    if (!valid_cell(net, c)) return qi_top();
+    const Cell *cell = &net->cells[c];
+    return cell->domain == D_FLOAT ? qd_to_fixed(fbase(cell), cell->type.scale) : cell->base;
+}
 const QType *qn_type(const QNet *net, QnCell c) { return valid_cell(net, c) ? &net->cells[c].type : NULL; }
 
 /* A set cell's storage: the mask in lo, the universe in hi, copied bit for bit. */
@@ -348,19 +373,26 @@ QnStatus qn_tell(QNet *net, QnCell c, QInterval v)
 
 /* --- floating cells (ADR 0028) ------------------------------------------------------- */
 
-QnStatus qn_float_cell(QNet *net, const QType *type, QnCell *out)
+QnStatus qn_float_cell_in(QNet *net, const QType *type, QInterval base, QnCell *out)
 {
     if (type->width != 64) return QN_ETYPE;
+    if (!qi_valid(base)) return QN_EVALUE;
     if (!grow((void **) &net->cells, &net->capcells, net->ncells + 1, sizeof(Cell))) return QN_ENOMEM;
     Cell *c = &net->cells[net->ncells];
     memset(c, 0, sizeof *c);
-    c->base = c->cur = qi_top();
+    const QDecIv b = qd_of_fixed(base, type->scale);
+    c->base = (QInterval) { qd_is_inf(b.lo) ? Q_NINF : b.lo.m, qd_is_inf(b.hi) ? Q_INF : b.hi.m };
+    c->belo = b.lo.e;
+    c->behi = b.hi.e;
+    to_base(c);
     c->type = *type;
     c->domain = D_FLOAT;
     net->whole = true;
     *out = (QnCell) net->ncells++;
     return QN_OK;
 }
+
+QnStatus qn_float_cell(QNet *net, const QType *type, QnCell *out) { return qn_float_cell_in(net, type, qi_top(), out); }
 
 bool qn_is_float(const QNet *net, QnCell c) { return valid_cell(net, c) && is_float(net, c); }
 
@@ -553,8 +585,6 @@ QnStatus qn_custom(QNet *net, const QnCell *cells, size_t n, QnFn fn, void *ctx)
 {
     for (size_t i = 0; i < n; i++)
         if (!valid_cell(net, cells[i])) return QN_ECELL;
-    for (size_t i = 0; i < n; i++)
-        if (is_float(net, cells[i])) return QN_EDOMAIN;
     if (!grow((void **) &net->ccells, &net->capccells, net->nccells + n, sizeof *net->ccells)) return QN_ENOMEM;
     Prop p;
     memset(&p, 0, sizeof p);
@@ -1010,7 +1040,7 @@ QnStatus qn_not(QNet *net, QnCell r, QnCell a) { return logic(net, P_NOT, r, a, 
 /* Starts each cell from its base and puts each propagator on the agenda */
 static void start_whole(QNet *net)
 {
-    for (size_t i = 0; i < net->ncells; i++) net->cells[i].cur = net->cells[i].base;
+    for (size_t i = 0; i < net->ncells; i++) to_base(&net->cells[i]);
     net->contradicted = false;
     net->whole = net->part = net->again = false;
     clear_queue(net);
@@ -1197,6 +1227,7 @@ static bool pinned(const Cell *c)
         const uint64_t m = word(c->base.lo);
         return m && !(m & (m - 1));
     }
+    if (c->domain == D_FLOAT) return false;   /* no cell stages a floating cell, and its laws give its value */
     return c->base.lo == c->base.hi;
 }
 
@@ -1204,7 +1235,7 @@ static void mark_cell(QNet *net, QnCell c, size_t *top)
 {
     if (net->cmark[c]) return;
     net->cmark[c] = 1;
-    net->cells[c].cur = net->cells[c].base;
+    to_base(&net->cells[c]);
     net->stack[(*top)++] = c;
 }
 

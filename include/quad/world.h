@@ -100,6 +100,10 @@ QwStatus qw_float_kind(QWorld *w, const char *dim, QwKind *out);
  * bound, or a point for a constant. A derived cell is not state: qw_hash
  * does not cover it, it takes no input, and a kernel cannot write it. */
 QwStatus qw_derived_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out);
+/* A derived cell of 18 digits for a derived field (ADR 0030): a law that reads it reads each digit. `base` is the
+ * range of its types, in quanta of the kind. qw_get, a kernel slot and each other reader of whole quanta get the
+ * value rounded outward to the scale of the kind. */
+QwStatus qw_float_cell(QWorld *w, const char *path, QwKind kind, QInterval base, QnCell *out);
 /* A derived set cell: a truth value that the laws give, such as the
  * condition of a transition (ADR 0022 section 3). */
 QwStatus qw_derived_set_cell(QWorld *w, const char *path, QwKind kind, uint64_t base, QnCell *out);

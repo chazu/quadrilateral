@@ -452,7 +452,8 @@ void test_detail_laws(void)
     /* the law reads a copy of the temperature, and each model has a propagator that gives the copy its value */
     HAS(text, ", in the model r.coarse: wall.flow.1 = r.coarse.temperature\n    law wall.flow: ");
     HAS(text, ", in the model r.fine: wall.flow.1 = r.fine.c0.temperature\n    law wall.flow: ");
-    HAS(text, "  inner wall.flow.1: dim[K]@-6 = any\n");
+    /* the copy of a derived field has 18 digits, as the field has (ADR 0030) */
+    HAS(text, "  inner wall.flow.1: dim[K], 18 digits = any\n");
     free(text);
     int scale = 0;
     for (uint32_t i = 0; i < ir->ncells; i++)
@@ -1443,20 +1444,41 @@ void test_when_source(void)
 void test_when_forms(void)
 {
     static const struct { const char *refine, *abstract, *text; } forms[] = {
-        /* a quantity: the room becomes fine above 294 K, and coarse again when its first cell is above 297 K */
+        /* A quantity: the room becomes fine above 294 K, and coarse again when its first cell is above 297 K.
+         * A temperature is a derived field. It has 18 digits and no steps (ADR 0030), so a cell at `when` has
+         * the value: the sign of the difference of the field and the number */
         { ", when: .coarse.temperature > 294K", ", when: .fine.c0.temperature >= 297K",
-          "  map abstract, at a switch: fine -> coarse, native.room.abstract, for 4 cells, when roomB.fine.c0.temperature is >= 297\n" },
+          "  propagator P2, in an epoch: roomB.abstract.when <=> roomB.abstract.when.2 is >= 0\n" },
+        { ", when: .coarse.temperature > 294K", ", when: .fine.c0.temperature >= 297K",
+          "  map abstract, at a switch: fine -> coarse, native.room.abstract, for 4 cells, when roomB.abstract.when is true\n" },
         { ", when: .coarse.temperature > 294K", "",
-          "  map refine, at a switch: coarse -> fine, native.room.refine, for 4 cells, when roomB.coarse.temperature is >= 294.000001\n" },
-        /* the path on the right, and a number between two steps of the field */
+          "  propagator P6, in an epoch: roomB.refine.when.2 = roomB.coarse.temperature - roomB.refine.when.1\n" },
+        { ", when: .coarse.temperature > 294K", "", "roomB.refine.when <=> roomB.refine.when.2 is > 0\n" },
+        /* the path on the right, and a number with 7 decimals: the number is exact */
+        { ", when: 294.0000005K <= .coarse.temperature", "", "  inner roomB.refine.when.1: dim[K]@-7 = 294.0000005\n" },
         { ", when: 294.0000005K <= .coarse.temperature", "",
-          "native.room.refine, for 4 cells, when roomB.coarse.temperature is >= 294.000001\n" },
-        { ", when: .coarse.temperature < 294.0000005K", "", "when roomB.coarse.temperature is <= 294\n" },
-        { ", when: .coarse.temperature <= 294K", "", "when roomB.coarse.temperature is <= 294\n" },
-        { ", when: .coarse.temperature == 294K", "", "when roomB.coarse.temperature is 294\n" },
-        /* through the port of the active model */
+          "  propagator P6, in an epoch: roomB.refine.when.2 = roomB.refine.when.1 - roomB.coarse.temperature\n" },
+        { ", when: 294.0000005K <= .coarse.temperature", "", "roomB.refine.when <=> roomB.refine.when.2 is <= 0\n" },
+        { ", when: .coarse.temperature < 294.0000005K", "", "roomB.refine.when <=> roomB.refine.when.2 is < 0\n" },
+        { ", when: .coarse.temperature <= 294K", "", "roomB.refine.when <=> roomB.refine.when.2 is <= 0\n" },
+        { ", when: .coarse.temperature == 294K", "", "roomB.refine.when <=> roomB.refine.when.2 is 0\n" },
+        { ", when: .coarse.temperature == 300.0000005K", "", "roomB.refine.when <=> roomB.refine.when.2 is 0\n" },
+        /* through the port of the active model: the copy of the field has 18 digits also */
         { ", when: .west.temperature > 294K", ", when: .west.temperature > 297K",
-          "  map abstract, at a switch: fine -> coarse, native.room.abstract, for 4 cells, when roomB.west.temperature is >= 297.000001\n" },
+          "  inner roomB.abstract.when.1: dim[K], 18 digits = any\n" },
+        { ", when: .west.temperature > 294K", ", when: .west.temperature > 297K",
+          "roomB.abstract.when <=> roomB.abstract.when.3 is > 0\n" },
+        /* a field that is not derived has steps: the condition is a range of the cell, in whole quanta */
+        { ", when: .coarse.capacity > 294J/K", ", when: .fine.c0.capacity >= 297J/K",
+          "  map abstract, at a switch: fine -> coarse, native.room.abstract, for 4 cells, when roomB.fine.c0.capacity is >= 297\n" },
+        { ", when: .coarse.capacity > 294J/K", "",
+          "  map refine, at a switch: coarse -> fine, native.room.refine, for 4 cells, when roomB.coarse.capacity is >= 294.001\n" },
+        /* the path on the right, and a number between two steps of the field */
+        { ", when: 294.0005J/K <= .coarse.capacity", "",
+          "native.room.refine, for 4 cells, when roomB.coarse.capacity is >= 294.001\n" },
+        { ", when: .coarse.capacity < 294.0005J/K", "", "when roomB.coarse.capacity is <= 294\n" },
+        { ", when: .coarse.capacity <= 294J/K", "", "when roomB.coarse.capacity is <= 294\n" },
+        { ", when: .coarse.capacity == 294J/K", "", "when roomB.coarse.capacity is 294\n" },
         /* an atom of an enumeration, with == and with != */
         { ", when: .door == \"open\"", ", when: .door != \"open\"",
           "  map abstract, at a switch: fine -> coarse, native.room.abstract, for 4 cells, when roomB.door is closed\n" },
@@ -1524,8 +1546,8 @@ void test_when_forms(void)
             CHECK(level == QW_LEVEL_NONE && got.path == NULL);
             OK(qw_find_phenomenon(w, "roomB", &b));
             OK(qw_condition(w, b, "abstract", &got, &level));
-            CHECK(level == QW_LEVEL_SOURCE && !strcmp(got.path, v ? "west.temperature" : "fine.c0.temperature") &&
-                  got.range.lo == 297000000 && got.range.hi == Q_INF);
+            /* a temperature has 18 digits (ADR 0030): the condition is the cell at `when`, with the atom true */
+            CHECK(level == QW_LEVEL_SOURCE && !strcmp(got.path, "abstract.when") && got.mask == 2);
         }
         qw_free(w);
         qw_free(plain);
@@ -1578,12 +1600,17 @@ void test_when_errors(void)
         { ", when: .door", "error: the condition of the map roomB.refine is not a truth value." },
         { ", when: false", "error: the condition of the map roomB.refine is always false: remove it, and the map has no "
           "condition\n" },
-        { ", when: .coarse.temperature == 300.0000005K", "error: the condition of the map roomB.refine is .coarse.temperature == "
-          "300.0000005K: the number is between two steps of the field. Use <= or >=\n" },
-        { ", when: .coarse.temperature > 5J", "error: the condition of the map roomB.refine is .coarse.temperature > 5J: the "
-          "number is in J, and roomB.coarse.temperature is in K\n" },
-        { ", when: .coarse.temperature == true", "error: the condition of the map roomB.refine is .coarse.temperature == true, "
-          "and roomB.coarse.temperature is a quantity: compare it with a quantity\n" },
+        /* a field with steps (a temperature is a derived field of 18 digits, and it has none: ADR 0030) */
+        { ", when: .coarse.capacity == 300.0005J/K", "error: the condition of the map roomB.refine is .coarse.capacity == "
+          "300.0005J/K: the number is between two steps of the field. Use <= or >=\n" },
+        { ", when: .coarse.capacity > 5J", "error: the condition of the map roomB.refine is .coarse.capacity > 5J: the "
+          "number is in J, and roomB.coarse.capacity is in J/K\n" },
+        { ", when: .coarse.capacity == true", "error: the condition of the map roomB.refine is .coarse.capacity == true, "
+          "and roomB.coarse.capacity is a quantity: compare it with a quantity\n" },
+        { ", when: .coarse.temperature > 5J", "error: the condition .coarse.temperature > 5J compares .coarse.temperature, in K, "
+          "with 5J, in J\n" },
+        { ", when: .coarse.temperature == true", "error: the condition .coarse.temperature == true has the comparison "
+          ".coarse.temperature == true, and roomB.coarse.temperature is a quantity: compare it with a quantity\n" },
         { ", when: .visible == 5", "error: the condition of the map roomB.refine is .visible == 5, and roomB.visible is a set of "
           "atoms: compare it with an atom, with == or !=\n" },
         { ", when: .door == \"ajar\"", "error: the condition of the map roomB.refine is .door == \"ajar\", and ajar is not an "
@@ -1600,11 +1627,11 @@ void test_when_errors(void)
           "with 5J, in J\n" },
         { ", when: .visible || .coarse.temperature + 1J > 300K", "error: the condition .visible || ((.coarse.temperature + 1J) > 300K) compares .coarse.temperature, "
           "in K, with 1J, in J\n" },
-        { ", when: !.visible || .coarse.temperature == 300.0000005K", "error: the condition !.visible || (.coarse.temperature == 300.0000005K) compares "
-          ".coarse.temperature with 300.0000005K: the number is between two steps of the field, so the two are "
+        { ", when: !.visible || .coarse.capacity == 300.0005J/K", "error: the condition !.visible || (.coarse.capacity == 300.0005J/K) compares "
+          ".coarse.capacity with 300.0005J/K: the number is between two steps of the field, so the two are "
           "never equal. Use <= or >=\n" },
-        { ", when: .visible || .coarse.temperature != 300.0000005K", "error: the condition .visible || (.coarse.temperature != 300.0000005K) compares .coarse.temperature "
-          "with 300.0000005K: the number is between two steps of the field, so the two are never equal. Use < "
+        { ", when: .visible || .coarse.capacity != 300.0005J/K", "error: the condition .visible || (.coarse.capacity != 300.0005J/K) compares .coarse.capacity "
+          "with 300.0005J/K: the number is between two steps of the field, so the two are never equal. Use < "
           "or >\n" },
         { ", when: .visible == 5 || .visible", "error: the condition (.visible == 5) || .visible has a comparison with roomB.visible, which is a "
           "set of atoms. A set of atoms stands in a comparison with an atom, with == or !=\n" },
@@ -1967,7 +1994,9 @@ void test_truth_paths(void)
     if (w) {
         char *text = qi_text(ir);
         HAS(text, "when roomB.refine.when is true\n");
-        HAS(text, "  propagator P6, in an epoch: roomB.refine.when <=> roomA.temperature is <= 299.999999\n");
+        /* a temperature has 18 digits (ADR 0030): the condition is the sign of a difference */
+        HAS(text, "  propagator P6, in an epoch: roomB.refine.when.2 = roomA.temperature - roomB.refine.when.1\n");
+        HAS(text, "  propagator P7, in an epoch: roomB.refine.when <=> roomB.refine.when.2 is < 0\n");
         free(text);
         int became = 0;
         for (int t = 5; t <= 1500 && !became; t += 5) {

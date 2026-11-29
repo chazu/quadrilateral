@@ -16,7 +16,7 @@ static void put_value(Buf *b, const QIr *ir, const QiCell *c)
             }
         return;
     }
-    if (c->domain == QI_FLOAT) {
+    if (c->domain == QI_FLOAT && ir->kinds[c->kind].floating) {
         /* an inner value of 18 digits has the whole range, and a condition on it has a sign range */
         static const struct { int64_t lo, hi; const char *text; } signs[] = {
             { Q_NINF, Q_INF, "any" }, { Q_NINF, -1, "< 0" }, { Q_NINF, 0, "<= 0" }, { 1, Q_INF, "> 0" }, { 0, Q_INF, ">= 0" }, { 0, 0, "0" },
