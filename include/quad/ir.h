@@ -150,6 +150,9 @@ typedef struct {
     uint32_t    cover;       /* 1 + the index in `ops` of the operation of a kernel that computes the law of this
                               * propagator (ADR 0029). 0: no operation. While the kernel is in use, a world does
                               * not run the propagator */
+    uint32_t    guard;       /* 1 + the index in cells of the condition of the `if` block that has the law (ADR
+                              * 0031): a cell with the type bool. The propagator works only while the cell is
+                              * true. 0: the law is in no block */
 } QiProp;
 
 /* The cell of a slot. A slot can go through a port of the active model of a
@@ -391,8 +394,11 @@ QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWor
 
 /* qi_instantiate, and with `group` the world steps each flow of an
  * interaction with a rate as one group (qw_group, a prototype of ADR 0009
- * section 9): no kernel native.rate is attached. */
+ * section 9): no kernel native.rate is attached.
+ * Content with a law in an `if` block always has the group step (ADR 0031):
+ * qi_has_blocks says if the IR has such a law. */
 #define QI_HAS_GROUP 1
+bool     qi_has_blocks(const QIr *ir);
 QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error);
 
 /* Switches the phenomenon `phen` of a world from the IR to `model`, at the

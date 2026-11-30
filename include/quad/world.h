@@ -56,7 +56,8 @@ typedef enum {
     QW_ETIME,           /* a time before now, or past the end of the clock */
     QW_ELIFE,           /* an instance in the wrong state, or existence conditions that do not settle */
     QW_ESNAPSHOT,       /* bytes that are not a snapshot, or a snapshot of a world with another structure */
-    QW_ECONDITION,      /* two transitions of one phenomenon have a true condition at one boundary */
+    QW_ECONDITION,      /* two transitions of one phenomenon have a true condition at one boundary, or the
+                           condition of an `if` block changes at almost each boundary */
     QW_ENOMEM,
 } QwStatus;
 
@@ -280,6 +281,13 @@ QwStatus qw_instance_maps(QWorld *w, QwPhen p, const QkKernel *start, const QkKe
  * nothing changes; an instance that would change twice at one boundary is
  * the error QW_ELIFE. */
 QwStatus qw_exists_when(QWorld *w, QwPhen p, const char *condition);
+/* The condition of an `if` block (ADR 0031): a boolean cell that is the guard
+ * of propagators. The world watches it at each boundary. A condition that
+ * changes at one boundary in five, for some thousand boundaries, does not
+ * settle: a rule switches at one limit and then moves its own value back
+ * over the limit. qw_run then stops with QW_ECONDITION. The count is not in
+ * a snapshot: after a load it starts again. */
+QwStatus qw_block_condition(QWorld *w, QnCell condition);
 /* Inputs from outside the simulation: start or end an instance that has no
  * condition, at the current time. A start fails while a participant is
  * dormant. An end fails while an alive instance connects to this one. At an

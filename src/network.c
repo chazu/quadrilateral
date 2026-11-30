@@ -45,6 +45,7 @@ typedef struct {
     QnArith arith;        /* compute: the operation */
     uint8_t told;         /* bit k: the propagator narrowed its cell k, in the last epoch in which it ran */
     bool   flt;           /* a cell is floating: the propagator computes with numbers of 18 digits (ADR 0028) */
+    QnCell guard;         /* the propagator runs only while this boolean cell is true (ADR 0031), or QN_NO_GUARD */
 } Prop;
 
 typedef struct { uint32_t *ids; size_t n, cap; } List;
@@ -85,6 +86,7 @@ struct QNet {
     bool     *groups;     /* enabled, for each group */
     size_t    ngroups, capgroups;
     QnGroup   current;
+    QnCell    guard;        /* the guard of new propagators, or QN_NO_GUARD */
 
     uint64_t epoch, runs, budget;
     bool     propagating, contradicted;
@@ -126,6 +128,7 @@ QNet *qn_new(void)
     net->ngroups = 1;
     net->whole = true;
     net->running = net->culprit = NO_PROP;
+    net->guard = QN_NO_GUARD;
     return net;
 }
 
@@ -471,6 +474,7 @@ static QnStatus add_prop(QNet *net, const Prop *p, const QnCell *cells, size_t n
     net->props[net->nprops++] = *p;
     net->props[id].queued = false;
     net->props[id].group = net->current;
+    net->props[id].guard = net->guard;
     net->whole = true;
     /* the propagators of quantities with a floating cell compute with numbers of 18 digits */
     const int nq = p->kind == P_SUM || p->kind == P_PRODUCT || p->kind == P_COMPUTE ? 3
@@ -480,6 +484,12 @@ static QnStatus add_prop(QNet *net, const Prop *p, const QnCell *cells, size_t n
     for (int i = 0; i < nq; i++) net->props[id].flt |= is_float(net, p->c[i]);
     for (size_t i = 0; i < n; i++) {
         QnStatus s = watch(net, cells[i], id);
+        if (s) return s;
+    }
+    /* A propagator watches its guard. So it runs when the guard becomes true. In an epoch in part, a guard
+     * that starts again makes the propagator run again, and each cell that it narrowed starts again. */
+    if (net->guard != QN_NO_GUARD) {
+        QnStatus s = watch(net, net->guard, id);
         if (s) return s;
     }
     if (!net->contradicted) enqueue(net, id);
@@ -967,6 +977,8 @@ static void run_float(QNet *net, const Prop *p)
 
 static void run(QNet *net, const Prop *p)
 {
+    /* a guard that is false or unknown: the propagator does nothing (ADR 0031) */
+    if (p->guard != QN_NO_GUARD && qn_get_set(net, p->guard) != TRUE_ONLY) return;
     if (p->flt) {
         run_float(net, p);
         return;
@@ -1177,6 +1189,19 @@ QnStatus qn_propagate(QNet *net)
 
 void qn_set_budget(QNet *net, uint64_t runs) { net->budget = runs; }
 uint64_t qn_runs(const QNet *net) { return net->runs; }
+
+/* --- guards ------------------------------------------------------------------------- */
+
+QnStatus qn_set_guard(QNet *net, QnCell guard)
+{
+    if (guard != QN_NO_GUARD) {
+        if (!valid_cell(net, guard)) return QN_ECELL;
+        if (!is_set(net, guard)) return QN_EDOMAIN;
+        if (qn_universe(net, guard) != BOTH) return QN_ETYPE;
+    }
+    net->guard = guard;
+    return QN_OK;
+}
 
 /* --- groups ------------------------------------------------------------------------- */
 

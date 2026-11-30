@@ -27,7 +27,8 @@
  *                   the application: roomB.visible=true@200s. For a quantity,
  *                   V is a number in the coherent unit of its dimension
  *   --group         the world steps the flows of the interactions with a rate
- *                   as one group (a prototype, ADR 0009 section 9)
+ *                   as one group (a prototype, ADR 0009 section 9). Content
+ *                   with a law in an `if` block always has this step (ADR 0031)
  *   --laws          no kernel computes a law: each law of a library type runs
  *                   as the content states it (ADR 0029)
  *   --check-kernels each law runs, and the world compares each kernel

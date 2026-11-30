@@ -20,19 +20,24 @@
  *     this file is exact, and it refuses a result that is not.
  *   - A comparison in the place of a value is a law (ADR 0016). It becomes
  *     true or false here only if both sides are known when content loads.
- *     The same holds for an arithmetic of two numbers: 2 * 12 is 24. */
+ *     The same holds for an arithmetic of two numbers: 2 * 12 is 24.
+ *
+ * One `if` block is not expanded here (ADR 0031): a block that holds laws
+ * only, with a condition that reads a field. Its condition gets its value in
+ * a run. Each law of the block stays a field, and its value is the pair of
+ * the condition and the law (x_guarded). */
 
 __extension__ typedef __int128 i128;
 
 typedef struct Env { const CompVar *var; X *value; const struct Env *up; } Env;
-typedef struct { Front *f; X *root; bool ok; size_t made; int refdepth; } Exp;
+typedef struct { Front *f; X *root; bool ok; size_t made; int refdepth; const char *hint; } Exp;
 typedef VEC(XField) FieldVec;
 
 enum { EXPAND_MAX = 100000 };      /* the items and fields that the comprehensions of one declaration can make */
 
 static void exp_error(Exp *e, Loc loc, const char *msg)
 {
-    if (e->ok) qf_diag(e->f, true, loc, "%s", msg);
+    if (e->ok) qf_diag(e->f, true, loc, "%s%s", msg, e->hint ? e->hint : "");
     e->ok = false;
 }
 
@@ -901,9 +906,65 @@ static X *builtin_call(Call *k, X **args)
 
 /* --- the expansion --------------------------------------------------------------------------------- */
 
+/* The expression reads a field: it has a reference, as in .part.temperature */
+static bool reads_field(const X *x)
+{
+    switch (x->k) {
+    case X_TAG: return x->u.name[0] == '.';
+    case X_ARITH: case X_CMP: case X_LOGIC: return reads_field(x->u.ar.a) || reads_field(x->u.ar.b);
+    case X_NOT: return reads_field(x->u.sub);
+    default: return false;
+    }
+}
+
+/* A block of laws (ADR 0031): `if cond { name: law, ... }` where the
+ * condition reads a field and each field of the body is a law. The laws go
+ * to `fields`, each with the condition. A block in a block gives the laws
+ * the two conditions together. False if the comprehension is no such block. */
+static bool law_block(Exp *e, X *cond, X *body, FieldVec *fields)
+{
+    if (!reads_field(cond) || body->k != X_STRUCT || !body->u.st.n || body->u.st.nattrs) return false;
+    for (int fi = 0; fi < body->u.st.n; fi++) {
+        const XField *fd = &body->u.st.fields[fi];
+        if (!fd->label || !fd->value || (fd->value->k != X_CMP && !x_guarded(fd->value))) return false;
+    }
+    for (int fi = 0; fi < body->u.st.n; fi++) {
+        XField fd = body->u.st.fields[fi];
+        X *law = fd.value, *when = cond;
+        if (x_guarded(law)) {
+            when = x_new(e->f, X_LOGIC, cond->loc);
+            when->u.ar.op = '&';
+            when->u.ar.a = cond;
+            when->u.ar.b = law->u.ar.a;
+            law = law->u.ar.b;
+        }
+        X *g = x_new(e->f, X_LOGIC, law->loc);
+        g->u.ar.op = '?';
+        g->u.ar.a = when;
+        g->u.ar.b = law;
+        fd.value = g;
+        VEC_PUSH(*fields, fd);
+    }
+    return true;
+}
+
 static void comp_run(Exp *e, X *comp, int i, const Env *env, XPtrVec *items, FieldVec *fields)
 {
     if (!e->ok) return;
+    if (i == 0 && comp->u.comp.n == 1 && comp->u.comp.clauses[0].kind == C_IF && !comp->u.comp.list) {
+        X *cond = expand(e, comp->u.comp.clauses[0].expr, env);
+        if (e->ok && reads_field(cond)) {
+            X *body = expand(e, comp->u.comp.body, env);
+            if (!e->ok || law_block(e, cond, body, fields)) return;
+            /* no block of laws: the condition must be known when content loads, as before */
+            e->hint = ". An `if` block with a condition on a field of a phenomenon holds laws only, each with a name "
+                      "(ADR 0031)";
+            int v = cond_eval(e, cond, true);
+            e->hint = NULL;
+            if (v > 0) comp_run(e, comp, 1, env, items, fields);
+            return;
+        }
+    }
     if (i == comp->u.comp.n) {
         if (++e->made > EXPAND_MAX) {
             char msg[128];
@@ -1088,7 +1149,7 @@ static bool expand_decl(Front *f, Decl *d, Loc from)
         return false;
     }
     d->expstate = 1;
-    Exp e = { f, d->value, true, 0, 0 };
+    Exp e = { f, d->value, true, 0, 0, NULL };
     X *v = expand(&e, d->value, NULL);
     d->value = v;                            /* the vector of declarations does not move here */
     d->expstate = 2;

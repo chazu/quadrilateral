@@ -213,6 +213,12 @@ struct QWorld {
     uint64_t   trials;
     void     (*on_boundary)(QWorld *, void *);
     void      *on_ctx;
+    /* the conditions of `if` blocks (ADR 0031): the cell, its last value that was true or false, and a count
+     * that goes up by 4 at a change and down by 1 at a boundary with no change */
+    QnCell    *bcond;
+    uint8_t   *bvalue;
+    uint32_t  *bcount;
+    size_t     nbcond;
 
     bool       narrow_failed;
     char       narrow_msg[300];
@@ -264,7 +270,7 @@ const char *qw_status_str(QwStatus s)
     case QW_ESTOCK:         return "stock changed other than by a transfer";
     case QW_ETIME:          return "invalid time";
     case QW_ELIFE:          return "instance in the wrong state";
-    case QW_ECONDITION: return "two conditions are true";
+    case QW_ECONDITION: return "two conditions are true, or a condition does not settle";
     case QW_ESNAPSHOT:      return "snapshot does not fit";
     case QW_ENOMEM:         return "out of memory";
     }
@@ -560,6 +566,9 @@ void qw_free(QWorld *w)
     for (size_t i = 0; i < w->ngflows; i++) free((char *) w->gflows[i].f.model);
     free(w->gflows);
     free(w->ggains);
+    free(w->bcond);
+    free(w->bvalue);
+    free(w->bcount);
     free(w->gstocks);
     qg_free(w->stepper);
     free(w->gq0);
@@ -1980,7 +1989,22 @@ static QwStatus group_step(QWorld *w, int64_t b, int64_t *end)
     if (w->gaway && !group_at(w, w->gq0)) return fail(w, QW_ECONTRADICTION, "the group: the start of the step has no state now");
     if (!ticks) {
         QwStatus st = settle(w);
-        return st ? st : fail(w, QW_EKERNEL, "the group: the laws have no state at the start of the step");
+        if (st) return st;
+        /* a rate or a ratio with no bound: name it. With `if` blocks, no block that gives it has a true condition */
+        for (size_t k = 0; k < w->ngflows; k++) {
+            if (!w->gactive[k]) continue;
+            const QnCell cs[2] = { w->gflows[k].f.rate, w->gflows[k].f.ratio };
+            for (int i = 0; i < 2; i++) {
+                if (cs[i] == QW_NO_CELL) continue;
+                const QInterval v = qn_get(w->net, cs[i]);
+                if (v.lo != Q_NINF && v.hi != Q_INF) continue;
+                return fail(w, QW_EKERNEL, "the group: %s has no bound at the start of the step: a law or a value must "
+                            "give it%s", w->cells[cs[i]].path,
+                            w->nbcond ? ". The content has `if` blocks: if a block gives this value, no such block has "
+                                        "a true condition now" : "");
+            }
+        }
+        return fail(w, QW_EKERNEL, "the group: the laws have no state at the start of the step");
     }
     *end = w->now + ticks;
     /* the report of a law that the limiter overruled (ADR 0027 section 6): the run goes on */
@@ -2016,6 +2040,8 @@ static QwStatus group_stage(QWorld *w)
     }
     return QW_OK;
 }
+
+static QwStatus blocks_step(QWorld *w);
 
 static QwStatus run_to(QWorld *w, int64_t until)
 {
@@ -2070,6 +2096,7 @@ static QwStatus run_to(QWorld *w, int64_t until)
         invalidate(w);
         if ((st = lifecycle(w))) return st;
         if ((st = transitions_step(w))) return st;
+        if (w->nbcond && (st = blocks_step(w))) return st;
         if (w->on_boundary) w->on_boundary(w, w->on_ctx);
     }
     return QW_OK;
@@ -2941,6 +2968,48 @@ static int cond_value(const QWorld *w, const Transition *tr)
     if (v.lo >= r.lo && v.hi <= r.hi) return COND_TRUE;
     if (v.hi < r.lo || v.lo > r.hi) return COND_FALSE;
     return 0;
+}
+
+/* --- the conditions of `if` blocks (ADR 0031) ---------------------------------------------- */
+
+enum { BLOCK_UP = 4, BLOCK_LIMIT = 4000 };
+
+QwStatus qw_block_condition(QWorld *w, QnCell c)
+{
+    if (c >= w->ncells || !qn_is_set(w->net, c) || qn_universe(w->net, c) != 3)
+        return fail(w, QW_ETYPE, "the condition of a block is a cell with the type bool");
+    for (size_t i = 0; i < w->nbcond; i++)
+        if (w->bcond[i] == c) return QW_OK;
+    QnCell *nc = realloc(w->bcond, (w->nbcond + 1) * sizeof *nc);
+    if (nc) w->bcond = nc;
+    uint8_t *nv = realloc(w->bvalue, w->nbcond + 1);
+    if (nv) w->bvalue = nv;
+    uint32_t *nn = realloc(w->bcount, (w->nbcond + 1) * sizeof *nn);
+    if (nn) w->bcount = nn;
+    if (!nc || !nv || !nn) return QW_ENOMEM;
+    w->bcond[w->nbcond] = c;
+    w->bvalue[w->nbcond] = 0;
+    w->bcount[w->nbcond++] = 0;
+    return QW_OK;
+}
+
+/* At a boundary, after the fixed point: a condition that changes again and again does not settle. The run
+ * would go on with steps that become shorter and shorter, so it stops with a message. */
+static QwStatus blocks_step(QWorld *w)
+{
+    for (size_t i = 0; i < w->nbcond; i++) {
+        const uint64_t v = qn_get_set(w->net, w->bcond[i]);
+        if (v != 1 && v != 2) continue;                     /* unknown: nothing changed */
+        if (w->bvalue[i] && w->bvalue[i] != v) w->bcount[i] += BLOCK_UP;
+        else if (w->bcount[i]) w->bcount[i]--;
+        w->bvalue[i] = (uint8_t) v;
+        if (w->bcount[i] > BLOCK_LIMIT)
+            return fail(w, QW_ECONDITION, "the condition %s of an `if` block changes at almost each step, and the run "
+                        "does not go on. A rule that switches at one limit, and then moves its own value back over "
+                        "the limit, does not settle. Give the rule a form with no jump, or two limits",
+                        w->cells[w->bcond[i]].path);
+    }
+    return QW_OK;
 }
 
 typedef struct { QwPhen id; size_t tr; const char *name; } Due;

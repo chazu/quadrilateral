@@ -1,0 +1,12 @@
+// a pot that cools fast above a limit and slowly below it: one crossing, and nothing pushes back
+#Pot: #Phenomenon & {
+    energy:      %energy
+    capacity:    %energy / %temperature
+    temperature: %temperature @derived
+    power:       %energy / %time
+    store: .energy == .capacity * .temperature
+    if .temperature >= 283K { fast: .power == 20W }
+    if .temperature < 283K  { slow: .power == 5W }
+    loss: #Interaction & { source: .energy, rate: .power, conserved: false }
+}
+pot: #Pot & { temperature: 290K, capacity: 10kJ/K }

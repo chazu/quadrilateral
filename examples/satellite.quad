@@ -25,9 +25,11 @@
 // shield lets more sunlight in, so the body gets hot, the louvers open, and
 // the radio is slower.
 //
-// The language has no clock, no `if` and no power function. So the place
-// in the orbit is two stocks that turn around each other, and each switch
-// is a soft switch: a quotient that goes from 0 to 1.
+// The shadow of the Earth is an `if` block (ADR 0031): the Sun is there, or
+// it is not. The language has no clock and no power function. So the place
+// in the orbit is two stocks that turn around each other. Each other switch
+// pushes its own value back over its limit, as a thermostat does. Such a
+// rule is a soft switch here: a quotient that goes from 0 to 1.
 
 %axis:  { dimension: "1", scale: -9, conserved: true }
 %data:  { base: "MB", scale: -6, conserved: true }
@@ -77,14 +79,12 @@
     go_y:    #Interaction & { sink: .ahead,   rate: .north, conserved: false, tolerance: 1pct }
 
     // The shadow of the Earth: the satellite sees the Sun, but not on the
-    // part of the circle that is behind the Earth.
-    noon:  %ratio                     // 1 on the side of the Sun, 0 behind the Earth
-    noon4: %ratio
-    dusk:  %ratio                     // the eighth power of `noon` at the edge of the shadow
-    sun:   %ratio
-    day:    .noon == (1 + .sunward) / 2
-    fourth: .noon4 == (.noon * .noon) * (.noon * .noon)
-    shadow: .sun == .noon4 * .noon4 / (.noon4 * .noon4 + .dusk)
+    // part of the circle that is behind the Earth. Each law is in an `if`
+    // block, so it holds only while the condition of the block is true.
+    edge:  %axis                      // behind this value of `sunward`, the Earth hides the Sun
+    sun:   %ratio                     // 1 in the light, and 0 in the shadow
+    if .sunward >= .edge { light: .sun == 1 }
+    if .sunward < .edge  { dark:  .sun == 0 }
 
     // The ground station is below one place of the circle.
     station_x: %ratio
@@ -253,7 +253,7 @@
 #Part: #HeatStore
 #Path: #Conduction
 
-orbit: #Orbit & { sunward: 1, ahead: 0, radian: 907.183s, grip: 0.5, dusk: 0.0000853,
+orbit: #Orbit & { sunward: 1, ahead: 0, radian: 907.183s, grip: 0.5, edge: -0.38,
                   station_x: 0.5, station_y: 0.866025, near: 0.05 }
 
 bus:   #Part & { temperature: 288K, capacity: 12kJ/K }

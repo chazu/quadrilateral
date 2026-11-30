@@ -398,10 +398,19 @@ A small satellite goes around the Earth in 95 minutes. For 36 minutes of each tu
 
 The heat decides much of this:
 
-- The wing is at 320 K in the light and at 190 K in the shadow. A hot cell makes less electricity.
+- The wing is at 320 K in the light and below 190 K in the shadow. A hot cell makes less electricity.
 - The body has a shield against the sunlight, and louvers that open when the body is warm.
 - The battery pack has a heater with a thermostat. A cold battery gives less power.
 - A hot radio sends slower.
+
+The shadow of the Earth is an `if` block (ADR 0031). A law in a block holds only while the condition of the block is true:
+
+```
+if .sunward >= .edge { light: .sun == 1 }
+if .sunward < .edge  { dark:  .sun == 0 }
+```
+
+The run finds the time at which the satellite passes the edge of the shadow, and the power of the wing changes at that time. Content with a block always runs with the group step (`--group`), because that step method reads the laws over the path of a step.
 
 The power that a surface radiates grows with the fourth power of its temperature:
 
@@ -423,16 +432,16 @@ $ build/quad run library/heat.quad examples/satellite.quad --until 100min --ever
       --show orbit.sunward,wing.temperature,battery.level,radio.stored
 time [s]     orbit.sunward  wing.temperature [K]   battery.level  radio.stored [MB]
 0                        1                   300     ~0.74074074                  0
-600            0.789431167           ~318.583825    ~0.902988083           3.772275
-1200           0.245796267           ~319.625239    ~0.976265178           0.392883
-1800          -0.402115064           ~303.219731    ~0.980035122           6.632683
-2400          -0.880057811           ~227.364043    ~0.922788537           17.70306
-3000          -0.986982466           ~199.352542    ~0.859250439          29.432345
-3600          -0.677649148            186.123487    ~0.796117162          41.284522
-4200          -0.082634384           ~257.085889    ~0.877417752          53.153832
-4800           0.547502647           ~314.761426    ~0.977488301          64.969925
-5400           0.947196397              319.5028    ~0.985594531          76.521222
-6000           0.946851879           ~319.785142    ~0.985400074          85.643068
+600            0.788983507            ~318.57787    ~0.902918879           3.767151
+1200            0.24538818           ~319.743929    ~0.976138465           0.404763
+1800          -0.401487242           ~312.624682    ~0.982872617           6.677236
+2400          -0.878545464           ~225.709387    ~0.918918987          17.751616
+3000          -0.985461727           ~198.677547    ~0.855396738          29.481272
+3600          -0.676183832           ~185.708309     0.792131725          41.333418
+4200          -0.082444359            260.983784    ~0.877497041          53.202469
+4800           0.546283254            315.351291    ~0.977260486          65.017853
+5400           0.944840876            319.540469    ~0.985567172          76.566789
+6000           0.945052503           ~319.793673    ~0.985402266           85.69138
 ```
 
 `orbit.sunward` is 1 on the side of the Sun and -1 behind the Earth. The station is below the place that the satellite passes after 16 minutes, so the recorder is almost empty at 1200 s.
@@ -442,21 +451,21 @@ Twelve hours, with a line for each hour (the comment at the start of `satellite.
 ```
 time [s]    wing.temperature [K]  bus.temperature [K]  pack.temperature [K]   battery.level  station.data [MB]
 0                            300                  288                   288     ~0.74074074                  0
-3600                 ~186.123378          ~282.423216           ~287.604689    ~0.796117162          30.715509
-7200                  318.706486          ~288.273503           ~287.840701    ~0.984016589         141.692882
-10800                ~318.569517           286.367054           ~287.035968    ~0.984428468         145.184648
-14400                ~199.106085          ~273.212645            285.411397    ~0.975249568         258.570289
-18000                ~319.612181          ~272.493124           ~282.650895    ~0.985539693         350.941683
-21600                 299.798809           262.589636           ~281.698158     ~0.99731351         372.929698
-25200                ~227.036117          ~267.451491            282.371777    ~0.983286369         486.297089
-28800                ~319.741594          ~284.316698           ~284.113564    ~0.984970502         490.364642
-32400                 194.378565          ~282.015147            286.104071    ~0.786170874         600.777742
-36000                ~303.500891          ~316.729482            296.873117      0.98106655         604.951159
-39600                ~319.722638          ~309.108589           ~296.711565    ~0.985769868          606.27922
-43200                ~191.930592          ~286.664559            301.307151    ~0.829405095         609.812285
+3600                   ~185.7089          ~282.404484            287.605258      ~0.7921317          30.666612
+7200                 ~319.820657           288.300073           ~287.843432    ~0.984305129         141.659734
+10800                ~318.713788          ~286.395591           ~287.038225    ~0.984325672         145.138577
+14400                ~198.444239          ~273.244015           ~285.426487    ~0.974203467          258.52102
+18000                ~319.639611          ~272.531804           ~282.663149     ~0.98569578         349.745789
+21600                ~301.982932          ~262.710434           ~281.707401    ~0.997322345         372.878535
+25200                ~225.353468          ~267.568912             282.39247    ~0.982013982         486.245284
+28800                ~319.750755           284.389412           ~284.132963    ~0.984978981         490.306031
+32400                ~181.630636          ~281.786332            286.106698    ~0.759162647         600.724663
+36000                ~312.997451           318.708704            297.099051    ~0.983719873         604.456611
+39600                ~319.759271           309.384669             ~296.9299    ~0.985740274         605.750615
+43200                ~191.459055          ~286.712022           ~301.547447    ~0.825567421         609.040808
 ```
 
-From 3 h to 7 h the computer is in a mode with little power. The body falls to 263 K, and the heater keeps the pack near 282 K. At 9 h a tear in the shield lets more sunlight in. The body goes above 310 K with open louvers, and the radio sends almost nothing. The station gets 9 MB in three hours. Before, it got 115 MB in each turn.
+From 3 h to 7 h the computer is in a mode with little power. The body falls to 263 K, and the heater keeps the pack near 282 K. At 9 h a tear in the shield lets more sunlight in. The body goes above 310 K with open louvers, and the radio sends almost nothing. The station gets 8 MB in three hours. Before, it got 115 MB in each turn.
 
 ## tribe.quad and tribe.sh: hunters and gatherers, with storms
 
@@ -498,10 +507,10 @@ The run is 150 years, with a line for each five years. A storm of four days come
 Each point has the way that the examples use now.
 
 - **No random number in source.** The script `tribe.sh` draws the storms. The runtime has a generator for kernels (ADR 0002), and source cannot reach it.
-- **No switch in a law.** A law has no `if`, and source cannot state a phenomenon that exists only while a condition holds. So a thermostat, the louvers and the shadow of the Earth are soft switches: a quotient that goes from 0 to 1, such as `x / (x + 1)`. The type `#Switch` in `satellite.quad` is one.
+- **A switch that pushes back needs a soft form.** A law in an `if` block holds while a condition is true (ADR 0031), and the shadow of the Earth in `satellite.quad` is one. But a thermostat with one limit warms its part back over the limit, and then it switches again at each step. The run stops with the message "the condition ... of an `if` block changes at almost each step". So the thermostat, the louvers, the full battery and the hot radio are still soft switches. A soft switch is a quotient that goes from 0 to 1, such as `x / (x + 1)`. The type `#Switch` in `satellite.quad` is one. Two limits need memory, and source has none yet (`quad-50j`). Source also cannot state a phenomenon that exists only while a condition holds (`quad-ijx.7`).
 - **No functions.** A law has `+ - * /` only. A power is a product of the same value, and the law of Arrhenius is a fifth power. No law has a square root, a sine or a largest value.
 - **No clock.** A law cannot read the time. The place of the satellite is two stocks that turn around each other.
 - **Two phenomena cannot each connect to the other.** The message is "instance band refers to itself". In `tribe.quad` the camp connects to the tribe, and the deaths in a storm are an interaction of the camp.
 - **A port cannot show a field with a default.** The message is "adds a constraint to it". In `tribe.quad` the instance gives `storm: 0`.
 - **A field cannot share a value that is behind a connection.** `louver: #Switch & { in: .part.temperature }` is an error. The field has the mark `@derived`, and a law gives it the value: `.louver.in == .part.temperature`.
-- **A world with many laws is slow.** The satellite has about 650 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 18 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.
+- **A world with many laws is slow.** The satellite has about 650 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 20 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.

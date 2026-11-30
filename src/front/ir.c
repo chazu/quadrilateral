@@ -102,6 +102,8 @@ char *qi_text(const QIr *ir)
             if (pr->model != QI_NONE)
                 qf_buf_printf(&b, ", in the model %s.%s", ir->phens[pr->mphen].name, ir->phens[pr->mphen].models[pr->model]);
             if (pr->oneway) qf_buf_puts(&b, ", one way");     /* it computes the left side only (ADR 0025) */
+            /* a law of an `if` block: it works while its condition is true (ADR 0031) */
+            if (pr->guard) qf_buf_printf(&b, ", while %s", cell_path(ir, pr->guard - 1));
             if (pr->op >= QI_IN_RANGE) {
                 /* a truth value (ADR 0022) */
                 qf_buf_printf(&b, ": %s <=> ", cell_path(ir, pr->cell[0]));

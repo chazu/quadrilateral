@@ -16,6 +16,8 @@ A change that is only faster must give no difference. A change of a result needs
 
 The runner knows the standard kernels of `kernels/` (ADR 0029). The cases with `-heat` in their names, and `heat-rooms`, have library types that name a kernel operation. `QUAD_LAWS=1` in the environment runs each such law with no kernel, and `QUAD_CHECK=1` compares each kernel operation with its law. With `QUAD_LAWS=1` these cases give the same lines.
 
+The case `block-down` has a law in an `if` block (ADR 0031), and the satellite has one also. Content with a block always has the group step, so the two files have the same line for these two cases.
+
 Five cases have a stock below zero by design: their stocks have a sign (`dhd-charge`, `dhd-osc`, `dhd-minus1`, `dhd-sc18`, and the place in the orbit of `satellite`).
 
 A run takes about 40 s.

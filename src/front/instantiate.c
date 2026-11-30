@@ -129,8 +129,21 @@ static QkKernel *rate_kernel(const QIr *ir, const QiKernelUse *ku)
     return k;
 }
 
-/* Adds the propagator of the IR to a network. set: cell[0] is a set cell. */
-QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QStatus *q)
+static QnStatus add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QStatus *q);
+
+/* Adds the propagator of the IR to a network. set: cell[0] is a set cell.
+ * guard: the cell of the condition of its `if` block (ADR 0031), or
+ * QN_NO_GUARD. */
+QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QnCell guard, QStatus *q)
+{
+    QnStatus s = qn_set_guard(net, guard);
+    if (s) return s;
+    s = add_prop(net, p, set, z, x, y, q);
+    qn_set_guard(net, QN_NO_GUARD);
+    return s;
+}
+
+static QnStatus add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QStatus *q)
 {
     if (p->oneway) {
         /* it computes z only (ADR 0025): never a relation, and never a contradiction */
@@ -165,10 +178,21 @@ QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWor
     return qi_instantiate_group(ir, seed, opt, false, out, error);
 }
 
+bool qi_has_blocks(const QIr *ir)
+{
+    for (uint32_t i = 0; i < ir->nprops; i++)
+        if (ir->props[i].guard) return true;
+    return false;
+}
+
 QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error)
 {
     *out = NULL;
     if (error) *error = NULL;
+    /* A law of an `if` block changes a rate at a jump. The group step finds the time of the jump: it reads the
+     * laws over the path of a step. The kernel native.rate sees the jump only after its step. So content with
+     * a block always has the group step (ADR 0031). */
+    group = group || qi_has_blocks(ir);
     QWorld *w = qw_new(seed, ir->tick_scale);
     if (!w) return stop(NULL, error, QW_ENOMEM, "no memory for a world");
     QwStatus s = QW_OK;
@@ -242,8 +266,10 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         QStatus q = Q_OK;
         /* a propagator of a model runs only while the model is active */
         if (p->model != QI_NONE && (s = qw_model_begin(w, phens[p->mphen], ir->phens[p->mphen].models[p->model]))) break;
-        QnStatus n = qi_add_prop(net, p, ir->cells[p->cell[0]].domain == QI_SET, z, x, y, &q);
+        QnStatus n = qi_add_prop(net, p, ir->cells[p->cell[0]].domain == QI_SET, z, x, y,
+                                 p->guard ? cells[p->guard - 1] : QN_NO_GUARD, &q);
         if (p->model != QI_NONE) qw_model_end(w);
+        if (n == QN_OK && p->guard && (s = qw_block_condition(w, cells[p->guard - 1]))) break;
         if (n != QN_OK) {
             Buf b = { 0 };
             qf_buf_printf(&b, "the law %s: %s: %s%s%s", p->name, p->law, qn_status_str(n),

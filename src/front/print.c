@@ -206,6 +206,15 @@ void qf_print(Buf *b, const X *x)
         break;
     }
     case X_ARITH: case X_CMP: case X_LOGIC:
+        if (x_guarded(x)) {
+            /* a law of an `if` block (ADR 0031) */
+            qf_buf_puts(b, "if ");
+            qf_print(b, x->u.ar.a);
+            qf_buf_puts(b, " { ");
+            qf_print(b, x->u.ar.b);
+            qf_buf_puts(b, " }");
+            break;
+        }
         operand(b, x->u.ar.a);
         qf_buf_printf(b, " %s ", op_text(x));
         operand(b, x->u.ar.b);

@@ -229,3 +229,42 @@ A ring has library rooms, library walls, and one wall of an author. The plant ha
 - **`native.conduction` is still there**, and `examples/thermal.quad` still names it. The change of the examples and of the tests to `library/heat.quad` is the next step. It changes the expected values of each test with a wall.
 - **The dependencies in `quad ir`** do not list an operation.
 - **The gains.** The compiler makes the gains from the law, as before. No measurement asked for a change.
+
+### ADR 0031: a law in an `if` block, 2026-11-29
+
+The code is on the branch `implicit-lab`. It has decision 1 of ADR 0031. The notes of the build are in the ADR.
+
+**The time of a flip**
+
+A pot cools at 20 W above 283 K and at 5 W below (`tests/regress/in/blocks/two-speeds.quad`). The exact value after 2 h is 281.15 K.
+
+| Step method | End value | Steps |
+|---|---|---|
+| The group step | 281.15 K | 58 |
+| The rate kernel | 279.96 K | 40 |
+
+The rate kernel sees the flip after its step, 600 s late. The group step reads the laws over the path of a step. A path that crosses the limit has no value for the rate, so the step ends at the limit. Content with a block now always has the group step.
+
+**A condition that does not settle**
+
+A heater with one limit, in a pot that loses heat to cold air. At the limit the heater switches at each step.
+
+- The rate kernel holds the limit with steps of 4 microseconds: 212000 steps for the first 5 s after the limit.
+- The group step did not pass the limit in 60 s of computer time.
+- With the watch of the world, the run stops in 0.14 s with a message.
+
+**The satellite, one orbit, with the shadow as two blocks**
+
+| | Steps | Propagator runs | Time |
+|---|---|---|---|
+| The old law of the shadow, rate kernel | 31472 | | 2.6 s |
+| The old law of the shadow, group step | 8634 | 52.9 million | 3.3 s |
+| Two blocks, group step | 6949 | 41.7 million | 2.6 s |
+
+The blocks replace three laws. The wing is 3.7 K colder at its lowest point (182.9 K, before 186.6 K), because the edge of the shadow is now sharp. The body differs by 0.08 K at most. Twelve hours need 20 s. Before, they needed 18 s with the rate kernel.
+
+**Not measured**
+
+- The cost of flows without a gain. A flow that follows a law of a block is watched.
+- A block in a model, and a block with a law that reads through a port of an active model.
+

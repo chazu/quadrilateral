@@ -181,6 +181,17 @@ void     qn_set_group(QNet *net, QnGroup g);   /* the group of new propagators *
 QnStatus qn_group_enable(QNet *net, QnGroup g, bool enabled);
 bool     qn_group_enabled(const QNet *net, QnGroup g);
 
+/* --- guards (ADR 0031) -------------------------------------------------------- */
+
+/* A propagator with a guard runs only while its guard is true. The guard is
+ * a boolean set cell. While the guard is false or unknown, the propagator
+ * does nothing. The guard decides the propagator, and the propagator never
+ * narrows the guard. This is monotonic: in an epoch a guard can become true,
+ * and it cannot stop to be true. New propagators get the current guard.
+ * QN_NO_GUARD: new propagators have no guard. */
+#define QN_NO_GUARD UINT32_MAX
+QnStatus qn_set_guard(QNet *net, QnCell guard);
+
 /* --- inside an epoch (monotonic) ------------------------------------------ */
 
 size_t       qn_ncells(const QNet *net);

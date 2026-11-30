@@ -63,6 +63,9 @@ cases() {
     run "predators"   $E/predators.quad --until 1261440000 --every 315360000 --show lowland.animals,foxes.animals --set valley.rain=0.4@473040000 --set valley.rain=1@536112000 --set trapper.effort=0.1@788400000
     run "reactor"     library/heat.quad $E/reactor.quad --until 21600 --every 5400 --show vessel.temperature,product.gas --set heater.power=40000@0 --set heater.power=0@2100 --set pump.conductance=85@2100 --set n2valve.setting=0.01@2100 --set h2valve.setting=0.00216@2100 --set pump.conductance=5@10800 --set n2valve.setting=0@12000 --set h2valve.setting=0@12000 --set pump.conductance=85@14400 --set n2valve.setting=0.01@15600 --set h2valve.setting=0.00216@15600
     run "satellite"   library/heat.quad $E/satellite.quad --until 5700 --every 1900 --show bus.temperature,battery.level,station.data
+    # a law in an `if` block (ADR 0031): the pot cools at 20 W above 283 K and at 5 W below. The exact end is 281.15 K.
+    # Content with a block always has the group step, so the two modes give the same line. The satellite has a block also
+    run "block-down"  library/heat.quad $I/blocks/two-speeds.quad --until 7200 --every 3600 --show pot.temperature,pot.power
     run "tribe"       $E/tribe.quad --until 4730400000 --every 1576800000 --show band.people,camp.huts --set sky.storm=0.9@1728000000 --set sky.storm=0@1728259200
     # leaks to zero, bands, and other inputs of the checks of 2026-11-26
     for f in sat18 sat-16 lin18 m4 m5 mix18; do

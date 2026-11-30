@@ -1133,6 +1133,7 @@ typedef struct {
     const char     *name;        /* its path: roomA.storage */
     Loc             loc;
     uint32_t        own;         /* the model that states the law, or QI_NONE */
+    uint32_t        guard;       /* 1 + the cell of the condition of the `if` block of the law (ADR 0031), or 0 */
 } Law;
 
 static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t mphen);
@@ -1326,7 +1327,7 @@ static void emit(Law *l, QiOp op, uint32_t z, uint32_t a, uint32_t b)
 {
     Elab *e = l->e;
     QiProp p = { l->phen, l->own == QI_NONE ? QI_NONE : l->phen, l->own, op, { z, a, b }, keep(e, l->name), keep(e, l->law),
-                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0 };
+                 l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0, l->guard };
     VEC_PUSH(e->props, p);
 }
 
@@ -1362,7 +1363,7 @@ static uint32_t mirror(Law *l, uint32_t cell, const uint32_t *mcells, uint32_t m
             return QI_NONE;
         }
         QiProp p = { l->phen, mphen, m, QI_EQUAL, { z, mcells[m], QI_NONE }, keep(e, l->name), keep(e, l->law),
-                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0 };
+                     l->loc.file ? keep(e, l->loc.file) : NULL, l->loc.line, l->loc.col, { 0, 0 }, 0, false, 0, l->guard };
         VEC_PUSH(e->props, p);
     }
     return z;
@@ -1453,14 +1454,29 @@ static void lower(Elab *e, uint32_t phen, const QfRecUse *use, uint32_t own)
     if (rel.len && use->rec->path.n) qf_buf_putc(&rel, '.');
     rel_text(e, &rel, use->rec->path.v, use->rec->path.n);
     qf_buf_printf(&nb, "%s%s%s", e->phens.v[phen].name, rel.len ? "." : "", rel.s ? rel.s : "");
-    Law l = { e, phen, use, text, nb.s, x->loc, own };
+    Law l = { e, phen, use, text, nb.s, x->loc, own, 0 };
     /* one law that two declarations state is one law */
     Buf key = { 0 };
     qf_buf_printf(&key, "%s\n%s", nb.s, text);
     uint64_t done = (uint64_t) (uintptr_t) qf_sym(e->f, key.s);
     qf_buf_free(&key);
-    if (!u64map_get(&e->lawsdone, done, NULL)) {
-        u64map_put(&e->lawsdone, done, 1);
+    bool lowered = !u64map_get(&e->lawsdone, done, NULL);
+    if (lowered) u64map_put(&e->lawsdone, done, 1);
+    if (lowered && x_guarded(x)) {
+        /* A law of an `if` block (ADR 0031). The condition is a cell with the type bool, as the condition of a
+         * map is (ADR 0022 section 3). Each propagator of the law gets that cell as its guard. The propagators
+         * of the condition have no guard. */
+        const uint32_t cond = truth(&l, x->u.ar.a, QI_NONE);
+        if (cond == QI_NONE) lowered = false;
+        else if (!is_truth(e, cond)) {
+            err(e, l.loc, "the condition of the `if` block of %s is %s, which does not have the type bool", nb.s,
+                e->cells.v[cond].path);
+            lowered = false;
+        }
+        l.guard = cond + 1;
+        x = x->u.ar.b;
+    }
+    if (lowered) {
         if (x->k == X_CMP && x->u.ar.op == 'e') {
             const X *lhs = x->u.ar.a, *rhs = x->u.ar.b;
             if (lhs->k != X_TAG && rhs->k == X_TAG) { const X *t = lhs; lhs = rhs; rhs = t; }
@@ -2558,7 +2574,7 @@ static bool when_cell(Elab *e, uint32_t phen, const char *name, const QfRecUse *
         return false;
     }
     uint32_t z = derived_set(e, path, phen, QI_NONE, use_bool(e), ATOM_BOTH, false);
-    Law l = { e, phen, use, text, path, loc, QI_NONE };
+    Law l = { e, phen, use, text, path, loc, QI_NONE, 0 };
     if (truth(&l, x, z) != QI_NONE && f->nerrors == errors) {
         out->path = keep(e, path + strlen(in->name) + 1);
         out->cell = z;
@@ -3120,6 +3136,12 @@ typedef struct {
 
 static bool gain_op(QiOp op) { return op == QI_EQUAL || op == QI_SUM || op == QI_DIFFERENCE || op == QI_PRODUCT || op == QI_QUOTIENT; }
 
+/* A propagator that the pass can follow. A law of an `if` block works only
+ * while its condition is true (ADR 0031), so no one direction of it holds
+ * for a run. The pass does not follow it. A cell that only such laws compute
+ * is then stuck, and a flow whose walk meets it is watched. */
+static bool gain_follow(const QiProp *p) { return gain_op(p->op) && !p->guard; }
+
 /* Which cell each propagator computes. A stock, a field with a value, a
  * number of a law and a cell that a kernel writes are given. A propagator of
  * + - * / or of an equation with one cell that is not given computes that
@@ -3330,12 +3352,12 @@ static void gain_rank(GPass *g)
     uint32_t *use0 = qf_xcalloc(g->n + 2, sizeof *use0), *fill = qf_xcalloc(g->n + 1, sizeof *fill);
     uint32_t *open = qf_xcalloc(np + 1, sizeof *open);
     for (size_t i = 0; i < np; i++)
-        for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++)
+        for (int k = 0; k < 3 && gain_follow(&e->props.v[i]); k++)
             if (e->props.v[i].cell[k] != QI_NONE && e->props.v[i].cell[k] < g->n) use0[e->props.v[i].cell[k] + 1]++;
     for (uint32_t c = 0; c < g->n; c++) use0[c + 1] += use0[c];
     uint32_t *uses = qf_xcalloc(use0[g->n] + 1, sizeof *uses);
     for (size_t i = 0; i < np; i++)
-        for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++) {
+        for (int k = 0; k < 3 && gain_follow(&e->props.v[i]); k++) {
             uint32_t c = e->props.v[i].cell[k];
             if (c == QI_NONE || c >= g->n) continue;
             uses[use0[c] + fill[c]++] = (uint32_t) i;
@@ -3350,7 +3372,7 @@ static void gain_rank(GPass *g)
     uint32_t next = 0;
     uint64_t pass = 0;
     for (size_t i = 0; i < np; i++)
-        if (gain_op(e->props.v[i].op) && open[i] == 1) heap_push(&ready, (uint64_t) i);
+        if (gain_follow(&e->props.v[i]) && open[i] == 1) heap_push(&ready, (uint64_t) i);
     for (bool again = true; again;) {
         while (ready.n) {
             uint64_t key = heap_pop(&ready);
@@ -3373,7 +3395,7 @@ static void gain_rank(GPass *g)
         pass++;
         for (size_t i = 0; i < np; i++) {
             const QiProp *p = &e->props.v[i];
-            if (!gain_op(p->op)) continue;
+            if (!gain_follow(p)) continue;
             for (int k = 0; k < 3; k++) {
                 uint32_t c = p->cell[k];
                 if (c == QI_NONE || have[c] || use0[c + 1] - use0[c] != 1 || g->fixed[c]) continue;
@@ -3742,7 +3764,7 @@ static uint32_t model_copy(Law *law, uint32_t far, uint32_t mphen, uint32_t mode
     if (zero == QI_NONE) return QI_NONE;
     for (uint32_t m = 0; m < nmodels(e, mphen); m++) {
         QiProp p = { law->phen, mphen, m, QI_EQUAL, { z, m == model ? far : zero, QI_NONE }, keep(e, law->name), keep(e, law->law),
-                     law->loc.file ? keep(e, law->loc.file) : NULL, law->loc.line, law->loc.col, { 0, 0 }, 0, true, 0 };
+                     law->loc.file ? keep(e, law->loc.file) : NULL, law->loc.line, law->loc.col, { 0, 0 }, 0, true, 0, 0 };
         VEC_PUSH(e->props, p);
     }
     return z;
@@ -4079,7 +4101,7 @@ static void gains(Elab *e)
                 if (jend >= 0) qf_buf_printf(&text, "the gain of %s and %s", stated, e->cells.v[sj->cells.v[0]].path);
                 else qf_buf_printf(&text, "the gain of %s at %s for %s", stated, e->cells.v[ends[0] != QI_NONE ? ends[0] : ends[1]].path,
                                    e->cells.v[sj->cells.v[0]].path);
-                Law law = { e, phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), model };
+                Law law = { e, phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), model, 0 };
                 qf_buf_free(&name);
                 qf_buf_free(&text);
                 Gain gj = { e, law, phen, model, sj->cells.v, (uint32_t) sj->cells.n, sj->units, seen->v[j].size, n, g.comp, g.known,
@@ -4109,7 +4131,7 @@ static void gains(Elab *e)
                     else qf_buf_printf(&gtext, "the gain of %s at %s for %s", stated, e->cells.v[ends[i]].path,
                                        e->cells.v[sj->cells.v[0]].path);
                     Sym path = qf_sym(e->f, gname.s);
-                    Law glaw = { e, phen, NULL, keep(e, gtext.s), keep(e, gname.s), inst_loc(ii), model };
+                    Law glaw = { e, phen, NULL, keep(e, gtext.s), keep(e, gname.s), inst_loc(ii), model, 0 };
                     qf_buf_free(&gname);
                     qf_buf_free(&gtext);
                     Gain gi = { e, glaw, phen, model, si->cells.v, (uint32_t) si->cells.n, si->units, seen->v[at].size, n, g.comp,
@@ -4369,7 +4391,7 @@ static void gains(Elab *e)
                         qf_buf_printf(&name, "%s.gain.%s", stated, sink ? "sink" : "source");
                         qf_buf_printf(&text, "the %s %s%s, for the loop of %s", ratio != QI_NONE ? "flow of the rate" : "rate",
                                       e->cells.v[far].path, reads == 2 ? " while its model is active" : "", e->cells.v[at].path);
-                        Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                        Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model, 0 };
                         qf_buf_free(&name);
                         qf_buf_free(&text);
                         const uint32_t cell = flow_cell(&law, far, ratio, reads == 2 ? &e->kernels.v[from] : NULL, &copies);
@@ -4399,7 +4421,7 @@ static void gains(Elab *e)
                             qf_buf_printf(&text, "the %s %s, for the loop of %s", pass == 2 ? "tolerance" : pass ? "rate" : "gain",
                                           e->cells.v[far].path,
                                           e->cells.v[at].path);
-                            Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                            Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model, 0 };
                             qf_buf_free(&name);
                             qf_buf_free(&text);
                             QType qt = e->ctypes.v[far];
@@ -4443,7 +4465,7 @@ static void gains(Elab *e)
                     Buf name = { 0 }, text = { 0 };
                     qf_buf_printf(&name, "%s.size.%s", stated, sink ? "sink" : "source");
                     qf_buf_printf(&text, "the size rule of the stock %s", e->cells.v[cell].path);
-                    Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model };
+                    Law law = { e, ku->phen, NULL, keep(e, text.s), keep(e, name.s), inst_loc(ii), ku->model, 0 };
                     qf_buf_free(&name);
                     qf_buf_free(&text);
                     if (level == QI_NONE && stocks.v[s].cells.n == 1) level = gain_copy(&law, cell, &copies);
@@ -4609,7 +4631,8 @@ static QNet *law_net(Elab *e, const QInterval *values, QnCell *id, uint32_t *whi
         which[added++] = (uint32_t) i;
         QnCell z = id[p->cell[0]], x = id[p->cell[1]], y = p->cell[2] == QI_NONE ? 0 : id[p->cell[2]];
         QStatus q = Q_OK;
-        ok = qi_add_prop(net, p, e->cells.v[p->cell[0]].domain == QI_SET, z, x, y, &q) == QN_OK;
+        ok = qi_add_prop(net, p, e->cells.v[p->cell[0]].domain == QI_SET, z, x, y, p->guard ? id[p->guard - 1] : QN_NO_GUARD,
+                         &q) == QN_OK;
     }
     if (ok) return net;
     qn_free(net);
@@ -4773,6 +4796,7 @@ static int cmp_prop(const void *a, const void *b)
         if (x->cell[i] != y->cell[i]) return x->cell[i] < y->cell[i] ? -1 : 1;
     if (x->mphen != y->mphen) return x->mphen < y->mphen ? -1 : 1;
     if (x->model != y->model) return x->model < y->model ? -1 : 1;
+    if (x->guard != y->guard) return x->guard < y->guard ? -1 : 1;
     if (x->oneway != y->oneway) return x->oneway ? 1 : -1;
     return 0;
 }
@@ -4880,6 +4904,10 @@ static void cover(Elab *e, QIr *ir)
             for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1] && !why.len; i++)
                 if (puse[i] == ui + 1 && ir->props[i].model != QI_NONE)
                     qf_buf_printf(&why, "the law %s reads through a port of an active model", ir->props[i].name);
+            /* an operation computes its law at each read, and a law of an `if` block holds only for a time */
+            for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1] && !why.len; i++)
+                if (puse[i] == ui + 1 && ir->props[i].guard)
+                    qf_buf_printf(&why, "the law %s is in an `if` block", ir->props[i].name);
             /* an inner value of a law is a cell of the phenomenon of the law, and so is each law that reads it */
             for (uint32_t i = pfirst[u->phen]; i < pfirst[u->phen + 1] && !why.len; i++)
                 for (int k = 0; k < 3 && RUNS(i) && !why.len; k++)
@@ -4956,8 +4984,10 @@ static QIr *finish(Elab *e)
     ir->ncells = ncells;
 #define REMAP(c) do { if ((c) != QI_NONE) (c) = newix[c]; } while (0)
     for (size_t i = 0; i < e->aliases.n; i++) REMAP(e->aliases.v[i].cell);
-    for (size_t i = 0; i < e->props.n; i++)
+    for (size_t i = 0; i < e->props.n; i++) {
         for (int k = 0; k < 3; k++) REMAP(e->props.v[i].cell[k]);
+        if (e->props.v[i].guard) e->props.v[i].guard = newix[e->props.v[i].guard - 1] + 1;
+    }
     for (size_t i = 0; i < e->maps.n; i++) {
         for (uint32_t s = 0; s < e->maps.v[i].nbinds; s++) REMAP(e->maps.v[i].binds[s].cell);
         REMAP(e->maps.v[i].when.cell);

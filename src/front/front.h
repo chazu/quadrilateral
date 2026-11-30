@@ -133,7 +133,8 @@ struct X {
         struct { X *a, *b; } bin;                         /* AND, OR */
         X *sub;                                           /* DEFAULT, NOT */
         struct { X *a, *b; int op; } ar;                  /* ARITH: '+' '-' '*' '/'. CMP: 'e' 'n' '<' 'l' '>' 'g'.
-                                                             LOGIC: '&' '|'. */
+                                                             LOGIC: '&' '|'. LOGIC '?': the law b of an `if`
+                                                             block with the condition a (ADR 0031). */
         struct { Sym pat; bool neg; } rx;                 /* REGEX: =~ or !~ a pattern, as a canonical string */
         struct { int n; const char **lits; X **parts; } in;  /* INTERP: lits[0] part[0] lits[1] ... lits[n] */
         struct LetBind *let;                              /* LET: a use of a let's name, until the parser replaces it */
@@ -146,6 +147,10 @@ struct X {
 /* Instead of a field, a comprehension whose fields go here: no label, and the
  * comprehension for a value. */
 static inline X *field_comp(const XField *f) { return !f->label && !f->dlabel && f->value && f->value->k == X_COMP ? f->value : NULL; }
+
+/* A law of an `if` block whose condition reads a field (ADR 0031): the law
+ * holds while the condition is true. The expansion makes it. */
+static inline bool x_guarded(const X *x) { return x->k == X_LOGIC && x->u.ar.op == '?'; }
 
 enum { L_DEF, L_ATOM, L_INST, L_KIND };   /* #Type: ..., "atom": ..., instance: ..., %kind: ... */
 
@@ -712,7 +717,7 @@ const QkOperation *qi_find_operation(const QiOptions *opt, const char *name, con
 QkKernel *qi_room_kernel(const char *name, unsigned n);
 /* Adds the propagator of the IR to a network. set: cell[0] is a set cell.
  * z, x, y: the cells of the network for cell[0], cell[1] and cell[2]. */
-QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QStatus *q);
+QnStatus qi_add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell x, QnCell y, QnCell guard, QStatus *q);
 
 QfNode  *type_expansion(QfOp *c, uint32_t t);            /* NULL while t is being expanded */
 QfNode  *type_instance(QfOp *c, uint32_t t, QfStore *a); /* a copy, or a lazy node */
