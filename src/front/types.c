@@ -536,6 +536,9 @@ static void scan_expr(Front *c, X *x, bool typebody)
     case X_NOT:
         scan_expr(c, x->u.sub, typebody);
         break;
+    case X_CALL:
+        for (int i = 0; i < x->u.call.n; i++) scan_expr(c, x->u.call.args[i], typebody);
+        break;
     default:
         break;
     }

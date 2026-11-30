@@ -39,18 +39,16 @@
 }
 
 // A valve between two tanks. The operator gives the flow. The valve gives
-// less when the tank before it is almost empty, so the gas does not go
-// below zero.
+// no more than the part 1/drain of the gas of the tank in each second, so
+// the gas does not go below zero.
 #Valve: #Phenomenon & {
     from:    #GasPort
     to:      #GasPort
     setting: *0kg/s | %flow           // an input: the flow that the operator asks for
-    reserve: %mass                    // with this much gas, the valve gives half of the setting
-    level:   %ratio
+    drain:   %time
     flow:    %mass / %time
 
-    fill:     .level == .from.gas / .reserve
-    throttle: .flow == .setting * .level / (.level + 1)
+    throttle: .flow == math.Min(.setting, .from.gas / .drain)
     move:     #Interaction & { source: .from.gas, sink: .to.gas, rate: .flow }
 }
 
@@ -73,7 +71,7 @@
     ammonia:  %mass
     n2:       %amount                 // the moles of nitrogen
     h2:       %amount                 // the moles of hydrogen, as sets of three
-    pairs:    %amount                 // the moles that can react: near the scarcer of the two
+    pairs:    %amount                 // the moles that can react: the scarcer of the two
     ideal:    %temperature            // the temperature of the catalyst for which `contact` holds
     hot:      %ratio                  // the temperature, as a multiple of `ideal`
     active:   %ratio                  // how fast the catalyst is: 1 at `ideal`
@@ -84,11 +82,9 @@
 
     count_n: .n2 == .nitrogen / 0.028014kg/mol
     count_h: .h2 == .hydrogen / 0.006048kg/mol
-    // the product over the sum is near the smaller of the two. The 1 mol
-    // keeps the quotient defined in an empty vessel.
-    scarce:  .pairs == .n2 * .h2 / (.n2 + .h2 + 1mol)
+    scarce:  .pairs == math.Min(.n2, .h2)
     warmth:  .hot == .vessel.temperature / .ideal
-    // the language has no power and no exp. This product is the fifth power
+    // the language has no power and no exponential. This product is the fifth power
     speed:   .active == (.hot * .hot) * (.hot * .hot) * .hot
     pace:    .making == .active * .pairs / .contact
     output:  .thermal == .making * .enthalpy
@@ -143,8 +139,8 @@ nitrogen: #Tank & { gas: 500kg }
 hydrogen: #Tank & { gas: 110kg }
 product:  #Tank & { gas: 0kg }
 
-n2valve: #Valve & { from: nitrogen.pipe, to: reactor.n2in, reserve: 1kg }
-h2valve: #Valve & { from: hydrogen.pipe, to: reactor.h2in, reserve: 1kg }
+n2valve: #Valve & { from: nitrogen.pipe, to: reactor.n2in, drain: 60s }
+h2valve: #Valve & { from: hydrogen.pipe, to: reactor.h2in, drain: 60s }
 
 reactor: #Reactor & { vessel: vessel.side, nitrogen: 0kg, hydrogen: 0kg, ammonia: 0kg,
                       ideal: 700K, contact: 60s, enthalpy: 92.2kJ/mol }

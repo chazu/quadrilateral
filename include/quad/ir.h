@@ -116,6 +116,8 @@ typedef struct {
 
 typedef enum {
     QI_EQUAL, QI_SUM, QI_DIFFERENCE, QI_PRODUCT, QI_QUOTIENT, QI_LESS_EQUAL, QI_LESS,
+    /* a function of `math` on fields (ADR 0031 section 2): cell[0] is the smallest or the largest of the two */
+    QI_MIN, QI_MAX,
     /* truth values (ADR 0022): cell[0] is a cell with the type bool */
     QI_IN_RANGE,             /* cell[0] <=> cell[1] is in `range`, in quanta of cell[1] */
     QI_IN_SET,               /* cell[0] <=> the set cell cell[1] is in the atoms `mask` */
@@ -395,10 +397,13 @@ QwStatus qi_instantiate(const QIr *ir, uint64_t seed, const QiOptions *opt, QWor
 /* qi_instantiate, and with `group` the world steps each flow of an
  * interaction with a rate as one group (qw_group, a prototype of ADR 0009
  * section 9): no kernel native.rate is attached.
- * Content with a law in an `if` block always has the group step (ADR 0031):
- * qi_has_blocks says if the IR has such a law. */
+ * Content with a law in an `if` block, or with math.Min, math.Max,
+ * math.Clamp or math.Abs on fields, always has the group step (ADR 0031):
+ * qi_needs_group says if the IR is such content, and qi_has_blocks says if
+ * it has a law in a block. */
 #define QI_HAS_GROUP 1
 bool     qi_has_blocks(const QIr *ir);
+bool     qi_needs_group(const QIr *ir);
 QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error);
 
 /* Switches the phenomenon `phen` of a world from the IR to `model`, at the

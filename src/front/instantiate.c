@@ -164,6 +164,8 @@ static QnStatus add_prop(QNet *net, const QiProp *p, bool set, QnCell z, QnCell 
     case QI_QUOTIENT:   return qn_quotient(net, z, x, y, q);
     case QI_LESS_EQUAL: return qn_less_equal(net, z, x, false, q);
     case QI_LESS:       return qn_less_equal(net, z, x, true, q);
+    case QI_MIN:        return qn_min(net, z, x, y, q);
+    case QI_MAX:        return qn_max(net, z, x, y, q);
     case QI_IN_RANGE:   return qn_reify_in(net, z, x, p->range);
     case QI_IN_SET:     return qn_reify_set(net, z, x, p->mask);
     case QI_AND:        return qn_and(net, z, x, y);
@@ -185,14 +187,22 @@ bool qi_has_blocks(const QIr *ir)
     return false;
 }
 
+bool qi_needs_group(const QIr *ir)
+{
+    for (uint32_t i = 0; i < ir->nprops; i++)
+        if (ir->props[i].guard || ir->props[i].op == QI_MIN || ir->props[i].op == QI_MAX) return true;
+    return false;
+}
+
 QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt, bool group, QWorld **out, char **error)
 {
     *out = NULL;
     if (error) *error = NULL;
-    /* A law of an `if` block changes a rate at a jump. The group step finds the time of the jump: it reads the
-     * laws over the path of a step. The kernel native.rate sees the jump only after its step. So content with
-     * a block always has the group step (ADR 0031). */
-    group = group || qi_has_blocks(ir);
+    /* A law of an `if` block changes a rate at a jump, and the smallest or the largest of two values changes
+     * the slope of a rate at a point. The group step finds the time of each: it reads the laws over the path
+     * of a step. The kernel native.rate sees a jump only after its step, and it has no gain for a function of
+     * `math`. So content with a block or with such a function always has the group step (ADR 0031). */
+    group = group || qi_needs_group(ir);
     QWorld *w = qw_new(seed, ir->tick_scale);
     if (!w) return stop(NULL, error, QW_ENOMEM, "no memory for a world");
     QwStatus s = QW_OK;

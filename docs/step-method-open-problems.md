@@ -268,3 +268,33 @@ The blocks replace three laws. The wing is 3.7 K colder at its lowest point (182
 - The cost of flows without a gain. A flow that follows a law of a block is watched.
 - A block in a model, and a block with a law that reads through a port of an active model.
 
+### ADR 0031: the functions of `math` on fields, 2026-11-29
+
+The code has `math.Min`, `math.Max`, `math.Clamp` and `math.Abs` on fields. The notes of the build are in the ADR.
+
+**A valve with `math.Min`**
+
+A tank of 1 m^3 behind a valve. The valve gives 0.001 m^3/s, and no more than 1/100 of the water in each second.
+
+| Step method | The lowest value of the water |
+|---|---|
+| The group step | 0 m^3 or above |
+| The rate kernel | -0.0207 m^3 |
+
+The rate kernel has no gain for the flow, because the gain pass has no rule for the smallest of two values. Content with such a function now always has the group step.
+
+**A heater with a band**
+
+The heater of the section before, with `math.Clamp` between 281 K and 285 K in the place of one limit. The pot settles at 283.888888 K with the group step. The exact value is 283.888... K. With the rate kernel it moves between 283.84 K and 283.91 K.
+
+**The satellite and the reactor**
+
+| | Propagators | Steps | Propagator runs | Time |
+|---|---|---|---|---|
+| The satellite, one orbit, soft switches | 627 | 6949 | 41.7 million | 2.6 s |
+| The satellite, one orbit, bands | 304 | 6861 | 23.0 million | 1.5 s |
+| The satellite, 12 h, soft switches | 627 | | | 20 s |
+| The satellite, 12 h, bands | 304 | | | 12 s |
+
+The reactor with `math.Min` needs 16526 steps for 6 h. Before, it needed 12157 steps with the rate kernel and 18715 with the group step. The run needs 0.07 s.
+

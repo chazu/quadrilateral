@@ -152,6 +152,14 @@ static inline X *field_comp(const XField *f) { return !f->label && !f->dlabel &&
  * holds while the condition is true. The expansion makes it. */
 static inline bool x_guarded(const X *x) { return x->k == X_LOGIC && x->u.ar.op == '?'; }
 
+/* A function of `math` that a law can use on fields (ADR 0031 section 2).
+ * With a field as an argument, the expansion keeps the call, and the
+ * elaborator makes propagators for it. */
+static inline bool x_field_fn(const char *name)
+{
+    return !strcmp(name, "math.Min") || !strcmp(name, "math.Max") || !strcmp(name, "math.Clamp") || !strcmp(name, "math.Abs");
+}
+
 enum { L_DEF, L_ATOM, L_INST, L_KIND };   /* #Type: ..., "atom": ..., instance: ..., %kind: ... */
 
 typedef struct {

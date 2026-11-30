@@ -430,3 +430,224 @@ void test_block_operation(void)
     qw_free(w);
     qi_free(ir);
 }
+
+/* --- ADR 0031 section 2: the functions of `math` on fields ----------------------------------- */
+
+static QDecIv dpoint(int64_t v) { return qd_point(qd_make(v, 0, 0)); }
+
+/* The network: the smallest and the largest of two values, in each direction. */
+void test_math_network(void)
+{
+    QStatus why = Q_OK;
+    QNet *net = qn_new();
+    QnCell x = num(net, iv(3, 8)), y = num(net, iv(5, 6)), z = num(net, iv(Q_NINF, Q_INF)), w = num(net, iv(Q_NINF, Q_INF));
+    CHECK(qn_min(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_max(net, w, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    /* a range for each: the smallest bounds and the largest bounds */
+    CHECK_I64(qn_get(net, z).lo, 3);
+    CHECK_I64(qn_get(net, z).hi, 6);
+    CHECK_I64(qn_get(net, w).lo, 5);
+    CHECK_I64(qn_get(net, w).hi, 8);
+    qn_free(net);
+
+    /* the result narrows the arguments: none is below the smallest */
+    net = qn_new();
+    x = num(net, iv(0, 10));
+    y = num(net, iv(0, 10));
+    z = num(net, iv(4, 5));
+    CHECK(qn_min(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_I64(qn_get(net, x).lo, 4);
+    CHECK_I64(qn_get(net, y).lo, 4);
+    CHECK_I64(qn_get(net, x).hi, 10);
+    qn_free(net);
+
+    /* if one argument cannot be the result, the other is the result */
+    net = qn_new();
+    x = num(net, iv(0, 10));
+    y = num(net, iv(8, 9));
+    z = num(net, iv(4, 5));
+    CHECK(qn_min(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_I64(qn_get(net, x).lo, 4);
+    CHECK_I64(qn_get(net, x).hi, 5);
+    qn_free(net);
+    net = qn_new();
+    x = num(net, iv(0, 10));
+    y = num(net, iv(1, 2));
+    z = num(net, iv(4, 5));
+    CHECK(qn_max(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_I64(qn_get(net, x).lo, 4);
+    CHECK_I64(qn_get(net, x).hi, 5);
+    qn_free(net);
+
+    /* a result that no argument can give is a contradiction */
+    net = qn_new();
+    x = num(net, iv(1, 2));
+    y = num(net, iv(1, 2));
+    z = num(net, iv(4, 5));
+    CHECK(qn_min(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_CONTRADICTION);
+    qn_free(net);
+
+    /* a cell with a coarse scale gets its bound rounded outward: the smallest of 2.5 and 7 in whole units */
+    net = qn_new();
+    QType tenth = qtype_make(0, qdim_none(), -1), unit = qtype_make(0, qdim_none(), 0);
+    CHECK(qn_cell(net, &tenth, iv(25, 25), &x) == QN_OK);
+    CHECK(qn_cell(net, &unit, iv(7, 7), &y) == QN_OK);
+    CHECK(qn_cell(net, &unit, iv(Q_NINF, Q_INF), &z) == QN_OK);
+    CHECK(qn_min(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK_I64(qn_get(net, z).lo, 2);
+    CHECK_I64(qn_get(net, z).hi, 3);
+    qn_free(net);
+
+    /* a floating cell gets the exact value */
+    net = qn_new();
+    CHECK(qn_cell(net, &tenth, iv(25, 25), &x) == QN_OK);
+    CHECK(qn_cell(net, &unit, iv(7, 7), &y) == QN_OK);
+    CHECK(qn_float_cell(net, &unit, &z) == QN_OK);
+    CHECK(qn_max(net, z, x, y, &why) == QN_OK);
+    CHECK(qn_propagate(net) == QN_OK);
+    CHECK(qd_iv_eq(qn_get_dec(net, z), dpoint(7)));
+    qn_free(net);
+
+    /* two dimensions are an error, and a set cell is an error */
+    net = qn_new();
+    QDim length = qdim_none();
+    length.exp[Q_BASE_LENGTH] = 1;
+    QType metre = qtype_make(0, length, 0);
+    CHECK(qn_cell(net, &metre, iv(1, 1), &x) == QN_OK);
+    y = num(net, iv(1, 1));
+    z = num(net, iv(Q_NINF, Q_INF));
+    CHECK(qn_min(net, z, x, y, &why) == QN_ETYPE);
+    QnCell b = 0;
+    CHECK(qn_set_cell(net, 1, 2, B_BOTH, &b) == QN_OK);
+    CHECK(qn_max(net, z, y, b, &why) == QN_EDOMAIN);
+    qn_free(net);
+}
+
+#define TANK(laws)                                                                      \
+    "%volume: { dimension: \"m^3\", scale: -9, conserved: true }\n"                     \
+    "#Tank: #Phenomenon & {\n"                                                          \
+    "    water:   %volume\n"                                                            \
+    "    setting: %volume / %time\n"                                                    \
+    "    drain:   %time\n"                                                              \
+    "    flow:    %volume / %time\n"                                                    \
+    laws                                                                                \
+    "    out: #Interaction & { source: .water, rate: .flow, conserved: false }\n"       \
+    "}\n"
+
+/* ADR 0031 acceptance test 6, in source: a valve gives its setting, and no more than the tank can give. */
+void test_math_source(void)
+{
+    QIr *ir = compile(TANK("    throttle: .flow == math.Min(.setting, .water / .drain)\n")
+                      "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n");
+    if (!ir) return;
+    char *text = qi_text(ir);
+    HAS(text, ": tank.flow = min(tank.setting, tank.throttle.1)");
+    free(text);
+    /* content with such a function has the group step */
+    CHECK(qi_needs_group(ir) && !qi_has_blocks(ir));
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, 0));
+        CHECK_I64(qw_get(w, "tank.flow").lo, 1000000000000);             /* the setting: 0.001 m^3/s, with 15 decimals */
+        OK(qw_run(w, 900 * SEC));
+        CHECK_I64(qw_get(w, "tank.water").lo, 100000000);                /* 0.1 m^3: the two are equal here */
+        OK(qw_run(w, 1800 * SEC));
+        /* from 900 s the tank gives 1/100 of its water in each second: 0.1 m^3 * exp(-9) is 12341 quanta. Each step
+         * has a tolerance of 1 %, so the run has some more */
+        const int64_t left = qw_get(w, "tank.water").lo;
+        CHECK(left > 12000 && left < 13500);
+        CHECK(qw_get(w, "tank.flow").lo >= 0);
+    }
+    qw_free(w);
+    qi_free(ir);
+
+    /* math.Max with three values and a number, math.Abs, and math.Clamp */
+    ir = compile(TANK("    most:   %volume / %time\n"
+                      "    apart:  %volume / %time\n"
+                      "    held:   %volume / %time\n"
+                      "    throttle: .flow == .setting\n"
+                      "    top:    .most == math.Max(.flow, 0.0001m^3/s, .setting * 4)\n"
+                      "    gap:    .apart == math.Abs(.flow - .most)\n"
+                      "    band:   .held == math.Clamp(.most, 0.002m^3/s, 0.003m^3/s)\n")
+                 "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n");
+    if (ir) {
+        w = build(ir);
+        if (w) {
+            OK(qw_run(w, 0));
+            /* a field with a dimension and no kind has 3 decimals here */
+            CHECK_I64(qw_get(w, "tank.most").lo, 4);
+            CHECK_I64(qw_get(w, "tank.most").hi, 4);
+            CHECK_I64(qw_get(w, "tank.apart").lo, 3);
+            CHECK_I64(qw_get(w, "tank.held").lo, 3);
+            CHECK_I64(qw_get(w, "tank.held").hi, 3);
+        }
+        qw_free(w);
+    }
+    qi_free(ir);
+
+    /* a function in the condition of a block */
+    ir = compile(TANK("    if math.Min(.water, 0.5m^3) >= 0.5m^3 { full: .flow == .setting }\n"
+                      "    if math.Min(.water, 0.5m^3) < 0.5m^3  { half: .flow == .setting / 2 }\n")
+                 "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n");
+    if (ir) {
+        w = build(ir);
+        if (w) {
+            OK(qw_run(w, 600 * SEC));
+            CHECK_I64(qw_get(w, "tank.flow").lo, 500000000000);
+            CHECK_I64(qw_get(w, "tank.water").lo, 450000000);            /* 500 s at 0.001, and 100 s at 0.0005 */
+        }
+        qw_free(w);
+    }
+    qi_free(ir);
+
+    /* with numbers only, a function gives a number when content loads, as before */
+    ir = compile(TANK("    throttle: .flow == math.Min(0.001m^3/s, 0.002m^3/s)\n")
+                 "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n");
+    if (ir) CHECK(!qi_needs_group(ir));
+    qi_free(ir);
+
+    /* the errors: two dimensions, and a wrong count of values */
+    HAS(compile_error(TANK("    throttle: .flow == math.Min(.setting, .water)\n")
+                      "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n"),
+        "does not fit the kinds of its quantities");
+    HAS(compile_error(TANK("    throttle: .flow == math.Clamp(.setting, 0m^3/s)\n")
+                      "tank: #Tank & { water: 1m^3, setting: 0.001m^3/s, drain: 100s }\n"),
+        "math.Clamp takes three values: math.Clamp(value, lowest, highest)");
+}
+
+/* A heater with a band has no jump: full power below 281 K, none above 285 K. The pot settles where the
+ * heater gives what the wall loses: 2 W/K * (T - 270 K) = 100 W * (285 K - T) / 4 K, so T = 283.888... K. */
+void test_math_band(void)
+{
+    QIr *ir = compile("#Heater: #Phenomenon & {\n"
+                      "    part:  #ThermalPort\n"
+                      "    full:  %energy / %time\n"
+                      "    low:   %temperature\n"
+                      "    high:  %temperature\n"
+                      "    drawn: %energy / %time\n"
+                      "    feed:  .drawn == .full * math.Clamp((.high - .part.temperature) / (.high - .low), 0, 1)\n"
+                      "    use: #Interaction & { sink: .part.energy, rate: .drawn, conserved: false }\n"
+                      "}\n"
+                      "pot:    #HeatStore & { temperature: 290K, capacity: 10kJ/K }\n"
+                      "air:    #HeatStore & { temperature: 270K, capacity: 10TJ/K }\n"
+                      "wall:   #Conduction & { hot: pot.side, cold: air.side, conductance: 2W/K }\n"
+                      "heater: #Heater & { part: pot.side, full: 100W, low: 281K, high: 285K }\n");
+    if (!ir) return;
+    QWorld *w = build(ir);
+    if (w) {
+        OK(qw_run(w, 0));
+        CHECK_I64(qw_get(w, "heater.drawn").hi, 0);
+        OK(qw_run(w, 12 * 3600 * SEC));
+        const QInterval e = qw_get(w, "pot.energy");                     /* in mJ: 2838888.9 J */
+        CHECK(e.lo > 2838880000 && e.hi < 2838900000);
+    }
+    qw_free(w);
+    qi_free(ir);
+}
+

@@ -181,6 +181,16 @@ void     qn_set_group(QNet *net, QnGroup g);   /* the group of new propagators *
 QnStatus qn_group_enable(QNet *net, QnGroup g, bool enabled);
 bool     qn_group_enabled(const QNet *net, QnGroup g);
 
+/* --- the smallest and the largest of two values (ADR 0031 section 2) ---------- */
+
+/* z = min(x, y) and z = max(x, y), for three quantities of one dimension.
+ * Each computes with numbers of 18 digits, and a fixed cell gets its bound
+ * rounded outward. Each works in each direction: z is between the smallest
+ * and the largest bounds of x and y, x and y are not below z (min) or not
+ * above z (max), and if one of the two cannot be z, the other is z. */
+QnStatus qn_min(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why);
+QnStatus qn_max(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why);
+
 /* --- guards (ADR 0031) -------------------------------------------------------- */
 
 /* A propagator with a guard runs only while its guard is true. The guard is

@@ -362,13 +362,19 @@ All masses are in one conserved kind. Each flow of the reaction goes from a gas 
 }
 ```
 
-The scarcer gas sets the pace, and a hotter catalyst is faster:
+The scarcer gas sets the pace, and a hotter catalyst is faster. `math.Min` gives the smaller of two values:
 
 ```
-scarce: .pairs == .n2 * .h2 / (.n2 + .h2 + 1mol)
+scarce: .pairs == math.Min(.n2, .h2)
 warmth: .hot == .vessel.temperature / .ideal
 speed:  .active == (.hot * .hot) * (.hot * .hot) * .hot
 pace:   .making == .active * .pairs / .contact
+```
+
+A valve gives the flow that the operator asks for, but no more than the tank has:
+
+```
+throttle: .flow == math.Min(.setting, .from.gas / .drain)
 ```
 
 The operator runs the plant with `--set`. The comment at the start of `reactor.quad` has the full command.
@@ -377,17 +383,17 @@ The operator runs the plant with `--set`. The comment at the start of `reactor.q
 time [s]    vessel.temperature [K]  coolant.temperature [K]  reactor.ammonia [kg]  product.gas [kg]
 0                              300                      300                     0                 0
 1800                   ~652.030411                     ~300                     0                 0
-3600                   ~688.200154              ~335.920596           1.457822197      15.076942749
-5400                   ~694.772726              ~337.773163             1.4534776      36.915490515
-7200                   ~697.514541              ~338.128026           1.450476964      58.693499079
-9000                   ~698.531525              ~338.258881           1.448687314      80.436724664
-10800                  ~698.813401              ~338.300068           1.447359702     102.157021391
-12600                  ~864.307801              ~304.376921           0.012401707     119.217758964
-14400                  ~815.893203              ~303.306484           0.000000003     119.230160668
-16200                  ~602.069256              ~329.874573           1.236780158     122.701835043
-18000                  ~660.931453              ~333.586442           1.487348555     145.026329252
-19800                  ~682.893221              ~336.368246           1.455261237     167.037018937
-21600                  ~691.488704              ~337.438466           1.446911499     188.794928688
+3600                   ~695.789357              ~336.715006           1.460412153      16.025357135
+5400                   ~699.134883              ~338.250112           1.459957607      37.929996596
+7200                   ~700.784301              ~338.461078           1.459471893      59.825371736
+9000                   ~701.537937              ~338.551137           1.459252317      81.715640497
+10800                  ~701.881891              ~338.592154           1.459153197     103.603609435
+12600                  ~863.095935              ~304.379564           0.011728774     120.361584569
+14400                  ~814.785298              ~303.299694           0.000000003      120.37331334
+16200                  ~615.367997              ~330.425643           1.441908928     124.796364141
+18000                  ~664.671385              ~334.134209           1.475366504     147.124453181
+19800                  ~685.331758              ~336.611177           1.464822313     169.161935207
+21600                  ~694.532374              ~337.714495           1.461432623     191.105537469
 ```
 
 A heater warms the vessel for 35 minutes. Then the valves open and the pump of the jacket starts. The heat of the reaction keeps the vessel near 700 K, and the plant makes 44 kg of ammonia in each hour. At 3 hours the pump fails, and the vessel goes above 860 K. The operator closes the valves at 200 minutes. At 4 hours the pump works again, and at 260 minutes the valves open again.
@@ -410,7 +416,21 @@ if .sunward >= .edge { light: .sun == 1 }
 if .sunward < .edge  { dark:  .sun == 0 }
 ```
 
-The run finds the time at which the satellite passes the edge of the shadow, and the power of the wing changes at that time. Content with a block always runs with the group step (`--group`), because that step method reads the laws over the path of a step.
+The run finds the time at which the satellite passes the edge of the shadow, and the power of the wing changes at that time.
+
+The thermostat of the heater is a band. `math.Clamp` keeps a value between two limits:
+
+```
+#Band: {
+    in:   %temperature @derived
+    from: %temperature
+    to:   %temperature
+    out:  %ratio
+    span: .out == math.Clamp((.in - .from) / (.to - .from), 0, 1)
+}
+```
+
+The heater gives its full power below 272 K and none above 284 K. Between the two, the power falls on a straight line. Content with a block or with such a function always runs with the group step (`--group`). That step method reads the laws over the path of a step.
 
 The power that a surface radiates grows with the fourth power of its temperature:
 
@@ -432,40 +452,40 @@ $ build/quad run library/heat.quad examples/satellite.quad --until 100min --ever
       --show orbit.sunward,wing.temperature,battery.level,radio.stored
 time [s]     orbit.sunward  wing.temperature [K]   battery.level  radio.stored [MB]
 0                        1                   300     ~0.74074074                  0
-600            0.788983507            ~318.57787    ~0.902918879           3.767151
-1200            0.24538818           ~319.743929    ~0.976138465           0.404763
-1800          -0.401487242           ~312.624682    ~0.982872617           6.677236
-2400          -0.878545464           ~225.709387    ~0.918918987          17.751616
-3000          -0.985461727           ~198.677547    ~0.855396738          29.481272
-3600          -0.676183832           ~185.708309     0.792131725          41.333418
-4200          -0.082444359            260.983784    ~0.877497041          53.202469
-4800           0.546283254            315.351291    ~0.977260486          65.017853
-5400           0.944840876            319.540469    ~0.985567172          76.566789
-6000           0.945052503           ~319.793673    ~0.985402266           85.69138
+600              0.7889742           ~318.575217    ~0.903178955           3.764593
+1200           0.245387156           ~319.740217     0.976325125           0.404584
+1800          -0.401486772            ~312.62059      ~0.9829771           6.675915
+2400          -0.878447539           ~225.730082    ~0.919320612          17.750803
+3000          -0.985402676           ~198.686266    ~0.856116534          29.480394
+3600          -0.676162662             185.72343    ~0.793212184          41.332503
+4200          -0.082442923            ~261.00652    ~0.878742023          53.201519
+4800           0.546278291           ~315.360832    ~0.977706437          65.016848
+5400           0.944838743           ~319.541892    ~0.985716162          76.565619
+6000           0.945053918           ~319.791107      ~0.9855297          85.689002
 ```
 
 `orbit.sunward` is 1 on the side of the Sun and -1 behind the Earth. The station is below the place that the satellite passes after 16 minutes, so the recorder is almost empty at 1200 s.
 
-Twelve hours, with a line for each hour (the comment at the start of `satellite.quad` has the command, and the run needs about 20 seconds):
+Twelve hours, with a line for each hour (the comment at the start of `satellite.quad` has the command, and the run needs about 12 seconds):
 
 ```
 time [s]    wing.temperature [K]  bus.temperature [K]  pack.temperature [K]   battery.level  station.data [MB]
 0                            300                  288                   288     ~0.74074074                  0
-3600                   ~185.7089          ~282.404484            287.605258      ~0.7921317          30.666612
-7200                 ~319.820657           288.300073           ~287.843432    ~0.984305129         141.659734
-10800                ~318.713788          ~286.395591           ~287.038225    ~0.984325672         145.138577
-14400                ~198.444239          ~273.244015           ~285.426487    ~0.974203467          258.52102
-18000                ~319.639611          ~272.531804           ~282.663149     ~0.98569578         349.745789
-21600                ~301.982932          ~262.710434           ~281.707401    ~0.997322345         372.878535
-25200                ~225.353468          ~267.568912             282.39247    ~0.982013982         486.245284
-28800                ~319.750755           284.389412           ~284.132963    ~0.984978981         490.306031
-32400                ~181.630636          ~281.786332            286.106698    ~0.759162647         600.724663
-36000                ~312.997451           318.708704            297.099051    ~0.983719873         604.456611
-39600                ~319.759271           309.384669             ~296.9299    ~0.985740274         605.750615
-43200                ~191.459055          ~286.712022           ~301.547447    ~0.825567421         609.040808
+3600                   185.72365           283.020549           ~287.020839    ~0.793212244            30.6674
+7200                 ~319.817091          ~287.950254            286.826906    ~0.984423227         141.660793
+10800                ~318.718304          ~286.570385            285.897724    ~0.984551998         145.140654
+14400                 198.471471           ~274.08322           ~284.058605    ~0.975923481         258.521749
+18000                ~319.643479           ~272.88628           ~282.746159    ~0.985687521         349.823764
+21600                 301.987949          ~262.896613            ~282.03082    ~0.997261539         372.882272
+25200                ~225.369638           ~267.69897           ~282.597514    ~0.982171477         486.249813
+28800                ~319.754883           284.872322           ~283.745011    ~0.985266378         490.313804
+32400                 181.639402          ~282.450738            284.464973     ~0.76206643         600.727668
+36000                ~313.041457          ~318.594491            ~295.86313    ~0.983751014         601.335914
+39600                ~319.757269          ~309.214288           ~296.176389    ~0.985740739         602.640454
+43200                ~191.457647           286.499344             301.07656    ~0.825597896         603.398464
 ```
 
-From 3 h to 7 h the computer is in a mode with little power. The body falls to 263 K, and the heater keeps the pack near 282 K. At 9 h a tear in the shield lets more sunlight in. The body goes above 310 K with open louvers, and the radio sends almost nothing. The station gets 8 MB in three hours. Before, it got 115 MB in each turn.
+From 3 h to 7 h the computer is in a mode with little power. The body falls to 263 K, and the heater keeps the pack near 282 K. At 9 h a tear in the shield lets more sunlight in. The body goes above 310 K with open louvers, and the radio sends almost nothing. The station gets 3 MB in three hours. Before, it got 115 MB in each turn.
 
 ## tribe.quad and tribe.sh: hunters and gatherers, with storms
 
@@ -507,10 +527,10 @@ The run is 150 years, with a line for each five years. A storm of four days come
 Each point has the way that the examples use now.
 
 - **No random number in source.** The script `tribe.sh` draws the storms. The runtime has a generator for kernels (ADR 0002), and source cannot reach it.
-- **A switch that pushes back needs a soft form.** A law in an `if` block holds while a condition is true (ADR 0031), and the shadow of the Earth in `satellite.quad` is one. But a thermostat with one limit warms its part back over the limit, and then it switches again at each step. The run stops with the message "the condition ... of an `if` block changes at almost each step". So the thermostat, the louvers, the full battery and the hot radio are still soft switches. A soft switch is a quotient that goes from 0 to 1, such as `x / (x + 1)`. The type `#Switch` in `satellite.quad` is one. Two limits need memory, and source has none yet (`quad-50j`). Source also cannot state a phenomenon that exists only while a condition holds (`quad-ijx.7`).
-- **No functions.** A law has `+ - * /` only. A power is a product of the same value, and the law of Arrhenius is a fifth power. No law has a square root, a sine or a largest value.
+- **A switch that moves its own value needs a band.** A law in an `if` block holds while a condition is true (ADR 0031), and the shadow of the Earth in `satellite.quad` is one. But a thermostat with one limit warms its part back over the limit, and then it switches again at each step. The run stops with the message "the condition ... of an `if` block changes at almost each step". So the thermostat, the louvers, the cold battery and the hot radio are bands. `math.Clamp` gives a value that goes from 0 to 1 on a straight line between two temperatures. The type `#Band` in `satellite.quad` is one. A switch with two limits needs memory, and source has none yet (`quad-50j`). Source also cannot state a phenomenon that exists only while a condition holds (`quad-ijx.7`).
+- **Few functions.** A law has `+ - * /`, and `math.Min`, `math.Max`, `math.Clamp` and `math.Abs` (ADR 0031). A power is a product of the same value, and the law of Arrhenius is a fifth power. No law has a square root, an exponential or a sine.
 - **No clock.** A law cannot read the time. The place of the satellite is two stocks that turn around each other.
 - **Two phenomena cannot each connect to the other.** The message is "instance band refers to itself". In `tribe.quad` the camp connects to the tribe, and the deaths in a storm are an interaction of the camp.
 - **A port cannot show a field with a default.** The message is "adds a constraint to it". In `tribe.quad` the instance gives `storm: 0`.
-- **A field cannot share a value that is behind a connection.** `louver: #Switch & { in: .part.temperature }` is an error. The field has the mark `@derived`, and a law gives it the value: `.louver.in == .part.temperature`.
-- **A world with many laws is slow.** The satellite has about 650 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 20 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.
+- **A field cannot share a value that is behind a connection.** `louver: #Band & { in: .part.temperature }` is an error. The field has the mark `@derived`, and a law gives it the value: `.louver.in == .part.temperature`.
+- **A world with many laws is slow.** The satellite has about 300 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 12 seconds. With soft switches in the place of `math.Clamp`, it had about 650, and it needed 18 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.

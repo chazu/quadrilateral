@@ -644,6 +644,9 @@ static void x_tags(const X *x, SymVec *out)
     case X_NOT:
         x_tags(x->u.sub, out);
         break;
+    case X_CALL:
+        for (int i = 0; i < x->u.call.n; i++) x_tags(x->u.call.args[i], out);
+        break;
     default:
         break;
     }
@@ -697,6 +700,12 @@ static bool check_expr(Build *b, const X *x, const X *parent)
         build_error(b, x->loc, "the atom %s can stand in an expression only in a comparison with == or !=", x->u.name);
         return false;
     case X_CALL:
+        /* a function of `math` on fields: the elaborator gives it propagators (ADR 0031 section 2) */
+        if (x_field_fn(x->u.call.name)) {
+            for (int i = 0; i < x->u.call.n; i++)
+                if (!check_expr(b, x->u.call.args[i], x)) return false;
+            return true;
+        }
         build_error(b, x->loc, "the function '%s' was not expanded", x->u.call.name);
         return false;
     default:
@@ -1605,6 +1614,9 @@ static void check_stage(Front *c, const X *x)
         break;
     case X_NOT: case X_DEFAULT:
         check_stage(c, x->u.sub);
+        break;
+    case X_CALL:
+        for (int i = 0; i < x->u.call.n; i++) check_stage(c, x->u.call.args[i]);
         break;
     case X_BOUND:
         check_stage(c, x->u.bound.of);

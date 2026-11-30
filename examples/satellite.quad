@@ -6,7 +6,7 @@
 //       --set shell.absorb=0.6@9h \
 //       --show orbit.sun,wing.temperature,bus.temperature,pack.temperature,battery.level,heater.drawn,shell.emit,station.data
 //
-// The run needs about 20 seconds.
+// The run needs about 12 seconds.
 //
 // The satellite goes around the Earth in 95 minutes. For 36 minutes of each
 // turn the Earth hides the Sun. The solar wing is hot in the light and very
@@ -26,10 +26,12 @@
 // the radio is slower.
 //
 // The shadow of the Earth is an `if` block (ADR 0031): the Sun is there, or
-// it is not. The language has no clock and no power function. So the place
-// in the orbit is two stocks that turn around each other. Each other switch
-// pushes its own value back over its limit, as a thermostat does. Such a
-// rule is a soft switch here: a quotient that goes from 0 to 1.
+// it is not. Each other switch moves its own value back over its limit, as
+// a thermostat does. Such a rule is a band with `math.Clamp`: it goes from 0
+// to 1 on a straight line between two temperatures.
+//
+// The language has no clock and no power function. So the place in the
+// orbit is two stocks that turn around each other.
 
 %axis:  { dimension: "1", scale: -9, conserved: true }
 %data:  { base: "MB", scale: -6, conserved: true }
@@ -37,23 +39,15 @@
 %area:  { dimension: "m^2", scale: -6 }
 %flux:  { dimension: "W/m^2", scale: -3 }
 
-// A soft switch on a temperature: `out` is 0 far below `at`, 1/2 at `at`,
-// and 1 far above. It goes from 0.1 to 0.9 in about 3 % of `at`: 10 K at
-// 290 K. The user of a switch gives `in` with a law, such as
-// `.louver.in == .part.temperature`.
-#Switch: {
-    in:  %temperature @derived
-    at:  %temperature
-    q:   %ratio
-    q4:  %ratio
-    q16: %ratio
-    q64: %ratio
-    out: %ratio
-    compare: .q == .in / .at
-    fourth:  .q4 == (.q * .q) * (.q * .q)
-    more:    .q16 == (.q4 * .q4) * (.q4 * .q4)
-    most:    .q64 == (.q16 * .q16) * (.q16 * .q16)
-    decide:  .out == (.q64 * .q64) / (.q64 * .q64 + 1)
+// A band on a temperature: `out` is 0 below `from`, 1 above `to`, and a
+// straight line between the two. The user of a band gives `in` with a law,
+// such as `.louver.in == .part.temperature`.
+#Band: {
+    in:   %temperature @derived
+    from: %temperature
+    to:   %temperature
+    out:  %ratio
+    span: .out == math.Clamp((.in - .from) / (.to - .from), 0, 1)
 }
 
 // What the parts see of the orbit: how much of the Sun they see, and how
@@ -126,7 +120,7 @@
 #Shell: #Skin & {
     shut:   %ratio                    // the value of `emit` with closed louvers
     wide:   %ratio                    // the same with open louvers
-    louver: #Switch
+    louver: #Band
     sense:  .louver.in == .part.temperature
     vent:   .emit == .shut + (.wide - .shut) * .louver.out
 }
@@ -145,7 +139,7 @@
     low:    %ratio                    // at this level the battery gives half of the asked power
     taper:  %ratio                    // with this much room the battery takes half of a charge
     room:   %ratio
-    fit:    #Switch
+    fit:    #Band
     supply: %ratio
     accept: %ratio
 
@@ -187,12 +181,13 @@
 }
 
 // A heater with a thermostat: it asks for its full power when the part is
-// colder than `warm.at`, and for none when the part is warmer.
+// colder than `warm.from`, and for none when the part is warmer than
+// `warm.to`. Between the two, the power falls on a straight line.
 #Heater: #Phenomenon & {
     bus:   #PowerPort
     part:  #ThermalPort
     full:  %power
-    warm:  #Switch
+    warm:  #Band
     drawn: %power
     sense: .warm.in == .part.temperature
     feed:  .drawn == .full * (1 - .warm.out) * .bus.supply
@@ -222,7 +217,7 @@
     packet:  %data                    // with this much data the radio sends at half of its speed
     waiting: %ratio
     speed:   %data / %time            // the data in each second with a full link
-    hot:     #Switch
+    hot:     #Band
     sending: %data / %time
     power:   %power                   // the power of the transmitter at full speed
     drawn:   %power
@@ -264,17 +259,17 @@ hinge: #Path & { hot: wing.side, cold: bus.side, conductance: 0.2W/K }
 
 // The shell of the body has the shield and the louvers. The wing has none.
 shell: #Shell & { sky: orbit.sky, part: bus.side, sunlit: 0.6m^2, area: 1.2m^2, absorb: 8pct,
-                 shut: 35pct, wide: 85pct, louver: { at: 290K }, earth: 40W, flux: 1361W/m^2 }
+                 shut: 35pct, wide: 85pct, louver: { from: 284K, to: 296K }, earth: 40W, flux: 1361W/m^2 }
 cells: #Skin & { sky: orbit.sky, part: wing.side, sunlit: 1.5m^2, area: 3m^2, absorb: 70pct,
                  emit: 85pct, earth: 90W, flux: 1361W/m^2 }
 
-battery:  #Battery & { pack: pack.side, charge: 800kJ, full: 1080kJ, low: 5pct, taper: 5pct, fit: { at: 268K } }
+battery:  #Battery & { pack: pack.side, charge: 800kJ, full: 1080kJ, low: 5pct, taper: 5pct, fit: { from: 262K, to: 274K } }
 array:    #Array & { sky: orbit.sky, wing: wing.side, bus: battery.terminals, area: 1.5m^2, flux: 1361W/m^2,
                      rated: 28pct, droop: 40pct }
 computer: #Load & { bus: battery.terminals, part: bus.side, demand: 120W }
-heater:   #Heater & { bus: battery.terminals, part: pack.side, full: 60W, warm: { at: 278K } }
+heater:   #Heater & { bus: battery.terminals, part: pack.side, full: 60W, warm: { from: 272K, to: 284K } }
 
 radio:   #Radio & { sky: orbit.sky, bus: battery.terminals, part: bus.side, ground: station.dish,
-                    stored: 0MB, record: 0.02MB/s, packet: 5MB, speed: 0.4MB/s, hot: { at: 306K },
+                    stored: 0MB, record: 0.02MB/s, packet: 5MB, speed: 0.4MB/s, hot: { from: 300K, to: 312K },
                     power: 150W, beam: 25pct }
 station: #Station & { data: 0MB }

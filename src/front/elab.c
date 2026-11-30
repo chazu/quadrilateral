@@ -1206,7 +1206,8 @@ static bool fits(const QType *z, const QType *x, const QType *y, QiOp op, QStatu
     QConv k;
     switch (op) {
     case QI_EQUAL: case QI_LESS_EQUAL: case QI_LESS: return !(*why = qtype_sum(z, x, &t1));
-    case QI_SUM: return !(*why = qtype_sum(x, y, &t1)) && !(*why = qtype_sum(&t1, z, &t2));
+    /* the smallest and the largest of two values have the kinds of a sum */
+    case QI_SUM: case QI_MIN: case QI_MAX: return !(*why = qtype_sum(x, y, &t1)) && !(*why = qtype_sum(&t1, z, &t2));
     case QI_DIFFERENCE: return fits(x, z, y, QI_SUM, why);                 /* x = z + y */
     case QI_PRODUCT:
         return !(*why = qtype_mul_plan(x, y, z, &k)) && !(*why = qtype_div_plan(z, y, x, &k)) &&
@@ -1410,6 +1411,66 @@ static uint32_t lower_arith(Law *l, const X *x, uint32_t z)
     return z;
 }
 
+/* z = the smallest or the largest of a and b. z is the cell of the result, or
+ * QI_NONE: then a new inner value is the result. */
+static uint32_t lower_minmax(Law *l, QiOp op, uint32_t a, uint32_t b, uint32_t z)
+{
+    Elab *e = l->e;
+    QType ta = e->ctypes.v[a], tb = e->ctypes.v[b];
+    QStatus why = Q_OK;
+    if (z == QI_NONE) {
+        QType t;
+        why = inner_type(QI_SUM, ta, tb, &t);
+        if (why) { misfit(l, why, QI_NONE, a, b); return QI_NONE; }
+        z = inner_float(l, &t);
+        if (z == QI_NONE) return QI_NONE;
+    } else {
+        QType tz = e->ctypes.v[z];
+        if (!fits(&tz, &ta, &tb, op, &why)) { misfit(l, why, z, a, b); return QI_NONE; }
+    }
+    emit(l, op, z, a, b);
+    return z;
+}
+
+/* A function of `math` on fields (ADR 0031 section 2). Each argument is an
+ * expression of a law.
+ *   math.Min(a, b, ...) and math.Max(a, b, ...): one propagator for each pair.
+ *   math.Clamp(x, lowest, highest): the smallest of `highest` and the largest of x and `lowest`.
+ *   math.Abs(x): the largest of x and 0 - x. */
+static uint32_t lower_call(Law *l, const X *x, uint32_t z)
+{
+    Elab *e = l->e;
+    const char *fn = x->u.call.name;
+    const int n = x->u.call.n;
+    const bool min = !strcmp(fn, "math.Min"), max = !strcmp(fn, "math.Max"), clamp = !strcmp(fn, "math.Clamp");
+    if (!x_field_fn(fn) || n > 8) { unsupported(l); return QI_NONE; }
+    if ((min || max) ? n < 2 : n != (clamp ? 3 : 1)) {
+        err(e, x->loc, "the law %s: %s takes %s", l->law, fn,
+            min || max ? "two values or more" : clamp ? "three values: math.Clamp(value, lowest, highest)" : "one value");
+        return QI_NONE;
+    }
+    uint32_t c[8];
+    for (int i = 0; i < n; i++)
+        if ((c[i] = cell_of(l, x->u.call.args[i])) == QI_NONE) return QI_NONE;
+    if (min || max) {
+        uint32_t r = c[0];
+        for (int i = 1; i < n && r != QI_NONE; i++) r = lower_minmax(l, min ? QI_MIN : QI_MAX, r, c[i], i == n - 1 ? z : QI_NONE);
+        return r;
+    }
+    if (clamp) {
+        const uint32_t low = lower_minmax(l, QI_MAX, c[0], c[1], QI_NONE);
+        return low == QI_NONE ? QI_NONE : lower_minmax(l, QI_MIN, low, c[2], z);
+    }
+    /* math.Abs: the negative of the value is an inner value, as 0 - x in source is */
+    QType t;
+    QStatus why = inner_type(QI_SUM, e->ctypes.v[c[0]], e->ctypes.v[c[0]], &t);
+    if (why) { misfit(l, why, QI_NONE, c[0], c[0]); return QI_NONE; }
+    const uint32_t zero = inner(l, &t, qi_point(0)), neg = zero == QI_NONE ? QI_NONE : inner_float(l, &t);
+    if (neg == QI_NONE) return QI_NONE;
+    emit(l, QI_DIFFERENCE, neg, zero, c[0]);
+    return lower_minmax(l, QI_MAX, c[0], neg, z);
+}
+
 /* The cell that has the value of an expression: the cell of a reference, a
  * constant for a number, or an inner value for an operation. */
 static uint32_t cell_of(Law *l, const X *x)
@@ -1417,6 +1478,7 @@ static uint32_t cell_of(Law *l, const X *x)
     Elab *e = l->e;
     if (x->k == X_TAG) return operand(l, x);
     if (x->k == X_ARITH) return lower_arith(l, x, QI_NONE);
+    if (x->k == X_CALL) return lower_call(l, x, QI_NONE);
     if (x->k == X_NUM) {
         /* a number is exact with its own scale: 273.15K is 27315 with the scale -2 */
         QDim dim;
@@ -1513,6 +1575,10 @@ static void lower(Elab *e, uint32_t phen, const QfRecUse *use, uint32_t own)
                 /* a reference and one operation: the operation writes the cell of the reference */
                 uint32_t z = operand(&l, lhs);
                 if (z != QI_NONE) lower_arith(&l, rhs, z);
+            } else if (lhs->k == X_TAG && rhs->k == X_CALL) {
+                /* a reference and one function: the function writes the cell of the reference */
+                uint32_t z = operand(&l, lhs);
+                if (z != QI_NONE) lower_call(&l, rhs, z);
             } else {
                 uint32_t a = cell_of(&l, lhs), b = a == QI_NONE ? QI_NONE : cell_of(&l, rhs);
                 if (b != QI_NONE) {
@@ -3409,8 +3475,10 @@ static void gain_rank(GPass *g)
             }
         }
     }
+    /* The pass has no rule for the change of the smallest or the largest of two values (ADR 0031 section 2).
+     * So it does not follow such a propagator, and a cell that it can compute is stuck. */
     for (size_t i = 0; i < np; i++)
-        for (int k = 0; k < 3 && gain_op(e->props.v[i].op); k++)
+        for (int k = 0; k < 3 && (gain_op(e->props.v[i].op) || e->props.v[i].op == QI_MIN || e->props.v[i].op == QI_MAX); k++)
             if (e->props.v[i].cell[k] != QI_NONE && !have[e->props.v[i].cell[k]]) g->stuck[e->props.v[i].cell[k]] = 1;
     gain_bounds(g);
     VEC_FREE(ready);

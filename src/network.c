@@ -26,7 +26,7 @@ const char *qn_status_str(QnStatus s)
 #define NO_PROP UINT32_MAX
 
 typedef enum { P_SUM, P_PRODUCT, P_EQUAL, P_CUSTOM, P_SETEQ, P_ELEMENT, P_REIFY, P_LE, P_REIFYSET, P_AND, P_OR, P_NOT,
-               P_COMPUTE, P_TABLE } PKind;
+               P_COMPUTE, P_TABLE, P_MINMAX } PKind;
 
 typedef struct {
     PKind  kind;
@@ -41,7 +41,7 @@ typedef struct {
                              element: net->tables[first .. first + n) */
     QInterval range;      /* reify */
     uint64_t  atoms;      /* reify of a set */
-    bool   strict;        /* less-or-equal: a < b */
+    bool   strict;        /* less-or-equal: a < b. P_MINMAX: the largest of the two, and not the smallest */
     QnArith arith;        /* compute: the operation */
     uint8_t told;         /* bit k: the propagator narrowed its cell k, in the last epoch in which it ran */
     bool   flt;           /* a cell is floating: the propagator computes with numbers of 18 digits (ADR 0028) */
@@ -295,7 +295,7 @@ static size_t prop_cells(const QNet *net, const Prop *p, const QnCell **out)
     }
     *out = p->c;
     switch (p->kind) {
-    case P_SUM: case P_PRODUCT: case P_AND: case P_OR: case P_COMPUTE: return 3;
+    case P_SUM: case P_PRODUCT: case P_AND: case P_OR: case P_COMPUTE: case P_MINMAX: return 3;
     default: return 2;
     }
 }
@@ -975,6 +975,31 @@ static void run_float(QNet *net, const Prop *p)
     }
 }
 
+/* z = min(x, y), or with p->strict z = max(x, y). The largest of two values is the negative of the smallest
+ * of their negatives, so one rule serves the two. A bound of 18 digits has an exact negative. */
+static void run_minmax(QNet *net, const Prop *p)
+{
+    const bool max = p->strict;
+    QDecIv v[3];
+    for (int i = 0; i < 3; i++) {
+        v[i] = dec_of(net, p->c[i]);
+        if (max) v[i] = qd_neg(v[i]);
+    }
+    #define TELL(i, iv) do { QDecIv t_ = (iv); if (tell_dec(net, p->c[i], max ? qd_neg(t_) : t_) != QN_OK) return; } while (0)
+    const QDecIv x = v[1], y = v[2];
+    /* z is between the smallest of the lower bounds and the smallest of the upper bounds */
+    QDecIv z = { qd_cmp(x.lo, y.lo) <= 0 ? x.lo : y.lo, qd_cmp(x.hi, y.hi) <= 0 ? x.hi : y.hi };
+    TELL(0, z);
+    if (!qd_meet(v[0], z, &z)) return;
+    /* x and y are not below z */
+    TELL(1, ((QDecIv) { z.lo, qd_inf() }));
+    TELL(2, ((QDecIv) { z.lo, qd_inf() }));
+    /* if y is above each value of z, then x is z, and the same for x */
+    if (qd_cmp(y.lo, z.hi) > 0) TELL(1, ((QDecIv) { qd_ninf(), z.hi }));
+    if (qd_cmp(x.lo, z.hi) > 0) TELL(2, ((QDecIv) { qd_ninf(), z.hi }));
+    #undef TELL
+}
+
 static void run(QNet *net, const Prop *p)
 {
     /* a guard that is false or unknown: the propagator does nothing (ADR 0031) */
@@ -998,6 +1023,7 @@ static void run(QNet *net, const Prop *p)
     case P_OR:      run_and(net, p, true); break;
     case P_NOT:     run_not(net, p); break;
     case P_COMPUTE: run_compute(net, p); break;
+    case P_MINMAX:  run_minmax(net, p); break;
     }
 }
 
@@ -1189,6 +1215,30 @@ QnStatus qn_propagate(QNet *net)
 
 void qn_set_budget(QNet *net, uint64_t runs) { net->budget = runs; }
 uint64_t qn_runs(const QNet *net) { return net->runs; }
+
+/* --- the smallest and the largest of two values --------------------------------------- */
+
+static QnStatus minmax(QNet *net, bool max, QnCell z, QnCell x, QnCell y, QStatus *why)
+{
+    if (!valid_cell(net, z) || !valid_cell(net, x) || !valid_cell(net, y)) return QN_ECELL;
+    if (is_set(net, z) || is_set(net, x) || is_set(net, y)) return QN_EDOMAIN;
+    /* the three have one dimension, as the cells of a sum have */
+    QType t1, t2;
+    QStatus q;
+    if ((q = qtype_sum(&net->cells[x].type, &net->cells[y].type, &t1))) return type_error(q, why);
+    if ((q = qtype_sum(&t1, &net->cells[z].type, &t2))) return type_error(q, why);
+    Prop p;
+    memset(&p, 0, sizeof p);
+    p.kind = P_MINMAX;
+    p.strict = max;
+    p.c[0] = z;
+    p.c[1] = x;
+    p.c[2] = y;
+    return add_prop(net, &p, p.c, 3);
+}
+
+QnStatus qn_min(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why) { return minmax(net, false, z, x, y, why); }
+QnStatus qn_max(QNet *net, QnCell z, QnCell x, QnCell y, QStatus *why) { return minmax(net, true, z, x, y, why); }
 
 /* --- guards ------------------------------------------------------------------------- */
 

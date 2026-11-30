@@ -232,7 +232,7 @@ ADR 0011 section 6 has the rules. A block and a function follow them.
 
 ## Notes from the implementation (decision 1, 2026-11-29)
 
-The build has decision 1: a law in an `if` block. Decision 2 (the functions of `math`) is not built. The export of a kernel is not built. The work list (`docs/step-method-open-problems.md`) has the measurements.
+The build has decision 1: a law in an `if` block. The next section has step 1 of decision 2. The export of a kernel is not built. The work list (`docs/step-method-open-problems.md`) has the measurements.
 
 **Two statements of the accepted text were wrong, and the build shows it.**
 
@@ -260,12 +260,38 @@ The build has decision 1: a law in an `if` block. Decision 2 (the functions of `
 | 3 | Two true blocks whose laws disagree | Passes in part (`test_block_cases`). The message names one of the two laws. |
 | 4 | An `if` with a condition that is known at the load | Passes (`test_block_source`). No older test changed. |
 | 5 | A change of another cell runs no propagator of the block | Passes (`test_block_guard`). |
-| 6 | The functions of step 1 | Not built. |
+| 6 | The functions of step 1 | Passes. The next section has the tests. |
 | 7 | The same hash for two runs, the sanitizers, the regression cases | Passes: 316 tests, and 6 are new. They pass with the sanitizers and with `QN_CHECK_EPOCH` also. Of 71 regression cases, 69 have no difference. One is new, and one is the satellite. |
-| 8 | The four examples | In part. The shadow of the Earth in `examples/satellite.quad` is two blocks. Each other switch of the examples needs a function of step 1, or memory. |
+| 8 | The four examples | Passes. The shadow of the Earth in `examples/satellite.quad` is two blocks. The next section has the functions in the satellite and in the reactor. |
 
 **Where a block fits, and where it does not**
 
 - A block fits a rule whose condition nothing in the block moves: the shadow of the Earth, a valve that an operator closes, a part that fails.
 - A block does not fit a rule that moves its own value back over its limit: a thermostat, a battery that stops its charge when it is full, a valve that gives no more than the tank has. Such a rule needs `math.Min`, `math.Max` or `math.Clamp` (decision 2), or two limits with memory (decision 3).
+
+## Notes from the implementation (decision 2, step 1, 2026-11-29)
+
+The build has `math.Min`, `math.Max`, `math.Clamp` and `math.Abs` on fields. Step 2 (a root and a power) and step 3 (`math.Exp` and `math.Log`) are not built.
+
+**What the code has**
+
+- **Where a call stays a call.** The place is a law, or the condition of a block. One argument reads a field. In each other place, a function gives a number when content loads, as before.
+- **The values.** `math.Min` and `math.Max` take two values or more. `math.Clamp(x, lowest, highest)` is the smallest of `highest` and the largest of `x` and `lowest`. `math.Abs(x)` is the largest of `x` and `0 - x`.
+- **The network.** `qn_min` and `qn_max` compute with numbers of 18 digits for each kind of cell. A fixed cell gets its bound rounded outward. Each works in each direction.
+- **The IR.** A propagator has two new operations, `QI_MIN` and `QI_MAX`. The text form writes `tank.flow = min(tank.setting, tank.throttle.1)`.
+- **The gain pass has no rule for these functions.** A cell that such a propagator can compute is stuck, and a flow that follows it is watched.
+- **Content with such a function always has the group step**, as content with a block has. With the rate kernel, a tank behind a valve with `math.Min` went 0.02 m^3 below zero in a test: the kernel has no gain for the flow. The group step keeps the tank at zero or above.
+
+**The acceptance tests**
+
+- Test 6: `test_math_network` has points, ranges, each direction, the outward rounding, and the errors for two dimensions and for a set cell. `test_math_source` has the same in source. `test_math_band` has a heater with a band: the pot settles at 283.889 K, which is the exact value.
+- Test 7: 319 tests pass, and 9 are for this ADR. They pass with the sanitizers and with `QN_CHECK_EPOCH` also. Of 71 regression cases, 69 have no difference. The satellite and the reactor have new lines.
+- Test 8: the table has the two examples. The predators and the tribe need none of these functions: their quotients are the model.
+
+| Example | Change | Before | After |
+|---|---|---|---|
+| Satellite | Four soft switches become bands with `math.Clamp` | 627 propagators, 20 s for 12 h | 304 propagators, 12 s for 12 h |
+| Reactor | `math.Min` for the two valves and for the scarcer gas | 188.8 kg of ammonia in 6 h | 191.1 kg in 6 h, and the same peak of 877 K |
+
+The satellite needed 18 s with the rate kernel, before this ADR. The results of the satellite are close: the body differs by 0.7 K at most in the run of 12 hours. The reactor makes a little more, because the smaller of two amounts is larger than their product over their sum.
 

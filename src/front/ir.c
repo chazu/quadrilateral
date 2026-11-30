@@ -123,6 +123,13 @@ char *qi_text(const QIr *ir)
                 qf_buf_printf(&b, "\n    law %s: %s\n", pr->name, pr->law);
                 continue;
             }
+            if (pr->op == QI_MIN || pr->op == QI_MAX) {
+                /* a function of `math` on fields (ADR 0031 section 2) */
+                qf_buf_printf(&b, ": %s = %s(%s, %s)\n    law %s: %s\n", cell_path(ir, pr->cell[0]),
+                              pr->op == QI_MIN ? "min" : "max", cell_path(ir, pr->cell[1]), cell_path(ir, pr->cell[2]),
+                              pr->name, pr->law);
+                continue;
+            }
             qf_buf_printf(&b, ": %s %s %s", cell_path(ir, pr->cell[0]),
                           pr->op == QI_LESS_EQUAL ? "<=" : pr->op == QI_LESS ? "<" : "=", cell_path(ir, pr->cell[1]));
             if (pr->op >= QI_SUM && pr->op <= QI_QUOTIENT) qf_buf_printf(&b, " %s %s", ops[pr->op], cell_path(ir, pr->cell[2]));

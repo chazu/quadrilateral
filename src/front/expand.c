@@ -30,7 +30,9 @@
 __extension__ typedef __int128 i128;
 
 typedef struct Env { const CompVar *var; X *value; const struct Env *up; } Env;
-typedef struct { Front *f; X *root; bool ok; size_t made; int refdepth; const char *hint; } Exp;
+/* law: the expansion is in a law, which is a comparison in the place of a value. There a function of `math`
+ * with a field as an argument stays a call (ADR 0031 section 2). */
+typedef struct { Front *f; X *root; bool ok; size_t made; int refdepth; const char *hint; bool law; } Exp;
 typedef VEC(XField) FieldVec;
 
 enum { EXPAND_MAX = 100000 };      /* the items and fields that the comprehensions of one declaration can make */
@@ -913,6 +915,10 @@ static bool reads_field(const X *x)
     case X_TAG: return x->u.name[0] == '.';
     case X_ARITH: case X_CMP: case X_LOGIC: return reads_field(x->u.ar.a) || reads_field(x->u.ar.b);
     case X_NOT: return reads_field(x->u.sub);
+    case X_CALL:
+        for (int i = 0; i < x->u.call.n; i++)
+            if (reads_field(x->u.call.args[i])) return true;
+        return false;
     default: return false;
     }
 }
@@ -952,7 +958,11 @@ static void comp_run(Exp *e, X *comp, int i, const Env *env, XPtrVec *items, Fie
 {
     if (!e->ok) return;
     if (i == 0 && comp->u.comp.n == 1 && comp->u.comp.clauses[0].kind == C_IF && !comp->u.comp.list) {
+        /* the condition of a block is a part of a law: a function of `math` on a field stays a call */
+        const bool was = e->law;
+        e->law = true;
         X *cond = expand(e, comp->u.comp.clauses[0].expr, env);
+        e->law = was;
         if (e->ok && reads_field(cond)) {
             X *body = expand(e, comp->u.comp.body, env);
             if (!e->ok || law_block(e, cond, body, fields)) return;
@@ -1038,7 +1048,11 @@ static X *expand(Exp *e, X *x, const Env *env)
                 g.label = label_of(e, expand(e, fl->dlabel, env), fl->loc);
                 g.dlabel = NULL;
             }
+            /* a comparison in the place of a value is a law */
+            const bool was = e->law;
+            e->law = fl->value && fl->value->k == X_CMP;
             g.value = expand(e, fl->value, env);
+            e->law = was;
             VEC_PUSH(out, g);
         }
         X *n = x_copy(e, x);
@@ -1129,6 +1143,17 @@ static X *expand(Exp *e, X *x, const Env *env)
         if (x->u.call.n > 8) { exp_error(e, x->loc, "a function takes 8 arguments at most"); return x; }
         for (int i = 0; i < x->u.call.n; i++) args[i] = expand(e, x->u.call.args[i], env);
         if (!e->ok) return x;
+        if (e->law && x_field_fn(x->u.call.name)) {
+            /* in a law, with a field as an argument: the call gets its value in a run (ADR 0031 section 2) */
+            bool field = false;
+            for (int i = 0; i < x->u.call.n; i++) field |= reads_field(args[i]);
+            if (field) {
+                X *n = x_copy(e, x);
+                n->u.call.args = qf_alloc(f->arena, (size_t) (x->u.call.n ? x->u.call.n : 1) * sizeof(X *));
+                memcpy(n->u.call.args, args, (size_t) x->u.call.n * sizeof(X *));
+                return n;
+            }
+        }
         Call k = { e, x, { 0 } };
         X *r = builtin_call(&k, args);
         if (!r && e->ok) exp_error(e, x->loc, k.err);
@@ -1149,7 +1174,7 @@ static bool expand_decl(Front *f, Decl *d, Loc from)
         return false;
     }
     d->expstate = 1;
-    Exp e = { f, d->value, true, 0, 0, NULL };
+    Exp e = { f, d->value, true, 0, 0, NULL, false };
     X *v = expand(&e, d->value, NULL);
     d->value = v;                            /* the vector of declarations does not move here */
     d->expstate = 2;
