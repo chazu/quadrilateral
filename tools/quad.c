@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,6 +205,9 @@ static void show_transfers(const QIr *ir)
  * for: then `phen` is the path of the cell and `model` is the value. */
 typedef struct { char phen[128], model[128]; const char *when; int64_t at; bool done, set; } Switch;
 
+/* The largest number of --switch and --set options of one run. */
+#define MAX_INPUTS 256
+
 /* Gives a cell a value from the text of --set. False with a message. */
 static bool set_input(const QIr *ir, QWorld *w, const Switch *in)
 {
@@ -230,9 +234,18 @@ static bool set_input(const QIr *ir, QWorld *w, const Switch *in)
             fprintf(stderr, "quad: --set %s=%s@%s: the value of a quantity is a number\n", in->phen, in->model, in->when);
             return false;
         }
-        for (int i = ir->kinds[c->kind].scale; i < 0; i++) v *= 10;
-        for (int i = ir->kinds[c->kind].scale; i > 0; i--) v /= 10;
-        st = qw_input(w, c->path, qi_point((int64_t) (v < 0 ? v - 0.5 : v + 0.5)));
+        int scale = ir->kinds[c->kind].scale;
+        for (int i = scale; i < 0; i++) v *= 10;
+        for (int i = scale; i > 0; i--) v /= 10;
+        double whole = floor(v < 0 ? v - 0.5 : v + 0.5);
+        /* a value between two steps of the cell is an error, as in source.
+         * The margin is for a decimal fraction that a double does not hold */
+        if (fabs(v - whole) > 1e-6 * (fabs(whole) < 1 ? 1 : fabs(whole))) {
+            fprintf(stderr, "quad: --set %s=%s@%s: the value is between two steps of the cell, which has the smallest step 10^%d. "
+                            "Give the field a kind with a smaller scale\n", in->phen, in->model, in->when, scale);
+            return false;
+        }
+        st = qw_input(w, c->path, qi_point((int64_t) whole));
     }
     if (st != QW_OK) fprintf(stderr, "quad: --set %s=%s@%s: %s\n", in->phen, in->model, in->when, qw_error(w));
     return st == QW_OK;
@@ -278,7 +291,7 @@ int main(int argc, char **argv)
     char *sources[64];
     size_t n = 0, nsw = 0;
     uint64_t seed = 1;
-    Switch sw[16];
+    Switch sw[MAX_INPUTS];
     bool group = false;
     QiOptions options = { 0 };
     options.kernels = qk_standard(&options.nkernels);
@@ -307,9 +320,9 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--seed")) seed = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(a, "--switch") || !strcmp(a, "--set")) {
             const char *v = argv[++i], *eq = strchr(v, '='), *at = eq ? strchr(eq, '@') : NULL;
-            if (!at || eq == v || at == eq + 1 || !at[1] || nsw == 16 || eq - v > 127 || at - eq > 127) {
+            if (!at || eq == v || at == eq + 1 || !at[1] || nsw == MAX_INPUTS || eq - v > 127 || at - eq > 127) {
                 fprintf(stderr, "quad: %s needs NAME=VALUE@TIME, for example roomB=fine@200s. --switch and --set together "
-                                "can be there 16 times\n", a);
+                                "can be there %d times\n", a, MAX_INPUTS);
                 return 2;
             }
             memset(&sw[nsw], 0, sizeof sw[nsw]);

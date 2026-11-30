@@ -1677,6 +1677,36 @@ void test_elab_interactions(void)
     HAS(two, "h.two has no source and no sink");
     HAS(two, "the rate of h.three must be a quantity");
     HAS(two, "the rate of h.zero must be a quantity");
+
+    /* A field that shares a value behind a connection got a cell of its own with the value of the start, and a
+     * law that read the field behind the connection read that cell: a wrong result with no message
+     * (examples/satellite.quad showed it). The compile refuses the field and names the law to write. */
+    HAS(compile_error(ROOMS2 "#Gauge: { in: %temperature }\n"
+                             "#H: #Phenomenon & { room: #ThermalPort, gauge: #Gauge & { in: .room.temperature } }\n"
+                             "h: #H & { room: r.west }\n"),
+        "h.gauge.in shares its value with h.room.temperature, which is a field of another phenomenon behind a connection. "
+        "A field cannot share a value through a connection in this stage. Give the field the mark @derived, and write a "
+        "law: `.gauge.in == .room.temperature`");
+    /* with the mark and the law, the field is a cell that the law gives a value in each epoch */
+    ir = compile(ROOMS2 "#Gauge: { in: %temperature @derived }\n"
+                        "#H: #Phenomenon & { room: #ThermalPort, gauge: #Gauge, sense: .gauge.in == .room.temperature }\n"
+                        "h: #H & { room: r.west }\n", NULL);
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "h.gauge.in = r.temperature");
+        free(text);
+    }
+    qi_free(ir);
+    /* a field that shares a value of its own phenomenon is an alias, as before */
+    ir = compile("#Gauge: { in: %temperature }\n"
+                 "#Own: #LumpedRoom & { gauge: #Gauge & { in: .temperature } }\n"
+                 "own: #Own & { temperature: 300K, capacity: 1000J/K }\n", NULL);
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "  alias own.gauge.in = own.temperature\n");
+        free(text);
+    }
+    qi_free(ir);
 #undef P
 #undef PH
 #undef WARM

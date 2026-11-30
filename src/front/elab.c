@@ -856,6 +856,29 @@ static void model_ports(Walk *w)
     }
 }
 
+/* A value below a connection of a phenomenon: its node and its path. */
+typedef struct { const QfNode *node; Sym text; } ConnValue;
+typedef VEC(ConnValue) ConnValues;
+
+/* Collects each value below the node of a connection. */
+static void conn_values(Walk *w, const QfNode *n, NodeStack *stack, ConnValues *out)
+{
+    if ((n->flags & NF_VALUE) || !n->narcs) {
+        ConnValue v = { n, path_sym(w->e, w->in->name, w->path.v, w->path.n) };
+        VEC_PUSH(*out, v);
+        return;
+    }
+    for (size_t i = 0; i < stack->n; i++)
+        if (stack->v[i] == n) return;
+    VEC_PUSH(*stack, n);
+    for (uint32_t i = 0; i < n->narcs; i++) {
+        VEC_PUSH(w->path, n->arcs[i].feat);
+        conn_values(w, n->arcs[i].val, stack, out);
+        w->path.n--;
+    }
+    stack->n--;
+}
+
 static void phen_cells(Elab *e, uint32_t phen)
 {
     Front *f = e->f;
@@ -870,6 +893,19 @@ static void phen_cells(Elab *e, uint32_t phen)
     rate_scales(&w);
     walk(&w, w.in->node);
 
+    /* the values behind the connections: they are cells of other phenomena */
+    ConnValues behind = { 0 };
+    NodeStack cstack = { 0 };
+    for (size_t c = w.conn0; c < e->conns.n; c++) {
+        const Conn *cn = &e->conns.v[c];
+        const QfNode *at = node_at(w.in->node, cn->path.v, cn->path.n);
+        if (!at) continue;
+        for (size_t k = 0; k < cn->path.n; k++) VEC_PUSH(w.path, cn->path.v[k]);
+        conn_values(&w, at, &cstack, &behind);
+        w.path.n = 0;
+    }
+    VEC_FREE(cstack);
+
     /* A value is one node, and it can stand at several paths. Its cell has
      * the shortest path outside a port, and the other paths are aliases. A
      * value that stands only in a port has no cell: the port is open. */
@@ -883,6 +919,22 @@ static void phen_cells(Elab *e, uint32_t phen)
             done[j] = true;
             if (l->port >= 0) continue;
             if (!best || l->n < best->n || (l->n == best->n && strcmp(l->text, best->text) < 0)) best = l;
+        }
+        /* A field that shares its value with a field behind a connection
+         * would get a cell of its own, with the value of the start, and each
+         * law that reads the field behind the connection would read that
+         * cell. A cell of another phenomenon cannot have a path here. */
+        const ConnValue *shared = NULL;
+        /* the rate, the tolerance and the ratio of an interaction have their own messages in pass 3 */
+        bool flow = best && (best->feat == e->frate || best->feat == e->ftol || best->feat == e->fratio);
+        for (size_t k = 0; best && !flow && k < behind.n && !shared; k++)
+            if (behind.v[k].node == best->node) shared = &behind.v[k];
+        if (shared) {
+            const char *field = strchr(best->text, '.'), *other = strchr(shared->text, '.');
+            err(e, w.loc, "%s shares its value with %s, which is a field of another phenomenon behind a connection. A field "
+                "cannot share a value through a connection in this stage. Give the field the mark @derived, and write a "
+                "law: `%s == %s`", best->text, shared->text, field ? field : best->text, other ? other : shared->text);
+            continue;
         }
         size_t ncells = e->cells.n;
         if (best) add_cell(&w, i, best);
@@ -901,6 +953,7 @@ static void phen_cells(Elab *e, uint32_t phen)
         }
     }
     free(done);
+    VEC_FREE(behind);
     model_ports(&w);
     u64map_free(&w.rates);
     VEC_FREE(w.leaves);
