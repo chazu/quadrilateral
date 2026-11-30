@@ -207,7 +207,7 @@ ADR 0011 section 6 has the rules. A block and a function follow them.
 7. **`math.Exp` and `math.Log`.** A sum of a series with a proved bound gives the same bits on each platform. The method is not designed.
 8. **A kernel operation of ADR 0029.** An operation does not fit a law in a block, so the laws run. That is the present rule for a law that the operation does not know.
 9. **The speed of the satellite.** The blocks remove about 20 laws. I do not know how much time that saves.
-10. **The export of a kernel is not built.** ADR 0029 has the decision of the owner: a kernel carries its types, and content refers to them under the package name of the kernel. Today an author names `library/heat.quad` in each command and writes `#Conduction`. ADR 0029 open point 8 has the details that are open.
+10. **The export of a kernel** was open when the owner accepted this ADR. It is built now, and ADR 0029 has the notes: content writes `heat.#Conduction` and names no library file.
 
 ## Considered options
 
@@ -232,7 +232,7 @@ ADR 0011 section 6 has the rules. A block and a function follow them.
 
 ## Notes from the implementation (decision 1, 2026-11-29)
 
-The build has decision 1: a law in an `if` block. The next section has step 1 of decision 2. The export of a kernel is not built. The work list (`docs/step-method-open-problems.md`) has the measurements.
+The build has decision 1: a law in an `if` block. The next section has step 1 of decision 2. The work list (`docs/step-method-open-problems.md`) has the measurements.
 
 **Two statements of the accepted text were wrong, and the build shows it.**
 

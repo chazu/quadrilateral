@@ -300,6 +300,15 @@ The feeder starts, the fire grows, the valve opens, the fan of a tower fails and
 
 The plant is about heat. The next four examples are of the same size, and each is about another thing: animals, a chemical plant, a satellite, and a tribe. They use the same few parts of the language: a stock, a law for a rate, an interaction, a reaction and a port. None of them needs a new kernel in C.
 
+The reactor and the satellite have parts that hold heat. Those parts are types of the kernel `heat`. The kernel exports its types, and an example refers to them with the name of the kernel (ADR 0029). No example copies a law of heat, and no command names a library file:
+
+```
+#Part: heat.#HeatStore
+#Path: heat.#Conduction
+```
+
+`kernels/heat.quad` has the types and their laws.
+
 ## predators.quad: foxes, rabbits and grass
 
 Grass grows in a valley. Rabbits eat the grass, and foxes eat the rabbits. A hill beside the valley has grass and rabbits and no foxes, and rabbits go through a pass between the two.
@@ -348,9 +357,9 @@ time [s]    valley.grass [kg]  lowland.animals [rabbit]  upland.animals [rabbit]
 
 The run is 40 years, with a line for each two years. The rabbits and the foxes go up and down in turn, and one turn is about ten years. Many rabbits feed many foxes, and many foxes leave few rabbits. In year 15 the rain fails for two years, and the grass falls to a third. From year 25 a trapper catches one fox in ten in each season. Then the rabbits have better years, and the turns are larger.
 
-## heat.quad and reactor.quad: a plant that makes ammonia
+## reactor.quad: a plant that makes ammonia
 
-One molecule of nitrogen and three of hydrogen make two of ammonia, and the reaction gives heat. Two valves feed the gases from their tanks to a vessel with a hot catalyst. A condenser takes the ammonia to the product tank. A jacket with cooling water takes the heat away. The parts that hold heat and the paths between them are the types of `library/heat.quad`.
+One molecule of nitrogen and three of hydrogen make two of ammonia, and the reaction gives heat. Two valves feed the gases from their tanks to a vessel with a hot catalyst. A condenser takes the ammonia to the product tank. A jacket with cooling water takes the heat away. The parts that hold heat and the paths between them are types of the kernel `heat`.
 
 All masses are in one conserved kind. Each flow of the reaction goes from a gas to the ammonia, so the reaction makes no mass and loses none. The ratios are the masses for each mole:
 
@@ -398,7 +407,7 @@ time [s]    vessel.temperature [K]  coolant.temperature [K]  reactor.ammonia [kg
 
 A heater warms the vessel for 35 minutes. Then the valves open and the pump of the jacket starts. The heat of the reaction keeps the vessel near 700 K, and the plant makes 44 kg of ammonia in each hour. At 3 hours the pump fails, and the vessel goes above 860 K. The operator closes the valves at 200 minutes. At 4 hours the pump works again, and at 260 minutes the valves open again.
 
-## heat.quad and satellite.quad: a satellite and a ground station
+## satellite.quad: a satellite and a ground station
 
 A small satellite goes around the Earth in 95 minutes. For 36 minutes of each turn the Earth hides the Sun. A solar wing charges a battery, and the battery feeds a computer, a radio and a heater. The radio records data all the time and sends it down when the satellite is over the ground station.
 
@@ -448,7 +457,7 @@ use: #Interaction & { source: .bus.charge, sink: .part.energy, rate: .drawn }
 One turn, with a line for each ten minutes:
 
 ```
-$ build/quad run library/heat.quad examples/satellite.quad --until 100min --every 10min \
+$ build/quad run examples/satellite.quad --until 100min --every 10min \
       --show orbit.sunward,wing.temperature,battery.level,radio.stored
 time [s]     orbit.sunward  wing.temperature [K]   battery.level  radio.stored [MB]
 0                        1                   300     ~0.74074074                  0

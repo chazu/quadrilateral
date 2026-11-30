@@ -458,6 +458,9 @@ typedef struct Front {
     U64Map labelidx;             /* label Sym → the first feature with it + 1 */
     U64Map plainidx;             /* a packaged name, plain → its one qualified name; or 1
                                     where two packages declare it */
+    U64Map closed;               /* package Sym → 1: the library of a kernel (ADR 0029, decision 13). Its types
+                                    are its own also where the root declares the name, and a plain name
+                                    outside the package never finds them */
 
     VEC(InstInfo) insts;
     U64Map instidx;              /* Sym → instance + 1 */
@@ -686,6 +689,9 @@ QfNode  *fs_generalise(QfOp *c, QfStore *out, QfNode *a, QfNode *b);
  * The result does not depend on the order of the sources or on the order of
  * the declarations in a source. */
 bool     qf_load(Front *f, const char *const *names, const char *const *sources, size_t n);
+/* Before qf_load: the package is the library of a kernel. Content refers to its types and kinds with the name
+ * of the package only, as in heat.#Conduction. */
+void     qf_close_package(Front *f, const char *pkg);
 /* The result of a load as text: the kinds, the types with their expansions,
  * the features, the instances, and the constraint records. The content hash
  * (f->hash) is the hash of this text. */

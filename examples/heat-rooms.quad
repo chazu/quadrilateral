@@ -1,15 +1,17 @@
-// Two rooms and a wall, with the standard library of heat (library/heat.quad).
-// A room stores heat, and a wall conducts it. The kernel `heat` computes the
-// law of the wall.
+// Two rooms and a wall, with the types of the kernel `heat`. The kernel
+// exports the types, and this file names no library file: it refers to a
+// type with the name of the kernel, as in heat.#Conduction.
+// A room stores heat, and a wall conducts it. The kernel computes the law of
+// the wall. The types and their laws are in kernels/heat.quad.
 //
-//   quad run library/heat.quad examples/heat-rooms.quad --until 30min --every 10min \
+//   quad run examples/heat-rooms.quad --until 30min --every 10min \
 //        --show living.temperature,cellar.temperature,wall.power
 //
-// With --laws no kernel runs, and the law of the library computes the power.
+// With --laws no kernel runs, and the law of the type computes the power.
 // With --check-kernels both run, and the tool compares them.
 
-#Room: #HeatStore
-#Wall: #Conduction
+#Room: heat.#HeatStore
+#Wall: heat.#Conduction
 
 living: #Room & { temperature: 303.15K, capacity: 10000J/K }
 cellar: #Room & { temperature: 293.15K, capacity: 10000J/K }

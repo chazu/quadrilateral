@@ -1,7 +1,7 @@
 // A small communications satellite in a low orbit, and a ground station.
-// Use this file with the library of heat:
+// The parts that hold heat are types of the kernel `heat`.
 //
-//   build/quad run library/heat.quad examples/satellite.quad --until 12h --every 20min \
+//   build/quad run examples/satellite.quad --until 12h --every 20min \
 //       --set computer.demand=20@3h --set computer.demand=120@7h \
 //       --set shell.absorb=0.6@9h \
 //       --show orbit.sun,wing.temperature,bus.temperature,pack.temperature,battery.level,heater.drawn,shell.emit,station.data
@@ -43,9 +43,9 @@
 // straight line between the two. The user of a band gives `in` with a law,
 // such as `.louver.in == .part.temperature`.
 #Band: {
-    in:   %temperature @derived
-    from: %temperature
-    to:   %temperature
+    in:   heat.%temperature @derived
+    from: heat.%temperature
+    to:   heat.%temperature
     out:  %ratio
     span: .out == math.Clamp((.in - .from) / (.to - .from), 0, 1)
 }
@@ -97,7 +97,7 @@
 // temperature.
 #Skin: #Phenomenon & {
     sky:    #SkyPort
-    part:   #ThermalPort
+    part:   heat.#ThermalPort
     sunlit: %area                     // the area that faces the Sun
     area:   %area                     // the area that radiates
     absorb: %ratio                    // the part of the sunlight that becomes heat. A shield makes it small
@@ -127,14 +127,14 @@
 
 // What a user of power sees of the battery: the charge, the part of the
 // asked power that the battery gives, and the part of a charge that it takes.
-#PowerPort: #Port & { charge: %energy, supply: %ratio, accept: %ratio }
+#PowerPort: #Port & { charge: heat.%energy, supply: %ratio, accept: %ratio }
 
 // The battery. It gives less when it is almost empty and when its pack is
 // cold, and it takes less charge when it is almost full.
 #Battery: #Phenomenon & {
-    pack:   #ThermalPort
-    charge: %energy
-    full:   %energy
+    pack:   heat.#ThermalPort
+    charge: heat.%energy
+    full:   heat.%energy
     level:  %ratio
     low:    %ratio                    // at this level the battery gives half of the asked power
     taper:  %ratio                    // with this much room the battery takes half of a charge
@@ -155,7 +155,7 @@
 // The solar cells on the wing. A hot cell makes less electricity.
 #Array: #Phenomenon & {
     sky:   #SkyPort
-    wing:  #ThermalPort
+    wing:  heat.#ThermalPort
     bus:   #PowerPort
     area:  %area
     flux:  %flux
@@ -173,7 +173,7 @@
 // The interaction has a source and a sink, so no energy is lost on the way.
 #Load: #Phenomenon & {
     bus:    #PowerPort
-    part:   #ThermalPort
+    part:   heat.#ThermalPort
     demand: %power                    // an input: the power that the user asks for
     drawn:  %power
     feed:   .drawn == .demand * .bus.supply
@@ -185,7 +185,7 @@
 // `warm.to`. Between the two, the power falls on a straight line.
 #Heater: #Phenomenon & {
     bus:   #PowerPort
-    part:  #ThermalPort
+    part:  heat.#ThermalPort
     full:  %power
     warm:  #Band
     drawn: %power
@@ -210,7 +210,7 @@
 #Radio: #Phenomenon & {
     sky:     #SkyPort
     bus:     #PowerPort
-    part:    #ThermalPort
+    part:    heat.#ThermalPort
     ground:  #DataPort
     stored:  %data                    // the data in the recorder
     record:  %data / %time            // the data from the instrument in each second
@@ -245,8 +245,8 @@
 }
 
 // The parts that hold heat, and the paths of the heat between them.
-#Part: #HeatStore
-#Path: #Conduction
+#Part: heat.#HeatStore
+#Path: heat.#Conduction
 
 orbit: #Orbit & { sunward: 1, ahead: 0, radian: 907.183s, grip: 0.5, edge: -0.38,
                   station_x: 0.5, station_y: 0.866025, near: 0.05 }

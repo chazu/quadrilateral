@@ -298,3 +298,9 @@ The heater of the section before, with `math.Clamp` between 281 K and 285 K in t
 
 The reactor with `math.Min` needs 16526 steps for 6 h. Before, it needed 12157 steps with the rate kernel and 18715 with the group step. The run needs 0.07 s.
 
+### ADR 0029, decision 13: a kernel exports its types, 2026-11-30
+
+The kernel `heat` carries its library, and the compiler loads it with the kernel. The library is `kernels/heat.quad`, and the directory `library/` is gone. Content refers to `heat.#HeatStore` and names no file. ADR 0029 has the notes.
+
+The 71 regression cases have no difference: the same end values, the same counts of steps and the same hashes. The compiler now loads the library of the kernel for each case, also for a case that does not use it.
+

@@ -292,10 +292,50 @@ void qi_free(QIr *ir)
     if (ir) qf_arena_free(ir->mem);
 }
 
+/* The source has the line `package NAME` */
+static bool has_package(const char *source, const char *name)
+{
+    const size_t len = strlen(name);
+    for (const char *at = source; at; at = strchr(at, '\n') ? strchr(at, '\n') + 1 : NULL) {
+        if (strncmp(at, "package ", 8) || strncmp(at + 8, name, len)) continue;
+        const char *end = at + 8 + len;
+        while (*end == ' ' || *end == '\t' || *end == '\r') end++;
+        if (*end == '\n' || !*end) return true;
+    }
+    return false;
+}
+
 QIr *qi_compile(const char *const *names, const char *const *sources, size_t n, const QiOptions *opt, char **diagnostics)
 {
     Front *f = qf_new();
-    QIr *ir = qf_load(f, names, sources, n) ? qf_elaborate(f, opt) : NULL;
+    /* A kernel exports its types (ADR 0029, decision 13): the library of each kernel is a source, before the
+     * sources of the author. Its name in a diagnostic is the name of the kernel and ".quad". */
+    const size_t nk = opt ? opt->nkernels : 0;
+    const char **allnames = qf_xcalloc(n + nk + 1, sizeof *allnames), **all = qf_xcalloc(n + nk + 1, sizeof *all);
+    char **made = qf_xcalloc(nk + 1, sizeof *made);
+    size_t m = 0;
+    const char *bad = NULL;
+    for (size_t i = 0; i < nk; i++) {
+        const QkKernel *k = opt->kernels[i];
+        if (!k || k->size <= QK_SIZE_V2 || !k->library) continue;
+        if (!has_package(k->library, k->name)) bad = k->name;
+        qf_close_package(f, k->name);
+        Buf b = { 0 };
+        qf_buf_printf(&b, "%s.quad", k->name);
+        made[m] = b.s;
+        allnames[m] = b.s;
+        all[m++] = k->library;
+    }
+    for (size_t i = 0; i < n; i++) {
+        allnames[m + i] = names[i];
+        all[m + i] = sources[i];
+    }
+    if (bad) qf_diag(f, true, (Loc) { 0 }, "the library of the kernel %s does not have the line `package %s`", bad, bad);
+    QIr *ir = !bad && qf_load(f, allnames, all, n + m) ? qf_elaborate(f, opt) : NULL;
+    for (size_t i = 0; i < m; i++) free(made[i]);
+    free(made);
+    free(allnames);
+    free(all);
     if (diagnostics) {
         Buf b = { 0 };
         qf_buf_puts(&b, "");

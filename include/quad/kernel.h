@@ -152,10 +152,18 @@ typedef struct QkKernel {
     /* a kernel with the flag QK_RATES: its operations. A table of an older size has none */
     const QkOperation *ops;
     uint32_t           nops;
+
+    /* The library of the kernel (ADR 0029, decision 13): the types and the kinds that the kernel exports, as
+     * Quadrilateral source. The source has the line `package NAME`, where NAME is the name of the kernel, so
+     * content refers to a type as NAME.#Type. The compiler loads the library with the kernel: an author names
+     * no file. NULL: the kernel exports nothing. A table of an older size has none */
+    const char        *library;
 } QkKernel;
 
 /* The size of the table before it had operations: the host accepts a table of that size (ADR 0009 section 8) */
 #define QK_SIZE_V1 offsetof(QkKernel, ops)
+/* The size of the table before it had a library */
+#define QK_SIZE_V2 offsetof(QkKernel, library)
 
 /* Status codes of the host functions that return int */
 enum { QK_HOST_OK = 0, QK_HOST_EMODE, QK_HOST_EROLE, QK_HOST_EINDEX, QK_HOST_EVALUE };

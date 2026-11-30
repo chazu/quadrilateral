@@ -1490,6 +1490,11 @@ static bool check_lets(Front *c)
     return ok;
 }
 
+void qf_close_package(Front *f, const char *pkg)
+{
+    u64map_put(&f->closed, (uint64_t) (uintptr_t) qf_sym(f, pkg), 1);
+}
+
 /* Types, kinds and instances declared in a package take its name; references
  * to them are resolved, in the root too. Atoms stay global; features are
  * resolved once there are features (feat_resolve). */
@@ -1509,11 +1514,16 @@ static void resolve_packages(Front *c)
         }
         /* a type the root declares is the root's: a package's file that
          * declares it adds to it; the fields the file declares are its
-         * package's */
-        if (!d->pkg || (d->kind == L_DEF && u64map_get(&root, (uint64_t) (uintptr_t) d->label, NULL))) continue;
+         * package's. The library of a kernel is a closed package: its type
+         * is its own, and the root can have a type with the same name */
+        const bool closed = d->pkg && u64map_get(&c->closed, (uint64_t) (uintptr_t) d->pkg, NULL);
+        if (!d->pkg || (!closed && d->kind == L_DEF && u64map_get(&root, (uint64_t) (uintptr_t) d->label, NULL))) continue;
         Sym plain = d->label;
         d->label = qualify(c, d->pkg, d->label);
         u64map_put(&declared, (uint64_t) (uintptr_t) d->label, 1);
+        any = true;
+        /* a plain name outside a closed package never finds its declaration */
+        if (closed) continue;
         uint64_t v;
         if (!u64map_get(&c->plainidx, (uint64_t) (uintptr_t) plain, &v))
             u64map_put(&c->plainidx, (uint64_t) (uintptr_t) plain, (uint64_t) (uintptr_t) d->label);

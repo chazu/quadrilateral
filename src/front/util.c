@@ -362,6 +362,7 @@ void qf_free(Front *f)
     u64map_free(&f->featidx);
     u64map_free(&f->labelidx);
     u64map_free(&f->plainidx);
+    u64map_free(&f->closed);
     u64map_free(&f->instidx);
     u64map_free(&f->disjidx);
     u64map_free(&f->cmpidx);

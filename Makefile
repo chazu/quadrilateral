@@ -25,9 +25,16 @@ $(BUILD)/obj/tests/%.o: tests/%.c $(HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Itests -c $< -o $@
 
-$(BUILD)/obj/std/%.o: kernels/%.c $(HDR)
+# The library of a standard kernel (ADR 0029, decision 13): kernels/NAME.quad becomes a C string, and the kernel
+# carries it. Each line of the source is one string with a line end.
+.PRECIOUS: $(BUILD)/obj/std/%.quad.inc
+$(BUILD)/obj/std/%.quad.inc: kernels/%.quad
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $< > $@
+
+$(BUILD)/obj/std/%.o: kernels/%.c $(BUILD)/obj/std/%.quad.inc $(HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -I$(BUILD)/obj/std -c $< -o $@
 
 $(BUILD)/libquad.a: $(OBJ)
 	ar rcs $@ $^

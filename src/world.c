@@ -1429,7 +1429,7 @@ static void free_opctx(OpCtx *o)
 
 QwStatus qw_operation(QWorld *w, const QkKernel *k, uint32_t op, const QnCell *cells, size_t nrows, bool check)
 {
-    if (!k || k->abi_version != QK_ABI_VERSION || k->size < sizeof(QkKernel))
+    if (!k || k->abi_version != QK_ABI_VERSION || k->size < QK_SIZE_V2)
         return fail(w, QW_EKERNEL, "kernel '%s' has no operations in its table", k && k->name ? k->name : "?");
     if (!(k->flags & QK_RATES) || op >= k->nops)
         return fail(w, QW_EKERNEL, "kernel '%s' has no operation %u: a kernel with operations has the flag QK_RATES", k->name, op);

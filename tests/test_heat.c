@@ -9,7 +9,8 @@
 
 /* The acceptance tests of ADR 0029: a library law names the kernel operation
  * that computes it, and a kernel reports rates to the stepper of the host.
- * The library is library/heat.quad, and the kernel is `heat` of kernels/. */
+ * The kernel is `heat` of kernels/, and it carries its library, which is
+ * kernels/heat.quad: content names no file, and refers to heat.#Conduction. */
 
 #define OK(x) CHECK((x) == QW_OK)
 #define SEC 1000000LL
@@ -24,23 +25,6 @@
         }                                                                              \
     } while (0)
 
-static const char *library(void)
-{
-    static char *text;
-    if (!text) {
-        FILE *f = fopen("library/heat.quad", "rb");
-        CHECK(f != NULL);
-        if (!f) return "";
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        rewind(f);
-        text = malloc((size_t) n + 1);
-        text[fread(text, 1, (size_t) n, f)] = 0;
-        fclose(f);
-    }
-    return text;
-}
-
 static QiOptions standard(void)
 {
     QiOptions opt = { 0 };
@@ -52,8 +36,8 @@ static QiOptions standard(void)
  * caller frees. */
 static QIr *compile_with(const char *rest, const QiOptions *opt, char **diag)
 {
-    const char *names[2] = { "heat.quad", "world.quad" }, *src[2] = { library(), rest };
-    return qi_compile(names, src, 2, opt, diag);
+    const char *names[1] = { "world.quad" }, *src[1] = { rest };
+    return qi_compile(names, src, 1, opt, diag);
 }
 
 static QIr *compile(const char *rest)
@@ -91,8 +75,8 @@ static QWorld *build(const QIr *ir, const QiOptions *opt, bool group)
 }
 
 #define ROOMS                                                                           \
-    "#Room: #HeatStore\n"                                                               \
-    "#Wall: #Conduction\n"                                                              \
+    "#Room: heat.#HeatStore\n"                                                               \
+    "#Wall: heat.#Conduction\n"                                                              \
     "living: #Room & { temperature: 303.15K, capacity: 10000J/K }\n"                    \
     "cellar: #Room & { temperature: 293.15K, capacity: 10000J/K }\n"
 
@@ -232,10 +216,10 @@ void test_heat_two_rooms(void)
 
 #define OWN_WALL                                                                                       \
     "#OwnWall: #Phenomenon & {\n"                                                                      \
-    "    hot:  #ThermalPort\n"                                                                         \
-    "    cold: #ThermalPort\n"                                                                         \
-    "    conductance: %conductance\n"                                                                  \
-    "    power: %energy / %time\n"                                                                     \
+    "    hot:  heat.#ThermalPort\n"                                                                         \
+    "    cold: heat.#ThermalPort\n"                                                                         \
+    "    conductance: heat.%conductance\n"                                                                  \
+    "    power: heat.%energy / %time\n"                                                                     \
     "    flow:  .power == .conductance * (.hot.temperature - .cold.temperature) * 0.5\n"               \
     "    heat:  #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power }\n"            \
     "}\n"
@@ -246,7 +230,7 @@ void test_heat_two_rooms(void)
 void test_heat_mixed(void)
 {
     char src[8192];
-    size_t at = (size_t) snprintf(src, sizeof src, "%s", "#Room: #HeatStore\n#Wall: #Conduction\n" OWN_WALL);
+    size_t at = (size_t) snprintf(src, sizeof src, "%s", "#Room: heat.#HeatStore\n#Wall: heat.#Conduction\n" OWN_WALL);
     enum { N = 12 };
     for (int i = 0; i < N; i++)
         at += (size_t) snprintf(src + at, sizeof src - at, "r%d: #Room & { temperature: %dK, capacity: %dJ/K }\n", i,
@@ -329,12 +313,12 @@ static const QkKernel wrong_heat = {
 };
 
 #define WRONG_WALL                                                                                     \
-    "#Room: #HeatStore\n"                                                                              \
+    "#Room: heat.#HeatStore\n"                                                                              \
     "#Bad: #Phenomenon & {\n"                                                                          \
-    "    hot:  #ThermalPort\n"                                                                         \
-    "    cold: #ThermalPort\n"                                                                         \
-    "    conductance: %conductance\n"                                                                  \
-    "    power: %energy / %time\n"                                                                     \
+    "    hot:  heat.#ThermalPort\n"                                                                         \
+    "    cold: heat.#ThermalPort\n"                                                                         \
+    "    conductance: heat.%conductance\n"                                                                  \
+    "    power: heat.%energy / %time\n"                                                                     \
     "    flow:  .power == .conductance * (.hot.temperature - .cold.temperature)\n"                     \
     "    heat:  #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power }\n"            \
     "    evaluator: \"wrong.conduction\"\n"                                                           \
@@ -422,7 +406,7 @@ void test_heat_other_direction(void)
     qi_free(ir);
 
     /* a second law gives the power a value: the operation does not compute it alone */
-    ir = compile(ROOMS "#Capped: #Conduction & { most: %energy / %time, cap: .power <= .most }\n"
+    ir = compile(ROOMS "#Capped: heat.#Conduction & { most: heat.%energy / %time, cap: .power <= .most }\n"
                  "wall: #Capped & { hot: living.side, cold: cellar.side, conductance: 10W/K, most: 500W }\n");
     if (ir) {
         text = qi_text(ir);
@@ -438,15 +422,15 @@ void test_heat_other_direction(void)
 void test_heat_mark_errors(void)
 {
     /* the law is the meaning: a mark with no law is an error */
-    HAS(compile_error(ROOMS "#NoLaw: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %conductance,\n"
-                      "  power: %energy / %time, heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power },\n"
+    HAS(compile_error(ROOMS "#NoLaw: #Phenomenon & { hot: heat.#ThermalPort, cold: heat.#ThermalPort, conductance: heat.%conductance,\n"
+                      "  power: heat.%energy / %time, heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power },\n"
                       "  evaluator: \"heat.conduction\" }\n"
                       "wall: #NoLaw & { hot: living.side, cold: cellar.side, conductance: 10W/K, power: 1W }\n"),
         "error: wall names the operation heat.conduction, which computes the law flow, and wall has no law with that name. "
         "The law is the meaning, and the operation is only faster\n");
     /* a slot with no cell */
-    HAS(compile_error(ROOMS "#NoField: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort,\n"
-                      "  power: %energy / %time, flow: .power == 2W/K * (.hot.temperature - .cold.temperature),\n"
+    HAS(compile_error(ROOMS "#NoField: #Phenomenon & { hot: heat.#ThermalPort, cold: heat.#ThermalPort,\n"
+                      "  power: heat.%energy / %time, flow: .power == 2W/K * (.hot.temperature - .cold.temperature),\n"
                       "  heat: #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power },\n"
                       "  evaluator: \"heat.conduction\" }\n"
                       "wall: #NoField & { hot: living.side, cold: cellar.side }\n"),
@@ -454,14 +438,14 @@ void test_heat_mark_errors(void)
     /* a port that is not connected */
     HAS(compile_error(ROOMS "wall: #Wall & { hot: living.side, conductance: 10W/K }\n"), "is not connected");
     /* a slot with another dimension */
-    HAS(compile_error(ROOMS "#Odd: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %capacity,\n"
-                      "  power: %energy, flow: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
+    HAS(compile_error(ROOMS "#Odd: #Phenomenon & { hot: heat.#ThermalPort, cold: heat.#ThermalPort, conductance: heat.%capacity,\n"
+                      "  power: heat.%energy, flow: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
                       "  evaluator: \"heat.conduction\" }\n"
                       "wall: #Odd & { hot: living.side, cold: cellar.side, conductance: 10J/K }\n"),
         "error: wall: the operation heat.conduction needs wall.conductance in W/K, and wall.conductance is in J/K\n");
     /* an operation computes a rate, and it moves no quantity: the interaction has a rate */
-    HAS(compile_error(ROOMS "#NoRate: #Phenomenon & { hot: #ThermalPort, cold: #ThermalPort, conductance: %conductance,\n"
-                      "  power: %energy / %time, flow: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
+    HAS(compile_error(ROOMS "#NoRate: #Phenomenon & { hot: heat.#ThermalPort, cold: heat.#ThermalPort, conductance: heat.%conductance,\n"
+                      "  power: heat.%energy / %time, flow: .power == .conductance * (.hot.temperature - .cold.temperature),\n"
                       "  heat: #Interaction & { source: .hot.energy, sink: .cold.energy },\n"
                       "  evaluator: \"heat.conduction\" }\n"
                       "wall: #NoRate & { hot: living.side, cold: cellar.side, conductance: 10W/K }\n"),
@@ -470,9 +454,82 @@ void test_heat_mark_errors(void)
     /* with no kernels in the options, the front end knows no operation */
     QiOptions none = { 0 };
     char *diag = NULL;
-    QIr *ir = compile_with(ROOMS "wall: #Wall & { hot: living.side, cold: cellar.side, conductance: 10W/K }\n", &none, &diag);
+    QIr *ir = compile_with("%heat: { dimension: \"J\", conserved: true }\n"
+                           "#Store: #Phenomenon & { energy: %heat, evaluator: \"heat.storage\" }\n"
+                           "store: #Store & { energy: 1J }\n", &none, &diag);
     CHECK(ir == NULL);
     HAS(diag, "unknown evaluator \"heat.");
+    free(diag);
+    qi_free(ir);
+}
+
+/* ADR 0029, decision 13: a kernel exports its types. The kernel carries its library, the compiler loads it
+ * with the kernel, and content refers to a type with the name of the kernel. */
+void test_heat_export(void)
+{
+    /* the kernel has its library, with its package */
+    const QkKernel *heat = qk_heat();
+    CHECK(heat->library != NULL);
+    HAS(heat->library, "\npackage heat\n");
+    HAS(heat->library, "#Conduction: #Phenomenon & {");
+
+    /* content names no file: each test of this file compiles its own text only. The types and the kinds have
+     * the name of the kernel */
+    QIr *ir = compile(ROOMS "wall: #Wall & { hot: living.side, cold: cellar.side, conductance: 10W/K }\n");
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "kind heat.%energy: ");
+        HAS(text, "kind heat.%temperature: K, scale -6");
+        HAS(text, "operation heat.conduction, in an epoch: computes wall.flow");
+        free(text);
+    }
+    qi_free(ir);
+
+    /* The package of a kernel is closed. A name with no package does not find a type of the kernel, and the
+     * content can have its own type with that name */
+    HAS(compile_error("#Room: #HeatStore\nliving: #Room & { temperature: 300K, capacity: 10kJ/K }\n"), "#HeatStore");
+    ir = compile("%warmth: { dimension: \"J\", conserved: true }\n"
+                 "#HeatStore: #Phenomenon & { energy: %warmth }\n"
+                 "#Conduction: #Phenomenon & { loss: %warmth / %time }\n"
+                 "own: #HeatStore & { energy: 5J }\n"
+                 ROOMS);
+    if (ir) {
+        char *text = qi_text(ir);
+        HAS(text, "operation heat.storage, in an epoch: computes living.storage");
+        CHECK(!strstr(text, "computes own."));
+        free(text);
+    }
+    qi_free(ir);
+
+    /* with no kernel, content has no library */
+    QiOptions none = { 0 };
+    char *diag = NULL;
+    ir = compile_with(ROOMS, &none, &diag);
+    CHECK(ir == NULL);
+    HAS(diag, "heat.#HeatStore is not a type");
+    free(diag);
+    qi_free(ir);
+
+    /* a library has the line `package NAME` with the name of its kernel */
+    QkKernel other = *heat;
+    other.name = "warmth";
+    const QkKernel *list[1] = { &other };
+    QiOptions opt = { .kernels = list, .nkernels = 1 };
+    diag = NULL;
+    ir = compile_with("#Tank: #Phenomenon & { level: %ratio }\ntank: #Tank & { level: 1 }\n", &opt, &diag);
+    CHECK(ir == NULL);
+    HAS(diag, "the library of the kernel warmth does not have the line `package warmth`");
+    free(diag);
+    qi_free(ir);
+
+    /* a kernel with a table of the size before the library exports nothing */
+    QkKernel old = *heat;
+    old.size = QK_SIZE_V2;
+    list[0] = &old;
+    diag = NULL;
+    ir = compile_with(ROOMS, &opt, &diag);
+    CHECK(ir == NULL);
+    HAS(diag, "heat.#HeatStore is not a type");
     free(diag);
     qi_free(ir);
 }

@@ -207,9 +207,24 @@ For the meeting of a kernel and the laws of an author:
 
 The work list (`docs/step-method-open-problems.md`, "ADR 0029: the heat kernel, 2026-11-29") has the results of the build and of each acceptance test. This section has only the differences from the text above.
 
-- **The export of decision 13 is not built.** The kernel `heat` is `kernels/heat.c`, and its types are in `library/heat.quad`. An author names that file in each command, and the types have no package name: content writes `#Conduction`. Only the text of each `evaluator` line connects the two files.
+- **The export of decision 13 is built** (2026-11-30). The next section has it.
 - **The kernel and the laws agree bit for bit** in each input of the work list. Decision 8 asks only for agreement inside the tolerance.
 - **Acceptance test 3 passes in part.** No law of the library runs. The propagator runs still grow with the count of the walls, because of the copies that the rate kernel needs.
 - **Acceptance test 5 passes in part.** The system does not have the name `heat`. The older kernels (`native.conduction`, `native.rate`, the room kernels) are still in `libquad.a`.
 - **The fit test is strict.** If a law of an author reads the temperature of a store, the storage law of that store runs as propagators. In `examples/satellite.quad` this is the case for each of the three stores.
 - **`native.conduction` is still there**, and `examples/thermal.quad` still names it.
+
+## Notes from the implementation of decision 13 (2026-11-30)
+
+A kernel now exports its types. Content names no library file, and it refers to a type as `heat.#Conduction`.
+
+- **The kernel carries its library as text.** `QkKernel` has the field `library`: Quadrilateral source with the line `package NAME`. The library of `heat` is `kernels/heat.quad`, next to `kernels/heat.c`. The build makes a C string from it. The directory `library/` is gone.
+- **The compiler loads the library with the kernel.** `qi_compile` adds the library of each kernel of its options before the sources of the author. A diagnostic names it `heat.quad`. A library with no line `package NAME` for its kernel is an error.
+- **A kernel also exports its kinds:** `heat.%energy`, `heat.%temperature`, `heat.%capacity` and `heat.%conductance`. Content uses them for a value that meets a type of the kernel. This is the answer to the second detail of open point 8. `heat.%temperature` has its own dimension line, because a kind in a package is a new kind.
+- **The package of a kernel is closed.** The language has two rules for a package. A file of a package can add to a type that the root declares with the same name. A plain name finds a declaration in a package, if one package has it. Neither rule holds for the package of a kernel. So `#Conduction` with no package is not the type of the kernel, and content can have its own type with that name. `examples/thermal.quad` has its own `#ThermalPort`, and it loads next to the kernel. This is the answer to the third detail of open point 8: the short name is not valid.
+- **With no kernel, content has no library.** The message is "heat.#HeatStore is not a type that #Room can inherit from".
+- **No result changed.** The 71 regression cases have no difference. The examples and the tests refer to `heat.#HeatStore` and name no file.
+- `test_heat_export` has the tests.
+
+The owner did not decide these details: the text in the kernel, the kinds under the package name, and the closed package.
+

@@ -14,7 +14,7 @@ Each case runs twice: with the rate kernel, and with the group step (ADR 0027). 
 
 A change that is only faster must give no difference. A change of a result needs a reason, and then `--update` writes the new lines in the same commit.
 
-The runner knows the standard kernels of `kernels/` (ADR 0029). The cases with `-heat` in their names, and `heat-rooms`, have library types that name a kernel operation. `QUAD_LAWS=1` in the environment runs each such law with no kernel, and `QUAD_CHECK=1` compares each kernel operation with its law. With `QUAD_LAWS=1` these cases give the same lines.
+The runner knows the standard kernels of `kernels/` (ADR 0029). The cases with `-heat` in their names, and `heat-rooms`, have types that name a kernel operation. The kernel `heat` carries its library (`kernels/heat.quad`), so no case names a library file. `QUAD_LAWS=1` in the environment runs each such law with no kernel, and `QUAD_CHECK=1` compares each kernel operation with its law. With `QUAD_LAWS=1` these cases give the same lines.
 
 The case `block-down` has a law in an `if` block (ADR 0031), and the satellite has one also. The satellite and the reactor use `math.Clamp` and `math.Min` on fields. Such content always has the group step, so the two files have the same line for these three cases.
 

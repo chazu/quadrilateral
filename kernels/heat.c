@@ -45,6 +45,11 @@ static const QkOperation operations[] = {
     { "storage", storage_slots, S_NSLOTS, storage_laws, 1, storage },
 };
 
+/* The library of the kernel: kernels/heat.quad, as a C string that the build makes. */
+static const char library[] =
+#include "heat.quad.inc"
+;
+
 static const QkKernel heat = {
     .abi_version = QK_ABI_VERSION,
     .size = sizeof(QkKernel),
@@ -53,6 +58,7 @@ static const QkKernel heat = {
     .flags = QK_RATES | QK_STATELESS | QK_PORTABLE,
     .ops = operations,
     .nops = sizeof operations / sizeof operations[0],
+    .library = library,
 };
 
 const QkKernel *qk_heat(void) { return &heat; }

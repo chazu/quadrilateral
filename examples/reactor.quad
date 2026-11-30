@@ -1,7 +1,7 @@
-// A small plant that makes ammonia from nitrogen and hydrogen. Use this file
-// with the library of heat:
+// A small plant that makes ammonia from nitrogen and hydrogen. The parts
+// that hold heat are types of the kernel `heat`, such as heat.#HeatStore.
 //
-//   build/quad run library/heat.quad examples/reactor.quad --until 6h --every 15min \
+//   build/quad run examples/reactor.quad --until 6h --every 15min \
 //       --set heater.power=40000@0s \
 //       --set heater.power=0@35min --set pump.conductance=85@35min \
 //       --set n2valve.setting=0.01@35min --set h2valve.setting=0.00216@35min \
@@ -65,20 +65,20 @@
 // The scarcer gas sets the pace. A hotter catalyst is faster: the reaction
 // is slow in a cold vessel, and at 800 K it has two times the rate of 700 K.
 #Reactor: #Phenomenon & {
-    vessel:   #ThermalPort
+    vessel:   heat.#ThermalPort
     nitrogen: %mass
     hydrogen: %mass
     ammonia:  %mass
     n2:       %amount                 // the moles of nitrogen
     h2:       %amount                 // the moles of hydrogen, as sets of three
     pairs:    %amount                 // the moles that can react: the scarcer of the two
-    ideal:    %temperature            // the temperature of the catalyst for which `contact` holds
+    ideal:    heat.%temperature       // the temperature of the catalyst for which `contact` holds
     hot:      %ratio                  // the temperature, as a multiple of `ideal`
     active:   %ratio                  // how fast the catalyst is: 1 at `ideal`
     contact:  %time                   // at `ideal`, the gas reacts with this time constant
     making:   %amount / %time         // the moles of nitrogen that react in each second
-    enthalpy: %energy / %amount       // the heat from each mole of nitrogen
-    thermal:  %energy / %time         // the heat that the reaction gives in each second
+    enthalpy: heat.%energy / %amount  // the heat from each mole of nitrogen
+    thermal:  heat.%energy / %time    // the heat that the reaction gives in each second
 
     count_n: .n2 == .nitrogen / 0.028014kg/mol
     count_h: .h2 == .hydrogen / 0.006048kg/mol
@@ -115,15 +115,15 @@
 
 // An electric heater for the start. The power is an input.
 #Heater: #Phenomenon & {
-    part:  #ThermalPort
-    power: *0W | %energy / %time
+    part:  heat.#ThermalPort
+    power: *0W | heat.%energy / %time
     heat:  #Interaction & { sink: .part.energy, rate: .power, conserved: false }
 }
 
 // The parts that hold heat, and the paths of the heat between them. The
-// types are those of the library: a store of heat, and a conduction.
-#Part: #HeatStore
-#Path: #Conduction
+// types are those of the kernel `heat`: a store of heat, and a conduction.
+#Part: heat.#HeatStore
+#Path: heat.#Conduction
 
 vessel:  #Part & { temperature: 300K, capacity: 200kJ/K }
 coolant: #Part & { temperature: 300K, capacity: 400kJ/K }

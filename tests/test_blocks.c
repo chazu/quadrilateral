@@ -130,23 +130,6 @@ void test_block_guard(void)
 
 /* --- source ------------------------------------------------------------------------------------ */
 
-static const char *library(void)
-{
-    static char *text;
-    if (!text) {
-        FILE *f = fopen("library/heat.quad", "rb");
-        CHECK(f != NULL);
-        if (!f) return "";
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        rewind(f);
-        text = malloc((size_t) n + 1);
-        text[fread(text, 1, (size_t) n, f)] = 0;
-        fclose(f);
-    }
-    return text;
-}
-
 static QiOptions standard(void)
 {
     QiOptions opt = { 0 };
@@ -157,8 +140,8 @@ static QiOptions standard(void)
 static QIr *compile_diag(const char *rest, char **diag)
 {
     QiOptions opt = standard();
-    const char *names[2] = { "heat.quad", "world.quad" }, *src[2] = { library(), rest };
-    return qi_compile(names, src, 2, &opt, diag);
+    const char *names[1] = { "world.quad" }, *src[1] = { rest };
+    return qi_compile(names, src, 1, &opt, diag);
 }
 
 static QIr *compile(const char *rest)
@@ -198,10 +181,10 @@ static QWorld *build(const QIr *ir)
 /* A pot with one temperature. The laws of `blocks` give its loss. */
 #define POT(blocks)                                                                     \
     "#Pot: #Phenomenon & {\n"                                                           \
-    "    energy:      %energy\n"                                                        \
-    "    capacity:    %capacity\n"                                                      \
-    "    temperature: %temperature @derived\n"                                          \
-    "    power:       %energy / %time\n"                                                \
+    "    energy:      heat.%energy\n"                                                        \
+    "    capacity:    heat.%capacity\n"                                                      \
+    "    temperature: heat.%temperature @derived\n"                                          \
+    "    power:       heat.%energy / %time\n"                                                \
     "    store: .energy == .capacity * .temperature\n"                                  \
     blocks                                                                              \
     "    loss: #Interaction & { source: .energy, rate: .power, conserved: false }\n"    \
@@ -336,9 +319,9 @@ void test_block_source(void)
 {
     /* a condition that is known when content loads: the block is a comprehension, as before */
     QIr *ir = compile("#Tank: #Phenomenon & {\n"
-                      "    level: %energy\n"
-                      "    if 2 > 1 { extra: %energy }\n"
-                      "    if 1 > 2 { none: %energy }\n"
+                      "    level: heat.%energy\n"
+                      "    if 2 > 1 { extra: heat.%energy }\n"
+                      "    if 1 > 2 { none: heat.%energy }\n"
                       "}\n"
                       "tank: #Tank & { level: 5J, extra: 7J }\n");
     if (ir) {
@@ -351,7 +334,7 @@ void test_block_source(void)
     qi_free(ir);
 
     /* a block with a condition on a field holds laws only */
-    HAS(compile_error(POT("    if .temperature >= 283K { spare: %energy }\n")
+    HAS(compile_error(POT("    if .temperature >= 283K { spare: heat.%energy }\n")
                       "pot: #Pot & { temperature: 290K, capacity: 10kJ/K, power: 1W }\n"),
         "An `if` block with a condition on a field of a phenomenon holds laws only, each with a name (ADR 0031)");
 
@@ -371,17 +354,17 @@ void test_block_source(void)
 void test_block_no_settle(void)
 {
     QIr *ir = compile("#Heater: #Phenomenon & {\n"
-                      "    part:  #ThermalPort\n"
-                      "    full:  %energy / %time\n"
-                      "    limit: %temperature\n"
-                      "    drawn: %energy / %time\n"
+                      "    part:  heat.#ThermalPort\n"
+                      "    full:  heat.%energy / %time\n"
+                      "    limit: heat.%temperature\n"
+                      "    drawn: heat.%energy / %time\n"
                       "    if .part.temperature < .limit  { on:  .drawn == .full }\n"
                       "    if .part.temperature >= .limit { off: .drawn == 0W }\n"
                       "    use: #Interaction & { sink: .part.energy, rate: .drawn, conserved: false }\n"
                       "}\n"
-                      "pot:    #HeatStore & { temperature: 290K, capacity: 10kJ/K }\n"
-                      "air:    #HeatStore & { temperature: 270K, capacity: 10TJ/K }\n"
-                      "wall:   #Conduction & { hot: pot.side, cold: air.side, conductance: 2W/K }\n"
+                      "pot:    heat.#HeatStore & { temperature: 290K, capacity: 10kJ/K }\n"
+                      "air:    heat.#HeatStore & { temperature: 270K, capacity: 10TJ/K }\n"
+                      "wall:   heat.#Conduction & { hot: pot.side, cold: air.side, conductance: 2W/K }\n"
                       "heater: #Heater & { part: pot.side, full: 100W, limit: 283K }\n");
     if (!ir) return;
     QWorld *w = build(ir);
@@ -402,18 +385,18 @@ void test_block_no_settle(void)
 void test_block_operation(void)
 {
     QIr *ir = compile("#Gate: #Phenomenon & {\n"
-                      "    hot:  #ThermalPort\n"
-                      "    cold: #ThermalPort\n"
-                      "    conductance: %conductance\n"
-                      "    power: %energy / %time\n"
+                      "    hot:  heat.#ThermalPort\n"
+                      "    cold: heat.#ThermalPort\n"
+                      "    conductance: heat.%conductance\n"
+                      "    power: heat.%energy / %time\n"
                       "    open:  *true | bool\n"
                       "    if .open  { flow: .power == .conductance * (.hot.temperature - .cold.temperature) }\n"
                       "    if !.open { shut: .power == 0W }\n"
                       "    heat:  #Interaction & { source: .hot.energy, sink: .cold.energy, rate: .power }\n"
                       "    evaluator: \"heat.conduction\"\n"
                       "}\n"
-                      "a: #HeatStore & { temperature: 300K, capacity: 10kJ/K }\n"
-                      "b: #HeatStore & { temperature: 280K, capacity: 10kJ/K }\n"
+                      "a: heat.#HeatStore & { temperature: 300K, capacity: 10kJ/K }\n"
+                      "b: heat.#HeatStore & { temperature: 280K, capacity: 10kJ/K }\n"
                       "gate: #Gate & { hot: a.side, cold: b.side, conductance: 5W/K }\n");
     if (!ir) return;
     char *text = qi_text(ir);
@@ -626,17 +609,17 @@ void test_math_source(void)
 void test_math_band(void)
 {
     QIr *ir = compile("#Heater: #Phenomenon & {\n"
-                      "    part:  #ThermalPort\n"
-                      "    full:  %energy / %time\n"
-                      "    low:   %temperature\n"
-                      "    high:  %temperature\n"
-                      "    drawn: %energy / %time\n"
+                      "    part:  heat.#ThermalPort\n"
+                      "    full:  heat.%energy / %time\n"
+                      "    low:   heat.%temperature\n"
+                      "    high:  heat.%temperature\n"
+                      "    drawn: heat.%energy / %time\n"
                       "    feed:  .drawn == .full * math.Clamp((.high - .part.temperature) / (.high - .low), 0, 1)\n"
                       "    use: #Interaction & { sink: .part.energy, rate: .drawn, conserved: false }\n"
                       "}\n"
-                      "pot:    #HeatStore & { temperature: 290K, capacity: 10kJ/K }\n"
-                      "air:    #HeatStore & { temperature: 270K, capacity: 10TJ/K }\n"
-                      "wall:   #Conduction & { hot: pot.side, cold: air.side, conductance: 2W/K }\n"
+                      "pot:    heat.#HeatStore & { temperature: 290K, capacity: 10kJ/K }\n"
+                      "air:    heat.#HeatStore & { temperature: 270K, capacity: 10TJ/K }\n"
+                      "wall:   heat.#Conduction & { hot: pot.side, cold: air.side, conductance: 2W/K }\n"
                       "heater: #Heater & { part: pot.side, full: 100W, low: 281K, high: 285K }\n");
     if (!ir) return;
     QWorld *w = build(ir);

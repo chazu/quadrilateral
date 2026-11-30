@@ -1652,7 +1652,7 @@ const QkOperation *qi_find_operation(const QiOptions *opt, const char *name, con
 {
     for (size_t i = 0; opt && i < opt->nkernels; i++) {
         const QkKernel *k = opt->kernels[i];
-        if (!k || !(k->flags & QK_RATES) || k->size < sizeof(QkKernel)) continue;
+        if (!k || !(k->flags & QK_RATES) || k->size < QK_SIZE_V2) continue;
         const size_t len = strlen(k->name);
         if (strncmp(name, k->name, len) || name[len] != '.') continue;
         for (uint32_t o = 0; o < k->nops; o++)

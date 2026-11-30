@@ -3,7 +3,7 @@
 
 /* The standard set of kernels (ADR 0029): one kernel for each domain of
  * physics. A kernel has operations, and an operation computes the law of a
- * type of the standard library (library/). This library is not a part of
+ * type that the kernel exports (kernels/NAME.quad). This library is not a part of
  * libquad.a: a program that uses the standard library gives the kernels to
  * qi_compile and to qi_instantiate, in QiOptions.
  *
@@ -16,7 +16,7 @@
 
 /* heat: the transfer of heat.
  *
- * conduction, for the type #Conduction of library/heat.quad. It computes the law
+ * conduction, for the type heat.#Conduction of kernels/heat.quad. It computes the law
  * `flow`: power == conductance * (hot.temperature - cold.temperature).
  *   in   hot.temperature, cold.temperature   K
  *   in   conductance                         W/K
