@@ -59,6 +59,11 @@ cases() {
     run "plant-heat"  $N/thermal-heat.quad $E/plant.quad --until 36000 --every 9000 --from 9000 --show bunker.coal,turbine.electric --set bunker.feed=0.5@0 --set turbine.valve=22500@2400 --set draft2.conductance=15000@10800 --set draft2.conductance=230000@16200 --set bunker.feed=0.25@19800
     # the standard library of heat: the kernel computes the law of each room and of the wall
     run "heat-rooms"  library/heat.quad $E/heat-rooms.quad --until 1800 --every 600 --show living.temperature,cellar.temperature
+    # the examples in other domains: animals, a chemical plant, a satellite and a tribe
+    run "predators"   $E/predators.quad --until 1261440000 --every 315360000 --show lowland.animals,foxes.animals --set valley.rain=0.4@473040000 --set valley.rain=1@536112000 --set trapper.effort=0.1@788400000
+    run "reactor"     library/heat.quad $E/reactor.quad --until 21600 --every 5400 --show vessel.temperature,product.gas --set heater.power=40000@0 --set heater.power=0@2100 --set pump.conductance=85@2100 --set n2valve.setting=0.01@2100 --set h2valve.setting=0.00216@2100 --set pump.conductance=5@10800 --set n2valve.setting=0@12000 --set h2valve.setting=0@12000 --set pump.conductance=85@14400 --set n2valve.setting=0.01@15600 --set h2valve.setting=0.00216@15600
+    run "satellite"   library/heat.quad $E/satellite.quad --until 5700 --every 1900 --show bus.temperature,battery.level,station.data
+    run "tribe"       $E/tribe.quad --until 4730400000 --every 1576800000 --show band.people,camp.huts --set sky.storm=0.9@1728000000 --set sky.storm=0@1728259200
     # leaks to zero, bands, and other inputs of the checks of 2026-11-26
     for f in sat18 sat-16 lin18 m4 m5 mix18; do
         run $f $I/hunt5/$f.quad --until 300 --every 300 --show tank.volume

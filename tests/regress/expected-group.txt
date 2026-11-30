@@ -38,6 +38,10 @@ a43-pipe-heat: condenser.temperature end 290.00006 min 290 max 290.023438 | boun
 heater-heat:   hall.temperature end 292.903098 min 292.903093 max 292.903098 | boundaries 1931 stocks below zero at a boundary: 0 | stock changes 3862 | hash 3e56ba0984533772
 plant-heat:    bunker.coal end 4.8e-05 min 4.8e-05 max 7546.40649 | turbine.electric end 108646.876 min 108646.876 max 3852354.44 | boundaries 14971 stocks below zero at a boundary: 0 | stock changes 126107 | hash db0cffb9cbdfc5cb
 heat-rooms:    living.temperature end 298.288602 min 298.288602 max 303.15 | cellar.temperature end 298.011397 min 293.15 max 298.011397 | boundaries 464 stocks below zero at a boundary: 0 | stock changes 924 | hash 9d047df42daf2709
+predators:     lowland.animals end 13828.314 min 5125.694 max 17797.003 | foxes.animals end 44.433 min 44.433 max 80.54 | boundaries 9356 stocks below zero at a boundary: 0 | stock changes 46204 | hash cb7249b4b376a71e
+reactor:       vessel.temperature end 691.264387 min 300 max 698.792178 | product.gas end 188.791373 min 0 max 188.791373 | boundaries 18715 stocks below zero at a boundary: 0 | stock changes 143840 | hash a5fbf2c48a6e30e1
+satellite:     bus.temperature end 287.294021 min 282.121132 max 288 | battery.level end 0.985694468 min 0.740740741 max 0.985694468 | station.data end 32.104063 min 0 max 32.104063 | boundaries 8634 BELOW ZERO orbit.ahead: lowest -0.999067646 BELOW ZERO orbit.sunward: lowest -0.999041178 stocks below zero at a boundary: 2 | stock changes 68996 | hash af94848ad2aaf2d1
+tribe:         band.people end 132.027 min 20 max 132.028 | camp.huts end 43.225 min 4 max 43.225 | boundaries 5563 stocks below zero at a boundary: 0 | stock changes 29600 | hash 4139ccea331aff1e
 sat18:         tank.volume end 0 min 0 max 1 | boundaries 3073 stocks below zero at a boundary: 0 | stock changes 3066 | hash 517917f54f787734
 sat18-10:      tank.volume end 0 min 0 max 1 | boundaries 3096 stocks below zero at a boundary: 0 | stock changes 3073 | hash 3e3633567cc44d71
 sat-16:        tank.volume end 0 min 0 max 1 | boundaries 2498 stocks below zero at a boundary: 0 | stock changes 2492 | hash 141f529705bd012e

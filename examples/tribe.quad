@@ -1,0 +1,175 @@
+// A small tribe of hunters and gatherers, for 150 years. Run it with the
+// script, which gives the storms:
+//
+//   examples/tribe.sh          storms from the seed 1
+//   examples/tribe.sh 7        other storms
+//
+// Or run it with no storm:
+//
+//   build/quad run examples/tribe.quad --until 54750d --every 3650d \
+//       --show band.people,band.fed,herds.food,groves.food,river.food,larder.food,camp.huts
+//
+// The people hunt game, gather plants and catch fish. They carry the food
+// to the larder and eat from it. Well-fed people have more children, and
+// hungry people die sooner. The game, the plants and the fish grow again,
+// but slower when there are few of them. So the tribe grows until the land
+// gives only enough food, and then the number of people stays the same.
+//
+// A storm is an input from 0 to 1: `sky.storm`. In a storm nobody goes out
+// for food. The storm wrecks huts, wets the food in the larder, and its
+// lightning burns a part of the plants. People with no roof can die. After
+// the storm the tribe builds the huts again, and the land grows again.
+//
+// The language has no random number, so the script draws the storms.
+
+%people: { base: "person", scale: -3, conserved: true }
+%huts:   { base: "hut", scale: -3, conserved: true }
+%food:   { dimension: "kg", scale: -3, conserved: true }
+
+// What the parts see of the sky, of a place with food, and of the tribe.
+#SkyPort:  #Port & { storm: %ratio }
+#FoodPort: #Port & { food: %food }
+#BandPort: #Port & { people: %people }
+
+#Sky: #Phenomenon & {
+    storm:   %ratio                   // an input: 0 is calm, and 1 is the worst storm
+    weather: #SkyPort & { storm: .storm }
+}
+
+// Food that lives on the land: game, plants or fish. It grows in proportion
+// to its amount, and slower when the land is almost full. A storm kills or
+// burns a part of it.
+#Land: #Phenomenon & {
+    sky:    #SkyPort
+    food:   %food
+    full:   %food                     // the food on land with no people
+    regrow: %time
+    harm:   %time                     // the worst storm takes 1/harm of the food in each second
+    room:   %ratio
+    growth: %food / %time
+    damage: %food / %time
+
+    space:  .room == 1 - .food / .full
+    grow:   .growth == .food * .room / .regrow
+    strike: .damage == .sky.storm * .food / .harm
+
+    sprout: #Interaction & { sink: .food, rate: .growth, conserved: false }
+    burn:   #Interaction & { source: .food, rate: .damage, conserved: false }
+    edge:   #FoodPort & { food: .food }
+}
+
+// One kind of work for food: a part of the people takes food from the land
+// to the larder. They find less when the land has little, and they stay in
+// the camp in a storm. The interaction has a source and a sink, so the food
+// that leaves the land is the food that comes to the larder.
+#Work: #Phenomenon & {
+    sky:    #SkyPort
+    band:   #BandPort
+    land:   #FoodPort
+    store:  #FoodPort
+    share:  %ratio                    // the part of the people that does this work
+    skill:  %food / %people           // the food that one worker brings in the time `day` from full land
+    day:    %time
+    thin:   %food                     // with this much food on the land, a worker brings half of `skill`
+    found:  %ratio
+    calm:   %ratio
+    haul:   %food / %time
+
+    search:  .found == .land.food / (.land.food + .thin)
+    weather: .calm == 1 - .sky.storm
+    work:    .haul == .band.people * .share * .skill * .found * .calm / .day
+    carry:   #Interaction & { source: .land.food, sink: .store.food, rate: .haul }
+}
+
+// The food in the camp. It goes bad with time, and faster when a storm
+// wets it.
+#Larder: #Phenomenon & {
+    sky:   #SkyPort
+    food:  %food
+    shelf: %time                      // the part 1/shelf of the food goes bad in each second
+    soak:  %time                      // the worst storm spoils 1/soak of the food in each second
+    rot:   %food / %time
+    decay: .rot == .food / .shelf + .sky.storm * .food / .soak
+    spoil: #Interaction & { source: .food, rate: .rot, conserved: false }
+    door:  #FoodPort & { food: .food }
+}
+
+// The people. `fed` is the part of a full ration that each one gets.
+#Band: #Phenomenon & {
+    larder:  #FoodPort
+    people:  %people
+    ration:  %food / %people          // the food that one person eats in the time `day`
+    day:     %time
+    reserve: %food / %people          // with this much food in the larder for each person, a person gets half a ration
+    fed:     %ratio
+    eating:  %food / %time
+    raise:   %time                    // with full rations, one child for each person in this time
+    life:    %time                    // the time that a well-fed person lives
+    famine:  %time                    // with no food at all, a person lives this long
+    hunger:  %ratio
+    births:  %people / %time
+    deaths:  %people / %time
+
+    plenty: .fed == .larder.food / (.larder.food + .people * .reserve)
+    meal:   .eating == .people * .ration * .fed / .day
+    want:   .hunger == 1 - .fed
+    born:   .births == .people * .fed / .raise
+    die:    .deaths == .people / .life + .people * .hunger * .hunger / .famine
+
+    eat:   #Interaction & { source: .larder.food, rate: .eating, conserved: false }
+    birth: #Interaction & { sink: .people, rate: .births, conserved: false }
+    death: #Interaction & { source: .people, rate: .deaths, conserved: false }
+    fire:  #BandPort & { people: .people }
+}
+
+// The huts. They wear out, and a storm wrecks them. The people build when
+// some of them have no roof. In a storm, people with no roof can die.
+//
+// The camp connects to the tribe, and the tribe does not connect to the
+// camp: two phenomena cannot each connect to the other. So the deaths in a
+// storm are an interaction of the camp.
+#Camp: #Phenomenon & {
+    sky:     #SkyPort
+    band:    #BandPort
+    huts:    %huts
+    beds:    %people / %huts          // the people that one hut holds
+    crowd:   %ratio                   // the people for each bed
+    outside: %ratio                   // the part of the people with no roof
+    craft:   %huts / %people          // the huts that one person builds in the time `season`, if all are outside
+    season:  %time
+    wear:    %time
+    wreck:   %time                    // the worst storm wrecks 1/wreck of the huts in each second
+    peril:   %time                    // in the worst storm with no roof, a person lives this long
+    building: %huts / %time
+    falling:  %huts / %time
+    lost:     %people / %time         // the people that die in a storm
+
+    fill:    .crowd == .band.people / (.huts * .beds + 1person)
+    roof:    .outside == .crowd * .crowd / (1 + .crowd * .crowd)
+    build:   .building == .band.people * .craft * .outside / .season
+    ruin:    .falling == .huts / .wear + .sky.storm * .huts / .wreck
+    expose:  .lost == .band.people * .sky.storm * .outside / .peril
+
+    raise: #Interaction & { sink: .huts, rate: .building, conserved: false }
+    fall:  #Interaction & { source: .huts, rate: .falling, conserved: false }
+    cold:  #Interaction & { source: .band.people, rate: .lost, conserved: false }
+}
+
+sky: #Sky & { storm: 0 }
+
+herds:  #Land & { sky: sky.weather, food: 50000kg, full: 60000kg, regrow: 250d, harm: 500d }
+groves: #Land & { sky: sky.weather, food: 70000kg, full: 80000kg, regrow: 150d, harm: 10d }
+river:  #Land & { sky: sky.weather, food: 18000kg, full: 20000kg, regrow: 120d, harm: 1000d }
+
+hunting:   #Work & { sky: sky.weather, band: band.fire, land: herds.edge, store: larder.door,
+                     share: 25pct, skill: 6kg/person, day: 1d, thin: 60000kg }
+gathering: #Work & { sky: sky.weather, band: band.fire, land: groves.edge, store: larder.door,
+                     share: 45pct, skill: 6kg/person, day: 1d, thin: 80000kg }
+fishing:   #Work & { sky: sky.weather, band: band.fire, land: river.edge, store: larder.door,
+                     share: 15pct, skill: 6kg/person, day: 1d, thin: 20000kg }
+
+larder: #Larder & { sky: sky.weather, food: 400kg, shelf: 60d, soak: 8d }
+band:   #Band & { larder: larder.door, people: 20person, ration: 2kg/person, day: 1d,
+                  reserve: 3kg/person, raise: 5840d, life: 14600d, famine: 730d }
+camp:   #Camp & { sky: sky.weather, band: band.fire, huts: 4hut, beds: 5person/hut,
+                  craft: 0.02hut/person, season: 30d, wear: 1825d, wreck: 6d, peril: 20d }

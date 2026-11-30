@@ -1,0 +1,280 @@
+// A small communications satellite in a low orbit, and a ground station.
+// Use this file with the library of heat:
+//
+//   build/quad run library/heat.quad examples/satellite.quad --until 12h --every 20min \
+//       --set computer.demand=20@3h --set computer.demand=120@7h \
+//       --set shell.absorb=0.6@9h \
+//       --show orbit.sun,wing.temperature,bus.temperature,pack.temperature,battery.level,heater.drawn,shell.emit,station.data
+//
+// The run needs about 20 seconds.
+//
+// The satellite goes around the Earth in 95 minutes. For 36 minutes of each
+// turn the Earth hides the Sun. The solar wing is hot in the light and very
+// cold in the shadow. It charges the battery in the light, and the battery
+// feeds the computer, the radio and the heater.
+//
+// The body has a shield against the heat of the Sun, and louvers that open
+// when the body is warm and close when it is cold. The battery pack has a
+// heater that works when the pack is cold. A cold battery gives less power.
+//
+// The radio records data all the time. When the satellite is over the
+// ground station, the radio sends the data down. A hot radio sends slower.
+//
+// In the run, the computer goes to a mode with little power from 3 h to
+// 7 h, so the body gets cold and the heater works. At 9 h a tear in the
+// shield lets more sunlight in, so the body gets hot, the louvers open, and
+// the radio is slower.
+//
+// The language has no clock, no `if` and no power function. So the place
+// in the orbit is two stocks that turn around each other, and each switch
+// is a soft switch: a quotient that goes from 0 to 1.
+
+%axis:  { dimension: "1", scale: -9, conserved: true }
+%data:  { base: "MB", scale: -6, conserved: true }
+%power: { dimension: "W", scale: -6 }
+%area:  { dimension: "m^2", scale: -6 }
+%flux:  { dimension: "W/m^2", scale: -3 }
+
+// A soft switch on a temperature: `out` is 0 far below `at`, 1/2 at `at`,
+// and 1 far above. It goes from 0.1 to 0.9 in about 3 % of `at`: 10 K at
+// 290 K. The user of a switch gives `in` with a law, such as
+// `.louver.in == .part.temperature`.
+#Switch: {
+    in:  %temperature @derived
+    at:  %temperature
+    q:   %ratio
+    q4:  %ratio
+    q16: %ratio
+    q64: %ratio
+    out: %ratio
+    compare: .q == .in / .at
+    fourth:  .q4 == (.q * .q) * (.q * .q)
+    more:    .q16 == (.q4 * .q4) * (.q4 * .q4)
+    most:    .q64 == (.q16 * .q16) * (.q16 * .q16)
+    decide:  .out == (.q64 * .q64) / (.q64 * .q64 + 1)
+}
+
+// What the parts see of the orbit: how much of the Sun they see, and how
+// well the ground station hears the satellite. Each is from 0 to 1.
+#SkyPort: #Port & { sun: %ratio, link: %ratio }
+
+// The place of the satellite on a circle around the Earth, as two numbers.
+// `sunward` is 1 on the side of the Sun and -1 behind the Earth. The speed
+// is at a right angle to the place, so the satellite goes around. A small
+// pull keeps it on the circle, as the thrusters of a real satellite do.
+#Orbit: #Phenomenon & {
+    sunward: %axis
+    ahead:   %axis
+    radian:  %time                    // the time for 57.3 degrees of the turn
+    grip:    %ratio                   // the strength of the pull to the circle
+    off:     %ratio                   // how far the place is inside the circle
+    east:    %axis / %time            // the change of `sunward`
+    north:   %axis / %time            // the change of `ahead`
+    circle:  .off == 1 - .sunward * .sunward - .ahead * .ahead
+    turn_x:  .east  == (.off * .sunward * .grip - .ahead) / .radian
+    turn_y:  .north == (.off * .ahead * .grip + .sunward) / .radian
+    go_x:    #Interaction & { sink: .sunward, rate: .east,  conserved: false, tolerance: 1pct }
+    go_y:    #Interaction & { sink: .ahead,   rate: .north, conserved: false, tolerance: 1pct }
+
+    // The shadow of the Earth: the satellite sees the Sun, but not on the
+    // part of the circle that is behind the Earth.
+    noon:  %ratio                     // 1 on the side of the Sun, 0 behind the Earth
+    noon4: %ratio
+    dusk:  %ratio                     // the eighth power of `noon` at the edge of the shadow
+    sun:   %ratio
+    day:    .noon == (1 + .sunward) / 2
+    fourth: .noon4 == (.noon * .noon) * (.noon * .noon)
+    shadow: .sun == .noon4 * .noon4 / (.noon4 * .noon4 + .dusk)
+
+    // The ground station is below one place of the circle.
+    station_x: %ratio
+    station_y: %ratio
+    away:  %ratio                     // 0 over the station, 2 on the other side of the Earth
+    near:  %ratio                     // at this value of `away` the link has half of its strength
+    link:  %ratio
+    far:     .away == 1 - (.sunward * .station_x + .ahead * .station_y)
+    contact: .link == .near * .near / (.near * .near + .away * .away)
+
+    sky: #SkyPort & { sun: .sun, link: .link }
+}
+
+// A surface that takes heat from the Sun and from the Earth, and radiates
+// heat to space. The radiated power grows with the fourth power of the
+// temperature.
+#Skin: #Phenomenon & {
+    sky:    #SkyPort
+    part:   #ThermalPort
+    sunlit: %area                     // the area that faces the Sun
+    area:   %area                     // the area that radiates
+    absorb: %ratio                    // the part of the sunlight that becomes heat. A shield makes it small
+    emit:   %ratio                    // how well the surface radiates: 1 is a black surface
+    earth:  %power                    // the heat from the Earth
+    flux:   %flux                     // the power of the sunlight on one square meter
+    taken:  %power
+    lost:   %power
+
+    heating: .taken == .sky.sun * .flux * .sunlit * .absorb + .earth
+    glow:    .lost == 5.670374e-8W/m^2/K^4 * .area * .emit
+                      * .part.temperature * .part.temperature * .part.temperature * .part.temperature
+
+    warm: #Interaction & { sink: .part.energy, rate: .taken, conserved: false }
+    cool: #Interaction & { source: .part.energy, rate: .lost, conserved: false }
+}
+
+// A surface with louvers. They open when the part is warm, and the surface
+// then radiates more.
+#Shell: #Skin & {
+    shut:   %ratio                    // the value of `emit` with closed louvers
+    wide:   %ratio                    // the same with open louvers
+    louver: #Switch
+    sense:  .louver.in == .part.temperature
+    vent:   .emit == .shut + (.wide - .shut) * .louver.out
+}
+
+// What a user of power sees of the battery: the charge, the part of the
+// asked power that the battery gives, and the part of a charge that it takes.
+#PowerPort: #Port & { charge: %energy, supply: %ratio, accept: %ratio }
+
+// The battery. It gives less when it is almost empty and when its pack is
+// cold, and it takes less charge when it is almost full.
+#Battery: #Phenomenon & {
+    pack:   #ThermalPort
+    charge: %energy
+    full:   %energy
+    level:  %ratio
+    low:    %ratio                    // at this level the battery gives half of the asked power
+    taper:  %ratio                    // with this much room the battery takes half of a charge
+    room:   %ratio
+    fit:    #Switch
+    supply: %ratio
+    accept: %ratio
+
+    sense: .fit.in == .pack.temperature
+    fill:  .level == .charge / .full
+    space: .room == 1 - .level
+    give:  .supply == .fit.out * .level / (.level + .low)
+    take:  .accept == .room / (.room + .taper)
+
+    terminals: #PowerPort & { charge: .charge, supply: .supply, accept: .accept }
+}
+
+// The solar cells on the wing. A hot cell makes less electricity.
+#Array: #Phenomenon & {
+    sky:   #SkyPort
+    wing:  #ThermalPort
+    bus:   #PowerPort
+    area:  %area
+    flux:  %flux
+    rated: %ratio                     // the part of the sunlight that becomes electricity at 298 K
+    droop: %ratio                     // the part of `rated` that the cell loses for each 100 K above 298 K
+    yield: %ratio
+    electric: %power
+
+    heat:  .yield == .rated * (1 - .droop * (.wing.temperature - 298K) / 100K)
+    light: .electric == .sky.sun * .flux * .area * .yield * .bus.accept
+    charge: #Interaction & { sink: .bus.charge, rate: .electric, conserved: false }
+}
+
+// A user of power. Its electricity becomes heat in a part of the satellite.
+// The interaction has a source and a sink, so no energy is lost on the way.
+#Load: #Phenomenon & {
+    bus:    #PowerPort
+    part:   #ThermalPort
+    demand: %power                    // an input: the power that the user asks for
+    drawn:  %power
+    feed:   .drawn == .demand * .bus.supply
+    use:    #Interaction & { source: .bus.charge, sink: .part.energy, rate: .drawn }
+}
+
+// A heater with a thermostat: it asks for its full power when the part is
+// colder than `warm.at`, and for none when the part is warmer.
+#Heater: #Phenomenon & {
+    bus:   #PowerPort
+    part:  #ThermalPort
+    full:  %power
+    warm:  #Switch
+    drawn: %power
+    sense: .warm.in == .part.temperature
+    feed:  .drawn == .full * (1 - .warm.out) * .bus.supply
+    use:   #Interaction & { source: .bus.charge, sink: .part.energy, rate: .drawn }
+}
+
+// What the radio sees of the ground station: the data that the station has.
+#DataPort: #Port & { data: %data }
+
+// The electricity of the transmitter: a part goes to the station as radio
+// waves, and the rest becomes heat in the body.
+#Transmit: #Reaction & {
+    waves: #Interaction & { conserved: false }
+    waste: #Interaction
+}
+
+// The radio records data at a constant rate, and sends it when the station
+// hears the satellite. The data goes from the recorder to the station, and
+// none is lost. A hot radio sends slower.
+#Radio: #Phenomenon & {
+    sky:     #SkyPort
+    bus:     #PowerPort
+    part:    #ThermalPort
+    ground:  #DataPort
+    stored:  %data                    // the data in the recorder
+    record:  %data / %time            // the data from the instrument in each second
+    packet:  %data                    // with this much data the radio sends at half of its speed
+    waiting: %ratio
+    speed:   %data / %time            // the data in each second with a full link
+    hot:     #Switch
+    sending: %data / %time
+    power:   %power                   // the power of the transmitter at full speed
+    drawn:   %power
+    beam:    %ratio                   // the part of the electricity that becomes radio waves
+    rest:    %ratio
+
+    sense:  .hot.in == .part.temperature
+    queue:  .waiting == .stored / (.stored + .packet)
+    send:   .sending == .speed * .sky.link * .waiting * .bus.supply * (1 - .hot.out)
+    feed:   .drawn == .power * .sending / .speed
+    other:  .rest == 1 - .beam
+
+    write:    #Interaction & { sink: .stored, rate: .record, conserved: false }
+    downlink: #Interaction & { source: .stored, sink: .ground.data, rate: .sending }
+    transmit: #Transmit & {
+        rate:  .drawn
+        waves: { source: .bus.charge, ratio: .beam }
+        waste: { source: .bus.charge, sink: .part.energy, ratio: .rest }
+    }
+}
+
+#Station: #Phenomenon & {
+    data: %data
+    dish: #DataPort & { data: .data }
+}
+
+// The parts that hold heat, and the paths of the heat between them.
+#Part: #HeatStore
+#Path: #Conduction
+
+orbit: #Orbit & { sunward: 1, ahead: 0, radian: 907.183s, grip: 0.5, dusk: 0.0000853,
+                  station_x: 0.5, station_y: 0.866025, near: 0.05 }
+
+bus:   #Part & { temperature: 288K, capacity: 12kJ/K }
+pack:  #Part & { temperature: 288K, capacity: 3kJ/K }
+wing:  #Part & { temperature: 300K, capacity: 4kJ/K }
+mount: #Path & { hot: bus.side, cold: pack.side, conductance: 0.5W/K }
+hinge: #Path & { hot: wing.side, cold: bus.side, conductance: 0.2W/K }
+
+// The shell of the body has the shield and the louvers. The wing has none.
+shell: #Shell & { sky: orbit.sky, part: bus.side, sunlit: 0.6m^2, area: 1.2m^2, absorb: 8pct,
+                 shut: 35pct, wide: 85pct, louver: { at: 290K }, earth: 40W, flux: 1361W/m^2 }
+cells: #Skin & { sky: orbit.sky, part: wing.side, sunlit: 1.5m^2, area: 3m^2, absorb: 70pct,
+                 emit: 85pct, earth: 90W, flux: 1361W/m^2 }
+
+battery:  #Battery & { pack: pack.side, charge: 800kJ, full: 1080kJ, low: 5pct, taper: 5pct, fit: { at: 268K } }
+array:    #Array & { sky: orbit.sky, wing: wing.side, bus: battery.terminals, area: 1.5m^2, flux: 1361W/m^2,
+                     rated: 28pct, droop: 40pct }
+computer: #Load & { bus: battery.terminals, part: bus.side, demand: 120W }
+heater:   #Heater & { bus: battery.terminals, part: pack.side, full: 60W, warm: { at: 278K } }
+
+radio:   #Radio & { sky: orbit.sky, bus: battery.terminals, part: bus.side, ground: station.dish,
+                    stored: 0MB, record: 0.02MB/s, packet: 5MB, speed: 0.4MB/s, hot: { at: 306K },
+                    power: 150W, beam: 25pct }
+station: #Station & { data: 0MB }

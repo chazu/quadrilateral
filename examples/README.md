@@ -295,3 +295,213 @@ wrote build/plant-view.html
 ```
 
 The feeder starts, the fire grows, the valve opens, the fan of a tower fails and works again, the plant goes to half load, and then the bunker is empty. The page is `plant-view.html` with the table of `quad run` in it. It computes nothing about the plant.
+
+## Four examples in other domains
+
+The plant is about heat. The next four examples are of the same size, and each is about another thing: animals, a chemical plant, a satellite, and a tribe. They use the same few parts of the language: a stock, a law for a rate, an interaction, a reaction and a port. None of them needs a new kernel in C.
+
+## predators.quad: foxes, rabbits and grass
+
+Grass grows in a valley. Rabbits eat the grass, and foxes eat the rabbits. A hill beside the valley has grass and rabbits and no foxes, and rabbits go through a pass between the two.
+
+A kind can have a unit of its own. A count of animals is a quantity, and the compiler does not let a law add rabbits to foxes:
+
+```
+%rabbits: { base: "rabbit", scale: -3, conserved: true }
+%foxes:   { base: "fox", scale: -3, conserved: true }
+```
+
+A hunt is a reaction. One amount decides two changes: the rabbits that the foxes kill. The herd loses them, and the foxes get cubs in proportion to them, with a ratio in fox/rabbit:
+
+```
+hunt: #Hunt & {
+    rate:   .hunting
+    killed: { source: .prey.animals }
+    cubs:   { sink: .animals, ratio: .litter }
+}
+```
+
+The pass moves rabbits from one herd to the other. Its interaction has a source and a sink, so no rabbit is lost or made on the way. It has the form of a wall between two rooms, with animals in the place of heat.
+
+```
+$ build/quad run examples/predators.quad --until 14600d --every 730d \
+      --set valley.rain=0.4@5475d --set valley.rain=1@6205d --set trapper.effort=0.1@9125d \
+      --show valley.grass,lowland.animals,upland.animals,foxes.animals
+time [s]    valley.grass [kg]  lowland.animals [rabbit]  upland.animals [rabbit]  foxes.animals [fox]
+0                      150000                      9000                      800                   60
+63072000           172339.721                   9120.81                 3194.997               58.589
+126144000          163870.704                 11487.142                     4060               73.488
+189216000          165449.993                 10794.786                 4083.114              103.783
+252288000          179152.794                  6741.599                 2794.252              108.895
+315360000          185493.853                  4916.086                 1902.479               69.833
+378432000           181357.52                  6379.226                 2213.227               43.605
+441504000          167109.991                 10798.555                 3600.008               42.647
+504576000            61707.59                 12401.055                 4744.936               67.694
+567648000          172826.662                  8850.521                 3277.003               78.296
+...
+1009152000          131705.82                 18793.506                 6588.112              105.989
+1072224000         160260.895                  11884.82                 4752.804              137.663
+1135296000         179734.074                  6640.694                  2697.69               94.507
+1198368000         178198.134                  7368.707                  2584.64                48.39
+1261440000          160297.17                 12803.297                 4191.901               37.033
+```
+
+The run is 40 years, with a line for each two years. The rabbits and the foxes go up and down in turn, and one turn is about ten years. Many rabbits feed many foxes, and many foxes leave few rabbits. In year 15 the rain fails for two years, and the grass falls to a third. From year 25 a trapper catches one fox in ten in each season. Then the rabbits have better years, and the turns are larger.
+
+## heat.quad and reactor.quad: a plant that makes ammonia
+
+One molecule of nitrogen and three of hydrogen make two of ammonia, and the reaction gives heat. Two valves feed the gases from their tanks to a vessel with a hot catalyst. A condenser takes the ammonia to the product tank. A jacket with cooling water takes the heat away. The parts that hold heat and the paths between them are the types of `library/heat.quad`.
+
+All masses are in one conserved kind. Each flow of the reaction goes from a gas to the ammonia, so the reaction makes no mass and loses none. The ratios are the masses for each mole:
+
+```
+#Synthesis: #Reaction & {
+    nitrogen: #Interaction & { ratio: 0.028014kg/mol }
+    hydrogen: #Interaction & { ratio: 0.006048kg/mol }
+    heat:     #Interaction & { conserved: false }
+}
+```
+
+The scarcer gas sets the pace, and a hotter catalyst is faster:
+
+```
+scarce: .pairs == .n2 * .h2 / (.n2 + .h2 + 1mol)
+warmth: .hot == .vessel.temperature / .ideal
+speed:  .active == (.hot * .hot) * (.hot * .hot) * .hot
+pace:   .making == .active * .pairs / .contact
+```
+
+The operator runs the plant with `--set`. The comment at the start of `reactor.quad` has the full command.
+
+```
+time [s]    vessel.temperature [K]  coolant.temperature [K]  reactor.ammonia [kg]  product.gas [kg]
+0                              300                      300                     0                 0
+1800                   ~652.030411                     ~300                     0                 0
+3600                   ~688.200154              ~335.920596           1.457822197      15.076942749
+5400                   ~694.772726              ~337.773163             1.4534776      36.915490515
+7200                   ~697.514541              ~338.128026           1.450476964      58.693499079
+9000                   ~698.531525              ~338.258881           1.448687314      80.436724664
+10800                  ~698.813401              ~338.300068           1.447359702     102.157021391
+12600                  ~864.307801              ~304.376921           0.012401707     119.217758964
+14400                  ~815.893203              ~303.306484           0.000000003     119.230160668
+16200                  ~602.069256              ~329.874573           1.236780158     122.701835043
+18000                  ~660.931453              ~333.586442           1.487348555     145.026329252
+19800                  ~682.893221              ~336.368246           1.455261237     167.037018937
+21600                  ~691.488704              ~337.438466           1.446911499     188.794928688
+```
+
+A heater warms the vessel for 35 minutes. Then the valves open and the pump of the jacket starts. The heat of the reaction keeps the vessel near 700 K, and the plant makes 44 kg of ammonia in each hour. At 3 hours the pump fails, and the vessel goes above 860 K. The operator closes the valves at 200 minutes. At 4 hours the pump works again, and at 260 minutes the valves open again.
+
+## heat.quad and satellite.quad: a satellite and a ground station
+
+A small satellite goes around the Earth in 95 minutes. For 36 minutes of each turn the Earth hides the Sun. A solar wing charges a battery, and the battery feeds a computer, a radio and a heater. The radio records data all the time and sends it down when the satellite is over the ground station.
+
+The heat decides much of this:
+
+- The wing is at 320 K in the light and at 190 K in the shadow. A hot cell makes less electricity.
+- The body has a shield against the sunlight, and louvers that open when the body is warm.
+- The battery pack has a heater with a thermostat. A cold battery gives less power.
+- A hot radio sends slower.
+
+The power that a surface radiates grows with the fourth power of its temperature:
+
+```
+glow: .lost == 5.670374e-8W/m^2/K^4 * .area * .emit
+               * .part.temperature * .part.temperature * .part.temperature * .part.temperature
+```
+
+The electricity of the computer becomes heat in the body. The interaction has a source and a sink of the kind `%energy`, so no energy is lost between the battery and the body:
+
+```
+use: #Interaction & { source: .bus.charge, sink: .part.energy, rate: .drawn }
+```
+
+One turn, with a line for each ten minutes:
+
+```
+$ build/quad run library/heat.quad examples/satellite.quad --until 100min --every 10min \
+      --show orbit.sunward,wing.temperature,battery.level,radio.stored
+time [s]     orbit.sunward  wing.temperature [K]   battery.level  radio.stored [MB]
+0                        1                   300     ~0.74074074                  0
+600            0.789431167           ~318.583825    ~0.902988083           3.772275
+1200           0.245796267           ~319.625239    ~0.976265178           0.392883
+1800          -0.402115064           ~303.219731    ~0.980035122           6.632683
+2400          -0.880057811           ~227.364043    ~0.922788537           17.70306
+3000          -0.986982466           ~199.352542    ~0.859250439          29.432345
+3600          -0.677649148            186.123487    ~0.796117162          41.284522
+4200          -0.082634384           ~257.085889    ~0.877417752          53.153832
+4800           0.547502647           ~314.761426    ~0.977488301          64.969925
+5400           0.947196397              319.5028    ~0.985594531          76.521222
+6000           0.946851879           ~319.785142    ~0.985400074          85.643068
+```
+
+`orbit.sunward` is 1 on the side of the Sun and -1 behind the Earth. The station is below the place that the satellite passes after 16 minutes, so the recorder is almost empty at 1200 s.
+
+Twelve hours, with a line for each hour (the comment at the start of `satellite.quad` has the command, and the run needs about 20 seconds):
+
+```
+time [s]    wing.temperature [K]  bus.temperature [K]  pack.temperature [K]   battery.level  station.data [MB]
+0                            300                  288                   288     ~0.74074074                  0
+3600                 ~186.123378          ~282.423216           ~287.604689    ~0.796117162          30.715509
+7200                  318.706486          ~288.273503           ~287.840701    ~0.984016589         141.692882
+10800                ~318.569517           286.367054           ~287.035968    ~0.984428468         145.184648
+14400                ~199.106085          ~273.212645            285.411397    ~0.975249568         258.570289
+18000                ~319.612181          ~272.493124           ~282.650895    ~0.985539693         350.941683
+21600                 299.798809           262.589636           ~281.698158     ~0.99731351         372.929698
+25200                ~227.036117          ~267.451491            282.371777    ~0.983286369         486.297089
+28800                ~319.741594          ~284.316698           ~284.113564    ~0.984970502         490.364642
+32400                 194.378565          ~282.015147            286.104071    ~0.786170874         600.777742
+36000                ~303.500891          ~316.729482            296.873117      0.98106655         604.951159
+39600                ~319.722638          ~309.108589           ~296.711565    ~0.985769868          606.27922
+43200                ~191.930592          ~286.664559            301.307151    ~0.829405095         609.812285
+```
+
+From 3 h to 7 h the computer is in a mode with little power. The body falls to 263 K, and the heater keeps the pack near 282 K. At 9 h a tear in the shield lets more sunlight in. The body goes above 310 K with open louvers, and the radio sends almost nothing. The station gets 9 MB in three hours. Before, it got 115 MB in each turn.
+
+## tribe.quad and tribe.sh: hunters and gatherers, with storms
+
+A tribe hunts game, gathers plants and catches fish. The people carry the food to a larder and eat from it. Well-fed people have more children, and hungry people die sooner. The game, the plants and the fish grow again, but slower when there are few of them. So the tribe grows until the land gives only enough food. With no storm, 20 people become 132 in about 100 years, and then the number stays the same.
+
+The work for food is an interaction with a source and a sink. The food that leaves the land is the food that comes to the larder.
+
+```
+work:  .haul == .band.people * .share * .skill * .found * .calm / .day
+carry: #Interaction & { source: .land.food, sink: .store.food, rate: .haul }
+```
+
+A storm is an input, `sky.storm`, from 0 to 1. In a storm nobody goes out for food. The storm wrecks huts, wets the food in the larder, and its lightning burns a part of the plants. People with no roof can die. The language has no random number, so a script draws the storms from a seed and gives them to the run with `--set`:
+
+```
+$ examples/tribe.sh 1
+storms (strength@start, then 0@end): 0.79@1640d 0@1641d 0.94@1883d 0@1887d 0.48@3664d 0@3665d ...
+time [s]    band.people [person]        band.fed  herds.food [kg]  groves.food [kg]  river.food [kg]  larder.food [kg]  camp.huts [hut]
+0                             20    ~0.869565217            50000             70000            18000               400                4
+157680000                 22.885    ~0.922263248        55570.043         73338.763        18731.629           814.518            6.293
+315360000                 24.332    ~0.924182449        55359.809         74980.439         18654.97           889.789             7.25
+...
+1261440000                 49.49    ~0.905863152        49818.375         65098.259        17131.735          1428.702           12.164
+1419120000                52.073    ~0.875679026        48569.828         52198.672        16837.571          1100.359            10.04
+1576800000                59.641    ~0.907127767        47875.336         67048.144        16513.775          1747.627           18.118
+...
+3153600000               125.481    ~0.809964324        28704.449         48568.785        11429.918          1604.464           39.964
+3311280000                 125.7    ~0.785956814        27358.203          44519.92        11244.024          1384.694           35.299
+3468960000               116.287    ~0.802618357        29410.006          45805.49         12067.54          1418.583           30.109
+3626640000               122.432    ~0.819249787        29806.712         49664.962        11729.212          1664.768           38.778
+...
+4730400000               129.655    ~0.792701365        26422.065         46972.144        10984.431          1487.386           41.646
+```
+
+The run is 150 years, with a line for each five years. A storm of four days comes just before year 45. The line of year 45 has fewer plants, less food and fewer huts. The line of year 50 has more huts than before. Three storms come between year 104 and year 109, and the tribe goes from 126 people to 116. Fifteen years later it has 128. Another seed gives other storms: `examples/tribe.sh 7`.
+
+## What the four examples do in another way, because the language lacks a part
+
+Each point has the way that the examples use now.
+
+- **No random number in source.** The script `tribe.sh` draws the storms. The runtime has a generator for kernels (ADR 0002), and source cannot reach it.
+- **No switch in a law.** A law has no `if`, and source cannot state a phenomenon that exists only while a condition holds. So a thermostat, the louvers and the shadow of the Earth are soft switches: a quotient that goes from 0 to 1, such as `x / (x + 1)`. The type `#Switch` in `satellite.quad` is one.
+- **No functions.** A law has `+ - * /` only. A power is a product of the same value, and the law of Arrhenius is a fifth power. No law has a square root, a sine or a largest value.
+- **No clock.** A law cannot read the time. The place of the satellite is two stocks that turn around each other.
+- **Two phenomena cannot each connect to the other.** The message is "instance band refers to itself". In `tribe.quad` the camp connects to the tribe, and the deaths in a storm are an interaction of the camp.
+- **A port cannot show a field with a default.** The message is "adds a constraint to it". In `tribe.quad` the instance gives `storm: 0`.
+- **A field cannot share a value that is behind a connection.** `louver: #Switch & { in: .part.temperature }` is an error. The field has the mark `@derived`, and a law gives it the value: `.louver.in == .part.temperature`.
+- **A world with many laws is slow.** The satellite has about 650 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 18 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.

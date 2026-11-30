@@ -1,0 +1,151 @@
+// A small plant that makes ammonia from nitrogen and hydrogen. Use this file
+// with the library of heat:
+//
+//   build/quad run library/heat.quad examples/reactor.quad --until 6h --every 15min \
+//       --set heater.power=40000@0s \
+//       --set heater.power=0@35min --set pump.conductance=85@35min \
+//       --set n2valve.setting=0.01@35min --set h2valve.setting=0.00216@35min \
+//       --set pump.conductance=5@3h \
+//       --set n2valve.setting=0@200min --set h2valve.setting=0@200min \
+//       --set pump.conductance=85@4h \
+//       --set n2valve.setting=0.01@260min --set h2valve.setting=0.00216@260min \
+//       --show vessel.temperature,coolant.temperature,reactor.making,reactor.nitrogen,reactor.ammonia,product.gas
+//
+// One molecule of nitrogen and three of hydrogen make two of ammonia, and
+// the reaction gives heat: N2 + 3 H2 -> 2 NH3. The gases react on a hot
+// catalyst in the vessel. A condenser takes the ammonia out of the vessel
+// to the product tank. A jacket with cooling water takes the heat away.
+//
+// The operator starts the plant with --set. A heater warms the vessel for
+// 35 minutes. Then the valves open, the pump of the jacket starts, and the
+// heat of the reaction keeps the vessel hot. After 3 hours the pump fails,
+// and the vessel becomes hotter. The operator closes the valves, and opens
+// them again when the pump works.
+//
+// The masses are in one conserved kind. The two flows of the reaction go
+// from a gas to the ammonia, so the reaction makes no mass and loses none.
+
+%mass:   { dimension: "kg", scale: -9, conserved: true }
+%amount: { dimension: "mol", scale: -9 }
+%flow:   { dimension: "kg/s", scale: -9 }
+
+// What a pipe shows of a tank or of the vessel: the mass of one gas.
+#GasPort: #Port & { gas: %mass }
+
+// A tank of one gas.
+#Tank: #Phenomenon & {
+    gas:  %mass
+    pipe: #GasPort & { gas: .gas }
+}
+
+// A valve between two tanks. The operator gives the flow. The valve gives
+// less when the tank before it is almost empty, so the gas does not go
+// below zero.
+#Valve: #Phenomenon & {
+    from:    #GasPort
+    to:      #GasPort
+    setting: *0kg/s | %flow           // an input: the flow that the operator asks for
+    reserve: %mass                    // with this much gas, the valve gives half of the setting
+    level:   %ratio
+    flow:    %mass / %time
+
+    fill:     .level == .from.gas / .reserve
+    throttle: .flow == .setting * .level / (.level + 1)
+    move:     #Interaction & { source: .from.gas, sink: .to.gas, rate: .flow }
+}
+
+// The reaction has the rate one time, in moles of nitrogen for each second.
+// Each mole takes 28.014 g of nitrogen and 6.048 g of hydrogen (three moles
+// of H2), makes 34.062 g of ammonia, and gives the heat `enthalpy`.
+#Synthesis: #Reaction & {
+    nitrogen: #Interaction & { ratio: 0.028014kg/mol }
+    hydrogen: #Interaction & { ratio: 0.006048kg/mol }
+    heat:     #Interaction & { conserved: false }
+}
+
+// The vessel with the catalyst. It holds the two gases and the ammonia.
+// The scarcer gas sets the pace. A hotter catalyst is faster: the reaction
+// is slow in a cold vessel, and at 800 K it has two times the rate of 700 K.
+#Reactor: #Phenomenon & {
+    vessel:   #ThermalPort
+    nitrogen: %mass
+    hydrogen: %mass
+    ammonia:  %mass
+    n2:       %amount                 // the moles of nitrogen
+    h2:       %amount                 // the moles of hydrogen, as sets of three
+    pairs:    %amount                 // the moles that can react: near the scarcer of the two
+    ideal:    %temperature            // the temperature of the catalyst for which `contact` holds
+    hot:      %ratio                  // the temperature, as a multiple of `ideal`
+    active:   %ratio                  // how fast the catalyst is: 1 at `ideal`
+    contact:  %time                   // at `ideal`, the gas reacts with this time constant
+    making:   %amount / %time         // the moles of nitrogen that react in each second
+    enthalpy: %energy / %amount       // the heat from each mole of nitrogen
+    thermal:  %energy / %time         // the heat that the reaction gives in each second
+
+    count_n: .n2 == .nitrogen / 0.028014kg/mol
+    count_h: .h2 == .hydrogen / 0.006048kg/mol
+    // the product over the sum is near the smaller of the two. The 1 mol
+    // keeps the quotient defined in an empty vessel.
+    scarce:  .pairs == .n2 * .h2 / (.n2 + .h2 + 1mol)
+    warmth:  .hot == .vessel.temperature / .ideal
+    // the language has no power and no exp. This product is the fifth power
+    speed:   .active == (.hot * .hot) * (.hot * .hot) * .hot
+    pace:    .making == .active * .pairs / .contact
+    output:  .thermal == .making * .enthalpy
+
+    react: #Synthesis & {
+        rate:     .making
+        nitrogen: { source: .nitrogen, sink: .ammonia }
+        hydrogen: { source: .hydrogen, sink: .ammonia }
+        heat:     { sink: .vessel.energy, ratio: .enthalpy }
+    }
+
+    n2in: #GasPort & { gas: .nitrogen }
+    h2in: #GasPort & { gas: .hydrogen }
+    out:  #GasPort & { gas: .ammonia }
+}
+
+// The condenser cools the gas of the loop, and the ammonia becomes a liquid
+// that goes to the product tank. It takes the part 1/pass of the ammonia in
+// each second.
+#Condenser: #Phenomenon & {
+    loop: #GasPort
+    tank: #GasPort
+    pass: %time
+    draw: %mass / %time
+    take: .draw == .loop.gas / .pass
+    move: #Interaction & { source: .loop.gas, sink: .tank.gas, rate: .draw }
+}
+
+// An electric heater for the start. The power is an input.
+#Heater: #Phenomenon & {
+    part:  #ThermalPort
+    power: *0W | %energy / %time
+    heat:  #Interaction & { sink: .part.energy, rate: .power, conserved: false }
+}
+
+// The parts that hold heat, and the paths of the heat between them. The
+// types are those of the library: a store of heat, and a conduction.
+#Part: #HeatStore
+#Path: #Conduction
+
+vessel:  #Part & { temperature: 300K, capacity: 200kJ/K }
+coolant: #Part & { temperature: 300K, capacity: 400kJ/K }
+air:     #Part & { temperature: 300K, capacity: 10TJ/K }
+
+// The conductance of the jacket follows the pump: 0 is a pump that stands.
+pump:     #Path & { hot: vessel.side,  cold: coolant.side, conductance: 0W/K }
+radiator: #Path & { hot: coolant.side, cold: air.side,     conductance: 800W/K }
+lagging:  #Path & { hot: vessel.side,  cold: air.side,     conductance: 5W/K }
+heater:   #Heater & { part: vessel.side }
+
+nitrogen: #Tank & { gas: 500kg }
+hydrogen: #Tank & { gas: 110kg }
+product:  #Tank & { gas: 0kg }
+
+n2valve: #Valve & { from: nitrogen.pipe, to: reactor.n2in, reserve: 1kg }
+h2valve: #Valve & { from: hydrogen.pipe, to: reactor.h2in, reserve: 1kg }
+
+reactor: #Reactor & { vessel: vessel.side, nitrogen: 0kg, hydrogen: 0kg, ammonia: 0kg,
+                      ideal: 700K, contact: 60s, enthalpy: 92.2kJ/mol }
+condenser: #Condenser & { loop: reactor.out, tank: product.pipe, pass: 120s }

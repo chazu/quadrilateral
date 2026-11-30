@@ -1,0 +1,149 @@
+// Foxes, rabbits and grass in a valley, with a hill beside it. Run it with:
+//
+//   build/quad run examples/predators.quad --until 14600d --every 365d \
+//       --set valley.rain=0.4@5475d --set valley.rain=1@6205d \
+//       --set trapper.effort=0.1@9125d \
+//       --show valley.grass,lowland.animals,upland.animals,foxes.animals
+//
+// The grass grows. The rabbits eat the grass, and the foxes eat the rabbits.
+// More rabbits feed more foxes, and more foxes leave fewer rabbits, so the
+// numbers go up and down in turn. One turn is about ten years.
+//
+// The hill has grass and rabbits and no foxes. Rabbits go through a pass
+// between the hill and the valley, to the side that has fewer of them.
+//
+// The run is 40 years. In year 15 the rain fails for two years: `rain` is an
+// input, and --set gives it. From year 25 a trapper catches one fox in ten
+// in each season. Then the rabbits have better years, and the turns are larger.
+//
+// A number of animals is a quantity with a fraction, as a mass is. The file
+// has no kernel in C: each change is an interaction with a rate from a law.
+
+%grass:   { dimension: "kg", scale: -3, conserved: true }
+%rabbits: { base: "rabbit", scale: -3, conserved: true }
+%foxes:   { base: "fox", scale: -3, conserved: true }
+
+// What an animal sees of a pasture, of a herd of rabbits, and of the foxes.
+#GrassPort:  #Port & { grass: %grass }
+#RabbitPort: #Port & { animals: %rabbits }
+#FoxPort:    #Port & { animals: %foxes }
+
+// Grass grows in proportion to the grass that stands, and slower when the
+// pasture is almost full. With no rain it grows less.
+#Pasture: #Phenomenon & {
+    grass:  %grass
+    full:   %grass                    // the grass on a pasture with no animals
+    regrow: %time                     // a thin pasture grows by 1/regrow of its grass in each second
+    rain:   *1 | %ratio               // an input: 1 is a usual year, and 0 is no rain
+    room:   %ratio                    // the part of the pasture that is free
+    growth: %grass / %time
+
+    space:  .room == 1 - .grass / .full
+    grow:   .growth == .rain * .grass * .room / .regrow
+    sprout: #Interaction & { sink: .grass, rate: .growth, conserved: false }
+    edge:   #GrassPort & { grass: .grass }
+}
+
+// One amount decides two changes: the grass that the rabbits eat. The
+// pasture loses it, and the herd gets young in proportion to it.
+#Graze: #Reaction & {
+    eaten: #Interaction & { ratio: 1, conserved: false }
+    young: #Interaction & { conserved: false }
+}
+
+// A herd of rabbits on one pasture. A rabbit finds less than its ration
+// when the grass is thin. Rabbits die of age at a constant part of the herd.
+#Herd: #Phenomenon & {
+    pasture: #GrassPort
+    animals: %rabbits
+    ration:  %grass / %rabbits        // the grass that a rabbit eats in the time `meal` on a full pasture
+    meal:    %time
+    thin:    %grass                   // with this much grass, a rabbit finds half of its ration
+    found:   %ratio                   // the part of its ration that a rabbit finds
+    grazing: %grass / %time           // the grass that the herd eats in each second
+    litter:  %rabbits / %grass        // the young from each kilogram of grass
+    life:    %time
+    dying:   %rabbits / %time
+
+    search: .found == .pasture.grass / (.pasture.grass + .thin)
+    eat:    .grazing == .animals * .ration * .found / .meal
+    age:    .dying == .animals / .life
+
+    graze: #Graze & {
+        rate:  .grazing
+        eaten: { source: .pasture.grass }
+        young: { sink: .animals, ratio: .litter }
+    }
+    death: #Interaction & { source: .animals, rate: .dying, conserved: false }
+    flank: #RabbitPort & { animals: .animals }
+}
+
+// The rabbits that the foxes kill, and the cubs in proportion to them.
+#Hunt: #Reaction & {
+    killed: #Interaction & { ratio: 1, conserved: false }
+    cubs:   #Interaction & { conserved: false }
+}
+
+// The foxes hunt one herd. The laws have the form of the laws of the herd,
+// one level higher: the prey is a herd, where the herd has grass.
+#Pack: #Phenomenon & {
+    prey:    #RabbitPort
+    animals: %foxes
+    ration:  %rabbits / %foxes        // the rabbits that a fox eats in the time `meal` among many rabbits
+    meal:    %time
+    rare:    %rabbits                 // with this many rabbits, a fox catches half of its ration
+    found:   %ratio
+    hunting: %rabbits / %time         // the rabbits that the foxes kill in each second
+    litter:  %foxes / %rabbits        // the cubs from each rabbit
+    life:    %time
+    dying:   %foxes / %time
+
+    search: .found == .prey.animals / (.prey.animals + .rare)
+    eat:    .hunting == .animals * .ration * .found / .meal
+    age:    .dying == .animals / .life
+
+    hunt: #Hunt & {
+        rate:   .hunting
+        killed: { source: .prey.animals }
+        cubs:   { sink: .animals, ratio: .litter }
+    }
+    death: #Interaction & { source: .animals, rate: .dying, conserved: false }
+    den:   #FoxPort & { animals: .animals }
+}
+
+// A pass between two herds. Rabbits go to the side with fewer rabbits for
+// its size. The interaction has a source and a sink, so no rabbit is lost
+// or made on the way.
+#Pass: #Phenomenon & {
+    near:    #RabbitPort
+    far:     #RabbitPort
+    size:    %ratio                   // how many times larger the near range is
+    journey: %time
+    moving:  %rabbits / %time         // from near to far. A negative value goes the other way
+    drift:   .moving == (.near.animals - .far.animals * .size) / .journey
+    cross:   #Interaction & { source: .near.animals, sink: .far.animals, rate: .moving }
+}
+
+// A trapper catches a part of the foxes in each season. The effort is an
+// input: 0 is no trapper.
+#Trapper: #Phenomenon & {
+    quarry: #FoxPort
+    effort: *0 | %ratio
+    season: %time
+    catch:  %foxes / %time
+    snare:  .catch == .quarry.animals * .effort / .season
+    take:   #Interaction & { source: .quarry.animals, rate: .catch, conserved: false }
+}
+
+valley: #Pasture & { grass: 150000kg, full: 200000kg, regrow: 30d }
+hill:   #Pasture & { grass: 50000kg,  full: 60000kg,  regrow: 30d }
+
+lowland: #Herd & { pasture: valley.edge, animals: 9000rabbit, ration: 0.15kg/rabbit, meal: 1d,
+                   thin: 120000kg, litter: 0.04rabbit/kg, life: 500d }
+upland:  #Herd & { pasture: hill.edge, animals: 800rabbit, ration: 0.15kg/rabbit, meal: 1d,
+                   thin: 36000kg, litter: 0.04rabbit/kg, life: 500d }
+pass:    #Pass & { near: lowland.flank, far: upland.flank, size: 3.3, journey: 400d }
+
+foxes:   #Pack & { prey: lowland.flank, animals: 60fox, ration: 1rabbit/fox, meal: 2d,
+                   rare: 10000rabbit, litter: 0.012fox/rabbit, life: 365d }
+trapper: #Trapper & { quarry: foxes.den, season: 180d }
