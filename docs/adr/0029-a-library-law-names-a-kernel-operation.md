@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A library law names the kernel operation that computes it, and a kernel reports rates to the stepper of the host
@@ -49,9 +49,13 @@ The owner decided six more points on 2026-11-29:
 11. The system sets the digits of a computed field. ADR 0030 has this point.
 12. The library names a type by its law, such as `#Conduction`. A component such as `#Wall` is content.
 
+The owner decided one more point on 2026-11-29, with ADR 0031:
+
+13. A kernel exports its types, and content refers to them. An author does not copy a law to use a kernel. The words of the owner: "Kernels should export entities which can be referenced in content to avoid this duplication." The owner agreed to this form: a kernel carries its types, and a load of the kernel `heat` gives content those types under the package name `heat`.
+
 Each other point of this ADR is a detail that the owner did not decide. The section "What this ADR adds to the short form" lists them.
 
-No code of this ADR exists, and no measurement supports it.
+The owner accepted this ADR on 2026-11-29, after the build. The section "Notes from the implementation" says what the code has and what it does not have.
 
 ## Decision
 
@@ -60,8 +64,10 @@ No code of this ADR exists, and no measurement supports it.
 | Tier | What it is | What it knows |
 |---|---|---|
 | The system | The language, the IR, the network, the scheduler, the stepper | No physics, and no name of a kernel |
-| The kernels | One kernel for each domain of physics, in C | The fast arithmetic of the laws of its domain |
-| The content | The standard library and the files of an author, in Quadrilateral | What each law means |
+| The kernels | One kernel for each domain of physics: its operations in C, and the types that it exports in Quadrilateral | The laws of its domain, and their fast arithmetic |
+| The content | The files of an author, in Quadrilateral | The things of one simulated world, and each law that no kernel exports |
+
+The **library** of a kernel is the set of the types that the kernel exports. A **library type** is one of them. The library is a part of the kernel, and it is not a part of the content.
 
 ### 2. The law and its mark
 
@@ -79,7 +85,7 @@ A library type has the complete law and one line that names a kernel operation. 
 }
 ```
 
-A component is content, in one line: `#Wall: #Conduction`. A door, a window and the wall of a pipe use the same library type.
+The kernel `heat` exports this type, and content refers to it with the package name of the kernel: `heat.#Conduction`. A component is content, in one line: `#Wall: heat.#Conduction`. A door, a window and the wall of a pipe use the same library type. No author copies the law.
 
 - The law is the meaning. The type is complete with no mark, and it then runs as the content of an author runs.
 - The mark is the last line. It is only for speed. `heat` is the kernel, and `conduction` is its operation.
@@ -120,7 +126,9 @@ The kind Evolution of ADR 0009 stays, for a domain whose kernel does more than a
 
 - The front end has no name of a kernel. The program that uses the library gives it the list of the kernels. `QiOptions.kernels` is that list today, and `qi_find_kernel` reads it before its own list.
 - The standard set of kernels is a library of its own, and not a part of `libquad.a`.
-- The standard library of types is a directory of `.quad` files.
+- A kernel carries its library. A program that gives the front end a kernel gives it the types of that kernel with it. An author names no library file.
+- The types of a kernel have the package name of the kernel: `heat.#Conduction`, `heat.#HeatStore`.
+- The first version of this ADR said: "The standard library of types is a directory of `.quad` files." Decision 13 of the owner replaces that line.
 
 ### 9. What this replaces
 
@@ -139,6 +147,7 @@ The owner did not decide these points:
 5. The kind Evolution stays as the exception (section 7).
 6. The kernels are a library of their own, and the front end gets them as a list (section 8).
 7. The room kernels do not change (section 9).
+8. For decision 13: how a kernel in C carries its types, and the rule for the kinds of a library (open point 8).
 
 On 2026-11-29 the owner left four points to the build:
 
@@ -167,12 +176,17 @@ On 2026-11-29 the owner left four points to the build:
 6. **Names.** The names of the standard kernels, of their operations, and of the directories.
 7. **Two kernels for one law.** The design allows several evaluators for a phenomenon, and the runtime selects one. With the mark in the library, a second kernel needs a second mark or a list of the kernel. Later.
 
+8. **The form of an export** (decision 13). Three details are open:
+   - How a kernel in C carries its types: as text in the kernel, or as a file that the kernel names.
+   - The kinds. A library also has kinds, such as `%energy`. A copy of `library/heat.quad` with the line `package heat` does not load today. Its line `%temperature: { scale: -6 }` then makes a new kind `heat.%temperature`, and that kind needs a dimension.
+   - If a type name with no package, such as `#Conduction`, stays valid for a time.
+
 ## Considered options
 
 For the link between a law and a kernel:
 
 - **The library marks the law (chosen).** Simple, and the design sketch has this form.
-- **The kernel lists the library types that it handles.** Two kernels can then offer one law. It is one more list to keep correct. It can come later (open point 8).
+- **The kernel lists the library types that it handles.** Two kernels can then offer one law. It is one more list to keep correct. It can come later (open point 7).
 - **The system matches the form of a law.** A law of an author could also get a kernel. It is hard to build, and a small change of a law loses the kernel with no message.
 
 For the meeting of a kernel and the laws of an author:
@@ -184,7 +198,18 @@ For the meeting of a kernel and the laws of an author:
 ## Consequences
 
 - A kernel in the standard set must compute with ranges and with whole numbers. This is more work for the author of a kernel than floating point.
-- The physics of a library type is in two places, as today. The check build now compares them.
+- The physics of a library type is in two places, as today. The law is in the library of the kernel, and the arithmetic is in the operation in C. The check build now compares them. The two places belong to the kernel. The content of an author has neither.
 - The world needs kernels that belong to the world and not to one phenomenon. This changes the first version of the scheduler (`include/quad/world.h`).
 - The error for a rate together with an evaluator goes for an operation that reports rates. It stays for a kernel that advances itself.
 - A kernel that reports rates is fast only if the host can skip the propagators that it covers. Open points 1 to 3 decide how much it can skip.
+
+## Notes from the implementation
+
+The work list (`docs/step-method-open-problems.md`, "ADR 0029: the heat kernel, 2026-11-29") has the results of the build and of each acceptance test. This section has only the differences from the text above.
+
+- **The export of decision 13 is not built.** The kernel `heat` is `kernels/heat.c`, and its types are in `library/heat.quad`. An author names that file in each command, and the types have no package name: content writes `#Conduction`. Only the text of each `evaluator` line connects the two files.
+- **The kernel and the laws agree bit for bit** in each input of the work list. Decision 8 asks only for agreement inside the tolerance.
+- **Acceptance test 3 passes in part.** No law of the library runs. The propagator runs still grow with the count of the walls, because of the copies that the rate kernel needs.
+- **Acceptance test 5 passes in part.** The system does not have the name `heat`. The older kernels (`native.conduction`, `native.rate`, the room kernels) are still in `libquad.a`.
+- **The fit test is strict.** If a law of an author reads the temperature of a store, the storage law of that store runs as propagators. In `examples/satellite.quad` this is the case for each of the three stores.
+- **`native.conduction` is still there**, and `examples/thermal.quad` still names it.
