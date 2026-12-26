@@ -1438,7 +1438,7 @@ bool types_build(Front *c)
         }
         for (size_t i = 0; i < sets.n; i++) {
             SymVec *s = &sets.v[i];
-            qsort(s->v, s->n, sizeof(Sym), cmp_sym);
+            if (s->n) qsort(s->v, s->n, sizeof(Sym), cmp_sym);
             size_t k = 0;
             for (size_t j = 0; j < s->n; j++) if (!k || s->v[k - 1] != s->v[j]) s->v[k++] = s->v[j];
             s->n = k;

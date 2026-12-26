@@ -63,11 +63,7 @@ static bool inst_build(QfOp *c, uint32_t i);
 
 static void build_error(Build *b, Loc loc, const char *fmt, const char *arg)
 {
-    if (b->ok) {
-        char msg[512];
-        snprintf(msg, sizeof msg, fmt, arg);
-        qf_diag(b->c->f, true, loc, "%s", msg);
-    }
+    if (b->ok) qf_diag(b->c->f, true, loc, fmt, arg);
     b->ok = false;
 }
 
