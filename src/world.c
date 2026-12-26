@@ -1676,7 +1676,7 @@ static QwStatus commit(QWorld *w)
 {
     QwStatus st = commit_check(w);
     if (st) return st;
-    qsort(w->changed, w->nchanged, sizeof *w->changed, cmp_cell);
+    if (w->nchanged) qsort(w->changed, w->nchanged, sizeof *w->changed, cmp_cell);
     for (size_t i = 0; i < w->nchanged; i++) {
         QnCell c = w->changed[i];
         QInterval base = qn_base(w->net, c);

@@ -1,0 +1,75 @@
+# Quadrilateral research plan
+
+The next milestone is a semantics an evaluator can fail. Keep the C runtime and use it as one implementation under test. The [design questions](quadrilateral-design.md#18-open-questions) set the agenda. The [original discussion](Brigadoon%20Triangle%20Language%20(2026-11-20).md#L873-L897) distinguishes the meaning of a law from the directions in which a kernel can evaluate it.
+
+## Acceptance criteria
+
+1. **Relational semantics** (questions 2, 3, 5, 9, 11). Enumerate a finite relation independently of elaboration. Compare every ground row with compiled, unified source including a typed port. Check forward and inverse projections, conservation at commit and sound narrowing under partial information. Try to disprove completeness and unconditional order independence.
+2. **Differential semantics** (questions 3, 7, issues `quad-ijx.5`, `quad-atj.4`). Attempt to reconstruct observations from the base log alone. Maintain one recursive positive query with cell feedback. Compare each signed update with a fresh fixed point, including removal of multiple supports, cycles, model switches, lifecycle, restore and replay. Count global inspection separately from work in unrelated components.
+3. **Fidelity** (questions 4, 6, 8, 10, issues `quad-ft5.1`, `quad-ft5.2`, `quad-h21.5`). Reuse the first relation. Check every block and input for trace and successor agreement. Require fewer blocks than states, at most two observable outcomes per block/input and exactly one for an exact deterministic quotient. Find an endpoint-only counterexample. Reconstruct only from reachable witnesses and invalidate a prediction on a mid-horizon input change before committing dependent work.
+
+## Decisions
+
+Keep question 1 closed for this milestone. Use one clock and the existing C interface. Keep new mechanisms in a prototype until they survive the comparisons. A counterexample is a result. Record the smaller surviving claim and the next obligation before expanding the language, choosing a differential backend or automating model selection. No domain demonstration is an acceptance criterion.
+
+## Results on the first finite fragment
+
+Run `make research` from the repository root. It builds the C harness and reads [the source relation](proto/semantics/relation.quad). The same checks run under `make test`. Each comparison exits nonzero on a mismatch. The negative controls intentionally require a counterexample. If the solver or log improves, review the corresponding claim and test together.
+
+### 1. One meaning with distinct evaluation modes
+
+**Supported on the finite fragment. Completeness of local inference is refuted.** A state consists of two nonnegative integers summing to two, a phase bit and a private tag bit. A typed port supplies a swap bit and whether time elapses. A swap exchanges the integers and complements both bits. A public pulse occurs on an elapsed swap from phase one. The observation is the first coordinate at the endpoints plus that interval event. A zero-duration identity is a constraint check, a zero-duration swap is a jump, and an elapsed step is an evolution.
+
+[The independent predicate](proto/semantics/relation.c) uses conservation and permutation. The unified declaration uses arithmetic differences, shared paths and Boolean laws. The harness fixes the finite input universe and existentially hides intermediates. It checks both balanced and unbalanced candidates. The published language still relies on external code for the act of committing a transition.
+
+| Obligation | Result |
+|---|---|
+| Exact agreement on ground candidates | 10,368 candidates, 48 admitted, zero differences |
+| Forward, backward and partial projections | 144 checks retained the witness. Extra possibilities are allowed |
+| Range enclosure of the first output | 18 input boxes, 320 witness checks. The specialized projection also returned the tight interval hull |
+| [Host transfers](proto/semantics/commit.c) | 24 zero-time map calls and 24 elapsed advances agreed with the relation and conserved the total |
+| Mid-interval input changes | All 24 interrupted predictions were recomputed and matched a fresh run with the final control |
+
+The last check uses two ticks per interval. The evaluator caches its control during prediction and declares that assumption. It publishes only at the second tick. A change at tick one therefore tests invalidation before commitment. This contract does not describe continuous forcing or independently advancing clocks.
+
+[The Boolean harness](proto/semantics/logic.c) checked all 63 placements of NOT, AND and OR on three labelled cells, including aliases. All 7,875 comparable pairs of nonempty input domains preserved order under one application and each application contracted the store. Contradictions collapse to one inconsistent result. For this finite family, fair iteration terminates because each strict change removes a possibility. By monotonicity every common fixed point below the initial domains stays below every iterate under set inclusion. Fairness gives a common fixed point at termination, hence the greatest such point. A budget stop is outside this argument.
+
+All 54,432 two-law networks agreed in both insertion orders and preserved all solutions. Yet 1,230 of 19,944 unsatisfiable cases settled without a contradiction. Another 1,728 satisfiable cases retained unsupported values. An odd cycle of negations is a short witness. Conflicting one-way copies also return different answers in opposite orders. The latter is an API counterexample outside the relational operator family. No compiler-generated conflict is assumed.
+
+### 2. Changes to settled observations suffice for one recursive query
+
+**A base log cannot determine the settled answer.** Staying in model A and switching to B can both emit zero base writes. The latter changes the selected binding and flips a derived condition. A consumer given only the old answer and that log cannot distinguish the two executions.
+
+[The prototype](proto/semantics/delta.c) observes stable keys for model, port target, existence, input and condition, preserving unknown. An entailed Boolean emits a fact. Joining that fact with an edge yields support for the next Boolean. Inside an epoch this grows a finite set of facts and shrinks domains. For insertions, join old facts with new edges and newly proved facts with all edges. For deletions, rebuild the affected recursive component to remove circular support. Publish additions and removals only after closure. The test consumer applies each difference to its own state.
+
+All 512 combinations of six directed edges and three seeds were checked under all nine single-bit flips and reversals. All 4,608 transitions and their reversals matched independent matrix closure. Counting setup and repositioning between inputs, maintenance made 26,456 join probes and zero in the disconnected partition after initialization. The checker inspected 19,457 partitions. The units differ. These counts establish locality under known partitioning. Measuring speed requires a separate benchmark.
+
+Eight recorded world calls produced identical deltas on replay, including multiple supports, deletion of the last support, a cycle, and changes at the same world time. Restoring a snapshot over a different live view removed stale results. A separate run checked six internal boundaries. The observer combines the base log with explicit checks for a model switch and a change of existence. It matched a full read on all six, including four structural changes and two unchanged views. This uses hand-declared dependencies and one known binding per model. Automatic discovery of dirty partitions and a production change stream remain open.
+
+### 3. Endpoint equality loses causal information
+
+**Twelve states reduce exactly to six for the declared observation. Three suffice for endpoints alone.** [Partition refinement](proto/semantics/fidelity.c) begins with equal public coordinates and splits blocks with different event or successor signatures for any input. At stability, the same input gives the same event and next block for every member. Induction on input sequence length proves identical observable traces at every finite length. The tag can be forgotten. Phase cannot.
+
+Unioning outcomes instead of splitting gives a sound three-block enclosure with at most two possibilities per step. At coordinate one a swap leaves the endpoint unchanged. Two successive elapsed swaps each permit a pulse in isolation, but after one pulse the phase is zero. A second consecutive pulse is impossible. An overlapping prediction can also omit a legal outcome. Both errors have executable witnesses.
+
+Through depth four, the three-block model admitted 1,680 realizable prefixes and 270 impossible next extensions. The six-block model admitted 2,040 prefixes and zero impossible extensions. Counts start from each model's own blocks and stop at the first impossible extension. Reconstruction filters reachable fine states by the observed history, compares them to replay from all initial witnesses, and repeats seeded selection for four seeds. An empty set refuses reconstruction. Storing witnesses can cost more than retaining phase. No runtime saving is claimed.
+
+## Second series completed
+
+[What must a model preserve?](proto/observations/README.md) tests every binary transition relation, compiles observation requests into a differential stream, measures the information required for reification and checks where typed feature structures suffice. Run `make observations` for that series or `make observation-bench` to include the larger cost experiment.
+
+## Dynamic observations
+
+[The third experiment](proto/observations/DYNAMIC.md) changes subscriptions on a live world, checks exact differences against a continuously detailed run and measures reconstruction cost. Run `make dynamic` or `make dynamic-bench`. Typed observation demand drove exact switches. Replay concentrated work at refinement. Compact composition saved CPU on large vectors and still needed a full checkpoint. Keep model selection experimental until it also works for updates without compact composition.
+
+## Nonlinear extension
+
+[Nonlinear observation and refinement](proto/observations/NONLINEAR.md) separates evolution of an aggregate from exact recovery of hidden state and from additivity of edits. The ring experiment measures where each guarantee fails. Run `make nonlinear` or `make nonlinear-bench`.
+
+## Multiple moving observers
+
+[Shared causal dependencies](proto/observations/MOVING.md) tests automatic merging, temporal reuse and an online choice between sparse and continuous evaluation. Run `make moving` or `make moving-bench`. The crossover depends on observer motion, overlap, history retention and delivery cost. Bound memory and promotion latency before considering a production policy.
+
+## Derivation from declared laws
+
+[Law inference](proto/observations/INFERENCE.md) derives state dependencies, total updates and sufficient recovery bounds from inherited typed equations. Run `make infer` for the suite or `make infer LAW=gated` for a recoverable law the pass cannot yet certify. A proved bound permits replay. Its cost still depends on the observation schedule.

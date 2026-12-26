@@ -1,0 +1,20 @@
+// Ordinary typed descriptions. Joining rows is unification on the shared
+// paths. Set membership, time advancement and retraction live outside a row.
+#Edge: { before: bool, input: bool, after: bool, event: bool }
+#Path: { first: #Edge, second: #Edge & { before: .first.after } }
+#Hold: #Edge & { after: .before }
+#State: { position: bool, privateBit: bool }
+#Public: { position: bool }
+#Observation: { subject: text, visible: #Public }
+#Change: { sign: "add" | "remove", observation: #Observation }
+#Refinement: { fine: #State, coarse: #Public & { position: .fine.position } }
+#ForA: #Observation & { subject: "a" }
+#RemoveA: #Change & { sign: "remove", observation: #ForA }
+deletion: #RemoveA
+insertion: #Change & { sign: "add", observation: #ForA }
+other: #Change & { sign: "remove", observation: { subject: "b" } }
+fact: #Change & { observation: { visible: { position: true } } }
+low: #State & { position: false, privateBit: true }
+high: #State & { position: true, privateBit: false }
+both: #State & { position: true, privateBit: true }
+neither: #State & { position: false, privateBit: false }

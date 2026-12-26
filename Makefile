@@ -1,6 +1,6 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -g
-override CFLAGS += -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc -Ikernels
+override CFLAGS += -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc -Ikernels
 BUILD   ?= build
 
 SRC   := $(wildcard src/*.c src/kernels/*.c src/front/*.c)
@@ -36,13 +36,13 @@ $(BUILD)/libquadkernels.a: $(KOBJ)
 	ar rcs $@ $^
 
 $(BUILD)/test: $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -o $@
+	$(CC) $(CFLAGS) $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 # The command-line tool: quad check, quad ir, quad run.
 $(BUILD)/quad: tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
-	$(CC) $(CFLAGS) tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -o $@
+	$(CC) $(CFLAGS) tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
-test: $(BUILD)/test
+test: $(BUILD)/test research
 	./$(BUILD)/test
 
 # The same tests with the address and undefined-behaviour sanitizers.
@@ -51,3 +51,51 @@ asan:
 
 clean:
 	rm -rf build
+
+# Run the finite semantic checks alone or as part of the normal test suite.
+.PHONY: research
+RESEARCH := $(wildcard proto/semantics/*.c)
+$(BUILD)/research: $(RESEARCH) proto/semantics/lab.h $(BUILD)/libquad.a
+	$(CC) $(CFLAGS) $(RESEARCH) $(BUILD)/libquad.a -lm -o $@
+
+research: $(BUILD)/research observations
+	./$(BUILD)/research
+
+# Second research series. Reuse the stateless test clock for boundary checks.
+.PHONY: observations observation-bench
+OBS_SRC := $(wildcard proto/observations/*.c) proto/semantics/commit.c
+$(BUILD)/observations: $(OBS_SRC) $(wildcard proto/observations/*.h) proto/semantics/lab.h $(BUILD)/libquad.a
+	$(CC) $(CFLAGS) $(OBS_SRC) $(BUILD)/libquad.a -lm -o $@
+
+observations: $(BUILD)/observations
+	./$(BUILD)/observations
+
+observation-bench: $(BUILD)/observations
+	QUAD_OBS_BENCH=1 ./$(BUILD)/observations
+
+.PHONY: dynamic dynamic-bench
+dynamic: $(BUILD)/observations
+	QUAD_DYNAMIC_ONLY=1 ./$(BUILD)/observations
+
+dynamic-bench: $(BUILD)/observations
+	QUAD_DYNAMIC_ONLY=1 QUAD_DYNAMIC_BENCH=1 ./$(BUILD)/observations
+
+.PHONY: nonlinear nonlinear-bench
+nonlinear: $(BUILD)/observations
+	QUAD_NONLINEAR_ONLY=1 ./$(BUILD)/observations
+
+nonlinear-bench: $(BUILD)/observations
+	QUAD_NONLINEAR_ONLY=1 QUAD_NONLINEAR_BENCH=1 ./$(BUILD)/observations
+
+.PHONY: moving moving-bench
+moving: $(BUILD)/observations
+	QUAD_MOVING_ONLY=1 ./$(BUILD)/observations
+
+moving-bench: $(BUILD)/observations
+	QUAD_MOVING_ONLY=1 QUAD_MOVING_BENCH=1 ./$(BUILD)/observations
+
+.PHONY: infer
+infer: export QUAD_LAW_NAME = $(LAW)
+infer: export QUAD_LAW_FILE = $(LAW_FILE)
+infer: $(BUILD)/observations
+	QUAD_INFER_ONLY=1 ./$(BUILD)/observations

@@ -1,0 +1,58 @@
+#ifndef QUAD_WATCH_H
+#define QUAD_WATCH_H
+#include "front/front.h"
+
+/* Research API. One immutable plan and world per stream. The IR and
+ * resolved source and world must outlive all frames. Frames are local
+ * to a subscription. Borrowed names are compared by content. */
+enum { MAX_WATCH = 32, MAX_DEP = 64 };
+typedef enum { TRUTH, MODEL_NAME, BINDING } Mode;
+typedef struct {
+    const char *key;
+    Mode mode;
+    uint32_t index;             /* IR cell, phenomenon or port */
+    uint64_t bases, models;     /* conservative dependency closure */
+} Watch;
+typedef struct {
+    const QIr *ir;
+    unsigned count;
+    Watch watch[MAX_WATCH];
+} Plan;
+typedef struct {
+    const Plan *plan;
+    uint64_t enabled;             /* subset of stable keys */
+    uint64_t revision;
+    int64_t time;
+    const char *values[MAX_WATCH];
+} View;
+typedef struct {
+    View last;
+    QWorld *world;
+    size_t cursor;
+    const char *active[MAX_DEP];
+} Stream;
+typedef struct {
+    const Plan *plan;
+    uint64_t enabled;
+    uint64_t previous, revision;
+    int64_t time;
+    bool resync;
+    unsigned reads, count;
+    struct { unsigned key; const char *remove, *add; } pair[MAX_WATCH];
+} Frame;
+
+/* Compile ordinary #Watch instances against this world's typed IR.
+ * The caller requests a full read on restore or a discontinuity in logging.
+ * Sample only after successful settlement. Keep logging on and do not
+ * compact entries between samples. */
+bool compile_plan(Front *f, const QIr *ir, Plan *out);
+void subscribe(Stream *s, const Plan *plan, QWorld *w);
+Frame sample(Stream *s, bool resync);
+/* Absent keys have NULL values. Widening always reads newly required
+ * values. Dropping a key retracts its last fact without reading it. */
+Frame sample_selected(Stream *s, uint64_t enabled, bool resync);
+bool apply_frame(View *v, const Frame *frame);
+
+/* Cross-check the finite model in limits.c. */
+void check_commands(const Plan *p, const QiOptions *opts, unsigned published);
+#endif

@@ -1606,7 +1606,7 @@ static unsigned room_cells(Elab *e, uint32_t phen, const char *prefix)
 {
     unsigned n = 0;
     for (;; n++) {
-        char rel[160];
+        char rel[160 + sizeof "c4294967295.energy"];
         snprintf(rel, sizeof rel, "%sc%u.energy", prefix, n);
         if (find_cell(e, phen, rel, NULL) == QI_NONE) return n;
     }
@@ -4039,7 +4039,7 @@ static void gains(Elab *e)
             steps.n = reach.n = 0;
             bool watched = gain_walk(&g, rate, phen, model, &stack, &steps, &reach);
             if (ratio != QI_NONE) watched |= gain_walk(&g, ratio, phen, model, &stack, &steps, &reach);
-            qsort(steps.v, steps.n, sizeof *steps.v, cmp_step);
+            if (steps.n) qsort(steps.v, steps.n, sizeof *steps.v, cmp_step);
             /* A stock that only a kernel in C moves: a loop can go through
              * that kernel, and no gain shows it. */
             for (size_t r = 0; r < reach.n; r++) watched |= sid[reach.v[r]] == QI_NONE;
@@ -4314,7 +4314,7 @@ static void gains(Elab *e)
                 stamp[loop[sid[c]]] = (uint32_t) k + 1;
                 VEC_PUSH(mine, loop[sid[c]]);
             }
-        qsort(mine.v, mine.n, sizeof *mine.v, cmp_u32);
+        if (mine.n) qsort(mine.v, mine.n, sizeof *mine.v, cmp_u32);
         uint32_t number = 0;
         for (size_t m = 0; m < mine.n; m++) {
             const uint32_t l = mine.v[m];

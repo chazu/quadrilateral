@@ -134,7 +134,7 @@ ADR 0011 section 6 has the rules that keep incremental and differential evaluati
 - **The step that is not monotonic is at a boundary (rule 2).** The switch reads the cell after the fixed point. A decision from an unknown result does not exist, because an unknown condition changes nothing.
 - **No result depends on an order (rule 3).** The propagators of a condition have no order.
 - **No condition reads a previous value (rule 4).** "The oxygen changed by more than five percent" needs a field that holds the reference value.
-- **The change log is sufficient (rule 6).** The cell of a condition is a function of the fields of its expression. The log has each change of those fields, so a later differential engine can maintain the cell from the log.
+- **The base log alone is insufficient (rule 6).** A model switch can rebind a port and activate a different law while leaving every base unchanged. The [executable counterexample](../../proto/semantics/delta.c) changes a derived condition from false to true this way. Compare settled observations or supply structural invalidations as well as base changes. Rebuild or resynchronize views on restore.
 
 ## What this ADR adds to the four points
 

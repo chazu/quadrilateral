@@ -1,0 +1,89 @@
+// Research interpretation of a synchronous word equation. A tap reads
+// the previous ring at a relative site. drive is an exogenous word.
+#Tap: { offset: %count, value: %count }
+#Word32: { next: %count, drive: %count }
+#Local: #Word32 & {
+    west: #Tap & {offset: -1}
+    here: #Tap & {offset: 0}
+    east: #Tap & {offset: 1}
+}
+#Flux: #Local & {
+    gain: %count
+    center: .here.value
+    balance: .next == .gain * .center * (1 + .west.value - .east.value) + .drive
+}
+ring: #Flux & {gain: 2}
+fast: #Flux & {gain: 4}
+persistent: #Flux & {gain: 1}
+reset: #Flux & {gain: 0}
+unbound: #Flux
+#Reversed: #Local & {
+    law: .drive + 2 * (.west.value * .here.value + .here.value) == .next + 2 * .here.value * .east.value
+}
+reversed: #Reversed
+#Cancel: #Local & {
+    law: .next == .west.value + 8 * .here.value - .west.value + .drive
+}
+cancel: #Cancel
+#Wide: #Word32 & {
+    distant: #Tap & {offset: 2}
+    law: .next == 4 * .distant.value + .drive
+}
+wide: #Wide
+#Square: #Local & {
+    law: .next == 2 * .here.value * (1 + .west.value - .east.value) + .drive + .here.value * .here.value
+}
+square: #Square
+#Mixed: #Local & {
+    law: .next == 2 * .here.value + 4 * .west.value * .east.value + .drive
+}
+mixed: #Mixed
+#Even: #Local & { alias: .here.value }
+#EvenSquare: #Even & {
+    law: .next == .here.value * (.alias - 1) * .alias * (.here.value - 1) + .drive
+}
+evenSquare: #EvenSquare
+#EvenOnly: #Even & { law: .next == .alias * (.alias - 1) }
+evenOnly: #EvenOnly
+#Eventual: #Even & { law: .next == .alias * .alias * (.alias - 1) }
+eventual: #Eventual
+#Ambiguous: #Local & { law: 2 * .next == 2 * .here.value }
+ambiguous: #Ambiguous
+#Inequality: #Local & { law: .next >= .here.value }
+inequality: #Inequality
+#Quotient: #Local & { law: .next == .here.value / 2 }
+quotient: #Quotient
+#Simultaneous: #Local & { a: .next == .here.value, b: .next == .east.value }
+simultaneous: #Simultaneous
+noLaw: #Local
+#Unplaced: #Word32 & { sample: #Tap, law: .next == 2 * .sample.value }
+unplaced: #Unplaced
+#Feedback: #Local & { law: .next == 2 * .next * .here.value }
+implicit: #Feedback
+#Driven: #Local & { law: .next == 4 * .here.value * .drive + .drive }
+driven: #Driven
+#Reentrant: #Local & { copy: .here.value, law: .next == .copy - .here.value + .drive }
+aliased: #Reentrant
+#Interrupted: #Even & { law: .next == .alias * .alias * (.alias - 1) + .drive }
+interrupted: #Interrupted
+#Gated: #Even & { law: .next == (1 - .drive) * .alias * .alias * (.alias - 1) + .drive }
+gated: #Gated
+#ZeroFunction: #Even & { law: .next == 2147483648 * .alias * (.alias - 1) }
+zeroFunction: #ZeroFunction
+#DistantPair: #Word32 & {
+    before: #Tap & {offset: -2}
+    after: #Tap & {offset: 2}
+    law: .next == 4 * (.before.value + .after.value) + 7
+}
+pair: #DistantPair
+#LeftOnly: #Local & { law: .next == .drive - 2 * .west.value }
+leftOnly: #LeftOnly
+#AliasConflict: #Local & { next: .here.value, law: .next == .drive }
+conflict: #AliasConflict
+
+// The sweep instantiates this inherited relation with 512 parameter tuples.
+#Cubic: #Local & {
+    a: %count, b: %count, c: %count, d: %count, control: %count
+    x: .here.value
+    equation: .next == ((.a * .x + .b) * .x + .c) * .x + .d + .control * .drive
+}
