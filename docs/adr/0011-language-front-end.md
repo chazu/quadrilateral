@@ -82,7 +82,7 @@ These constraints keep incremental and differential evaluation valid.
 3. No result depends on the order of rules, clauses, or evaluation. Triangle's definite clauses use depth-first search in clause order with a depth limit, so they are a search facility, not a relation definition. Quadrilateral keeps them as an explicit query, for example for planning by agents, and runs them only at boundaries.
 4. No rule reads a previous value implicitly. A law that relates two states names both states explicitly. Only evolution can use such a law: kernels, and transitions at boundaries.
 5. A fact has a stable identity: a key made from paths and participant identities, never from memory addresses or creation order.
-6. The runtime keeps a change log for each boundary: (epoch, cell, old value, new value) for a replaced value, and (epoch, cell, amount) for a stock. The relational layer maintains its results from this log, and a later differential engine would read the same log.
+6. The runtime keeps a change log for each boundary: (epoch, cell, old value, new value) for a replaced value, and (epoch, cell, amount) for a stock. This records base changes only. A relational consumer also needs changes of active structure and settled observations. See the [switch counterexample](0022-transition-conditions.md#why-incremental-evaluation-stays-valid).
 
 ### 7. Phenomena that start and end
 
