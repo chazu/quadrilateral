@@ -95,3 +95,5 @@ Keep this work in the finite prototype. Only recommend an index or retention rul
 [The history experiment](proto/observations/HISTORY.md) derives sufficient sets of dated fields for a requested observation. Run `make history`. Forgetting and identification both eliminate pairs of paths that disagree on the answer.
 
 [Overlapping windows](proto/observations/HISTORY.md#every-boundary-after-warmup) can require a higher acquisition rate than a single request suggests. [Correcting a history](proto/observations/HISTORY.md#correcting-the-evidence-at-a-fixed-endpoint) compares replay, prefix caches, relation products and a derived affine update. Run `make history-bench`. The best method depends on whether the law forgets a change and which edits the reader accepts.
+
+[Storage under corrections](proto/observations/HISTORY.md#how-much-history-must-survive-arbitrary-corrections) gives a tight state count for arbitrary replacements without old values. A three-step forgetting horizon can coexist with memory that grows linearly in the editable history length. The extra information lets the reader detect contradictions after later edits.

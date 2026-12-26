@@ -193,13 +193,15 @@ static Set enumerate(const Law *l,unsigned code,unsigned n,unsigned x)
     return result;
 }
 
-static void verify(const Catalog *entries,const Law *l,unsigned *counts)
+static void verify(const Catalog *entries,const Law *l,unsigned *counts,
+                   const char *name,unsigned states,unsigned command_states)
 {
     enum { N=4, LOGS=9*9*9*9 };
     Tables t=tables(entries,l);
     Set oracle[LOGS]={0};
     for (unsigned code=0;code<LOGS;code++)
         for (unsigned x=0;x<STATES;x++) oracle[code]|=enumerate(l,code,N,x);
+    storage(l,name,oracle,N,states,command_states);
     for (unsigned code=0;code<LOGS;code++) {
         uint8_t log[N];
         for (unsigned i=0,v=code;i<N;i++,v/=9) log[i]=v%9;
@@ -243,7 +245,10 @@ void revisions(const Catalog *entries,const Law *shift,const Law *toggle,
     CHECK(apply(&zero,1)!=apply(&one,1));
     unsigned counts[3]={0};
     const Law *laws[]={shift,toggle,coupled,branch,part};
-    for (unsigned i=0;i<5;i++) verify(entries,laws[i],counts);
+    const char *names[]={"shift","toggle","coupled","branch","twoBits"};
+    const unsigned states[]={729,2187,243,81,81}, command_states[]={8,16,0,0,0};
+    for (unsigned i=0;i<5;i++)
+        verify(entries,laws[i],counts,names[i],states[i],command_states[i]);
     CHECK(counts[0] && counts[1] && counts[2]);
     printf("Corrections: inconsistent=%u exact=%u ambiguous=%u\n",counts[0],counts[1],counts[2]);
     Set scratch[4];

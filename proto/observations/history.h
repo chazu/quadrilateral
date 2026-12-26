@@ -18,6 +18,8 @@ typedef struct {
 typedef struct { unsigned allowed[9]; } Catalog;
 
 void schedule(const Plans *p,const char *name,bool loss,int cost,int period);
+void storage(const Law *l,const char *name,const uint8_t *oracle,
+             unsigned length,unsigned states,unsigned command_states);
 void revisions(const Catalog *entries,const Law *shift,const Law *toggle,
                const Law *coupled,const Law *branch,const Law *part,bool bench);
 void history(bool bench);

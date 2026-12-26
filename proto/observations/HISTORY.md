@@ -125,6 +125,44 @@ Replay retains n payload bytes. Prefix and affine each use 2n including the log.
 
 The tree lost to replay for short logs. It beat prefix for long persistent changes and lost badly when changes expired quickly. The derived affine update had the lowest median for long persistent changes. A specialized shift reader could retain only three commands if it gave up validation of older edits. The comparison gives no reason to install a general tree in the runtime.
 
+## How much history must survive arbitrary corrections?
+
+A reader can forget a command for its current answer and still need it after a later correction. The correction protocol determines the lower bound.
+
+Fix a finite window of n entries. Each position i has a finite alphabet Eᵢ. Let F map the whole record to the required output. Include inconsistency and ambiguity as separate outputs alongside exact answers. Allow any initial record, including inconsistent records. An update specifies a position and a replacement symbol. It supplies no old value. The reader must answer now and after every sequence of such writes without consulting external storage. We call these blind writes.
+
+**Exact state count.** At each position i, group two symbols together if substituting either gives the same F for every assignment of the other positions. Write cᵢ for the number of groups. The smallest deterministic reader has exactly
+
+    product over i of cᵢ
+
+states. Its minimum fixed storage is the ceiling of the base-two logarithm of that product in bits, excluding fixed code and tables.
+
+*Upper bound.* Keep the group at each position. Define the output using any representatives. Changing one representative at a time preserves F by definition. A write replaces one group. This construction says nothing about the time or table size needed to read F.
+
+*Lower bound.* Two different group vectors disagree at some i. By definition some context of the other positions distinguishes those two symbols. Apply the same writes to both records to install that context everywhere except i. The answers must then differ. A deterministic reader cannot have started in the same state. All vectors are possible, so the product is necessary.
+
+The argument also works for restricted initial sets if every vector can be installed by writes. It can fail with restrictions on the writes themselves. For example, a trusted flip of a known Boolean command supplies its difference. A toggle reader can update a retained endpoint using just that difference and the precomputed response. If the reader must also reject incorrect old values at any position, any unequal records are distinguishable by a validation request. The full log used in the benchmark pays for that stronger contract.
+
+### A finite forgetting horizon with unbounded storage growth
+
+Consider shift over n ≥ 3 steps. With a known seed and only known commands, the last three commands suffice. All eight triples produce different endpoints. Earlier writes have no effect. For toggle, every command can affect the endpoint. Set all other commands to zero. A difference enters b and rotates forever. Thus blind writes require 2ⁿ states for toggle even though there are only eight fine states.
+
+Now allow unrestricted initial state and partial evidence on shift. Each slot contains a command and its following reading. Each field can be zero, one or absent. The first two readings constrain independent initial bits that never affect later answers. From step three on, each reading must equal the command two steps earlier whenever both are present.
+
+The minimum is exactly **3^(2n−2) states**. Drop the first two readings to get the upper bound. For necessity, every later reading can conflict with its corresponding command. Choose that command to distinguish two different reading symbols and leave all other slots empty. This works even when the two symbols at the tested slot also differ in command. Likewise, test any command through step n−2 with a later reading. For either final command, fix the other two endpoint bits consistently and distinguish its two values or absence by the resulting answer. Thus the first two slots have three classes each and the rest have nine. The product theorem applies.
+
+[The storage check](storage.c) computes the groups by substitution. An independent algorithm starts by partitioning complete records by current output. It splits each class by the successor classes under every blind write until stable. Each split witnesses a distinguishing write sequence. At stability all future outputs agree by induction. The two state counts matched for all four-slot cases.
+
+| Law and request | Classes per slot with partial evidence | Minimum states | Minimum bits |
+|---|---|---:|---:|
+| Shift | 3 × 3 × 9 × 9 | 729 | 10 |
+| Toggle | 3 × 9 × 9 × 9 | 2,187 | 12 |
+| Coupled | 3 × 3 × 3 × 9 | 243 | 8 |
+| Branch, full | 3 × 3 × 3 × 3 | 81 | 7 |
+| Branch, two bits | 3 × 3 × 3 × 3 | 81 | 7 |
+
+The two command-only controls gave 8 and 16 states for shift and toggle. The partial cases each explore 6,561 records. Full branch recovery is impossible even with all readings. The reader still needs state to distinguish contradictory evidence from ambiguity.
+
 ## What remains open?
 
-The fixed-window guarantee allows a reader to start from scratch. An uninterrupted reader can retain a smaller sufficient state. For example, it can keep the two rotating bits after observing them once. How much state must it keep if the producer may retract arbitrary old evidence? A useful next comparison would fix the correction horizon and the reader restart deadline together. Derive a lower bound for that contract before choosing checkpoints. Variable laws, hidden events between readings and continuous time remain outside these proofs.
+A restartable reader can use a fixed window. A continuous reader can sometimes retain the rotating bits after observing them once. Arbitrary corrections can defeat both savings. The next question is how to price a bounded correction interval together with a restart deadline. Which evidence may expire when the reader must also validate a corrected prefix? The product proof assumes that every other slot can change. A sealed prefix needs a separate summary. Variable laws, hidden events between readings and continuous time remain outside these proofs.
