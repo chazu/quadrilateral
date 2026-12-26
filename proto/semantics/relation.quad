@@ -1,0 +1,25 @@
+// A finite relation. The harness supplies whole masses in 0..2 kg,
+// u in {0,1}, and elapsed in {false,true} for zero or one time unit.
+%mass: {scale: 0}
+#Control: #Port & { u: %ratio, elapsed: bool }
+#Input: #Phenomenon & {
+    u: %ratio, elapsed: bool
+    out: #Control & { u: .u, elapsed: .elapsed }
+}
+#Pair: { x: %mass, y: %mass, phase: bool, tag: bool }
+#Balanced: #Pair & { total: .x + .y == 2kg }
+#Step: #Phenomenon & #Balanced & {
+    control: #Control
+    a: %mass, b: %mass, next: bool, mark: bool, event: bool
+    change: bool
+    laws: [
+        .change == (.control.u > 0),
+        .a == .x + .control.u * (.y - .x),
+        .b == .y + .control.u * (.x - .y),
+        .next == ((.phase && !.change) || (!.phase && .change)),
+        .mark == ((.tag && !.change) || (!.tag && .change)),
+        .event == (.phase && .change && .control.elapsed)
+    ]
+}
+input: #Input
+step: #Step & { control: input.out }
