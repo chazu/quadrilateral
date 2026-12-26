@@ -1,4 +1,5 @@
 #include "check.h"
+#include "history.h"
 
 void diagnostics(Front *f)
 {
@@ -28,6 +29,7 @@ Front *load_source(const char *path, const char *extra)
 
 int main(void)
 {
+    if (getenv("QUAD_HISTORY_ONLY")) { history(getenv("QUAD_HISTORY_BENCH")!=NULL); return 0; }
     if (getenv("QUAD_RECOVERY_ONLY")) { recovery(); return 0; }
     if (getenv("QUAD_MOVING_ONLY") || getenv("QUAD_INFER_ONLY")) {
         moving(getenv("QUAD_MOVING_BENCH")!=NULL);
@@ -41,5 +43,6 @@ int main(void)
     limits();
     structures();
     recovery();
+    history(false);
     return 0;
 }

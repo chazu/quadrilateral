@@ -1,0 +1,19 @@
+// These are relation patterns. The host takes the union of listed cases.
+#State: { a: bool, b: bool, c: bool }
+#Step: { old: #State, command: bool, new: #State }
+#Rotate: #Step & { new: { a: .old.b, b: .old.a } }
+branch: #Rotate
+mixed: #Rotate & { new: { c: .command } }
+off: #Rotate & { command: false, new: { c: false } }
+on: #Rotate & { command: true, new: { c: .old.a } }
+shift: #Step & { new: { a: .old.b, b: .old.c, c: .command } }
+latch: #Step & { new: { a: .old.a, b: .old.c, c: .command } }
+delay: #Step & { new: { a: .old.b, b: .old.c, c: .old.b } }
+
+// Each policy specifies both the available sensor and the requested answer.
+// Unused output positions have a fixed value.
+#View: { state: #State, reading: bool, answer: #State }
+#Sensor: #View & { reading: .state.a }
+allBits: #Sensor & { answer: .state }
+twoBits: #Sensor & { answer: { a: .state.a, b: .state.b, c: false } }
+lastBit: #Sensor & { answer: { a: false, b: false, c: .state.c } }

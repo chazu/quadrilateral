@@ -91,3 +91,5 @@ The polynomial proof gives sufficient command windows. The finite proof decides 
 3. Treat corrections as changes to evidence at fixed simulated times. Compare incremental composition with fresh replay and cached prefixes. Check refusals, restored alternatives and signed differences. Measure update time and storage, including cases where the extra index loses.
 
 Keep this work in the finite prototype. Only recommend an index or retention rule under the evidence, latency and cost assumptions it actually meets.
+
+[The history experiment](proto/observations/HISTORY.md) derives sufficient sets of dated fields for a requested observation. Run `make history`. Forgetting and identification both eliminate pairs of paths that disagree on the answer.
