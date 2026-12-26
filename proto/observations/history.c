@@ -188,6 +188,15 @@ void history(bool bench)
         CHECK(minimum(&m)==(h ? 3:MASKS));
         CHECK(!memcmp(m.sufficient,c.sufficient,sizeof m.sufficient));
         if (!h) continue;
+        int pairs=(h+1)/2;
+        schedule(&m,"mixed",false,pairs+1,pairs);
+        schedule(&c,"coupled",true,pairs+2,pairs>=2 ? pairs:0);
+        schedule(&p,"twoBits",false,1,pairs);
+        schedule(&b,"branch",false,0,0);
+        schedule(&l,"latch",false,h+2,h>=2 ? h+1:0);
+        schedule(&l,"latch",true,h+3,h>=2 ? h+1:0);
+        schedule(&s,"shift",false,h==2 ? 2:1,h>=2 ? 1:0);
+        schedule(&d,"delay",false,1,h/2);
         unsigned commands=0, even=0, odd=0;
         for (unsigned t=0;t<=h;t++) {
             if (t&1) odd|=bit(2*t);

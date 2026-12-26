@@ -15,5 +15,6 @@ typedef struct {
     bool sufficient[MASKS];
 } Plans;
 
+void schedule(const Plans *p,const char *name,bool loss,int cost,int period);
 void history(bool bench);
 #endif
