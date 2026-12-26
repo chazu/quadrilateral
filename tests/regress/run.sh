@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/../.." || exit 2
 B=${1:-build/regress}; D=tests/regress; I=$D/in; R=$B/regress-runner
 make BUILD="$B" "$B/libquad.a" "$B/libquadkernels.a" > /dev/null || exit 2
-cc -O2 -std=c11 -Iinclude -Isrc -Ikernels $D/runner.c "$B/libquadkernels.a" "$B/libquad.a" -o "$R" || exit 2
+cc -O2 -D_POSIX_C_SOURCE=200809L -std=c11 -Iinclude -Isrc -Ikernels $D/runner.c "$B/libquadkernels.a" "$B/libquad.a" -lm -o "$R" || exit 2
 TO=$(command -v timeout || command -v gtimeout)
 run() {
     local name=$1; shift
