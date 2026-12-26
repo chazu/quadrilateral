@@ -1,0 +1,35 @@
+// Observation requests are ordinary feature structures. The prototype
+// resolves their paths against the same elaborated world as its laws.
+#Watch: { path: text, mode: text }
+#Truth: #Watch & { mode: "truth" }
+#Target: #Watch & { mode: "binding" }
+#ModelName: #Watch & { mode: "model" }
+published: #Truth & { path: "out.result" }
+unrelated: #Truth & { path: "side.result" }
+where: #Target & { path: "source.signal" }
+which: #ModelName & { path: "source" }
+
+#Signal: #Port & { bit: bool }
+#Choice: #Model & { bit: bool, signal: #Signal & { bit: .bit } }
+#Switch: #Phenomenon & {
+    model: "left"
+    signal: #Signal
+    left: #Choice, right: #Choice
+    go: #Map & { from: "left", to: "right", evaluator: "check.identity" }
+    back: #Map & { from: "right", to: "left", evaluator: "check.identity" }
+}
+#Output: #Phenomenon & {
+    input: #Signal, gate: bool, result: bool
+    decide: .result == (.input.bit && .gate)
+}
+#Side: #Phenomenon & { enabled: bool, result: bool, invert: .result == !.enabled }
+source: #Switch
+out: #Output & { input: source.signal }
+side: #Side
+
+// The frame carries revision and valid time. The receiver filters each
+// changed fact by unifying it with these two partial records.
+#Signed: { key: text, channel: text, payload: text, direction: text }
+#Proved: #Signed & { channel: "truth", payload: "true" }
+gained: #Proved & { direction: "add" }
+lost: #Proved & { direction: "remove" }

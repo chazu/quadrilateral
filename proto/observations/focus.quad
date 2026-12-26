@@ -1,0 +1,25 @@
+// Requests are independently enabled. Both detail and audit require
+// the fine model. Binding and model describe the chosen representation.
+#Watch: { path: text, mode: text }
+#FineWatch: #Watch & { mode: "truth" }
+total: #Watch & { mode: "truth", path: "out.result" }
+detail: #FineWatch & { path: "probe.bit" }
+audit: #FineWatch & { path: "parity.bit" }
+binding: #Watch & { mode: "binding", path: "source.signal" }
+model: #Watch & { mode: "model", path: "source" }
+
+#Signal: #Port & { bit: bool }
+#Summary: #Model & { bit: bool, signal: #Signal & { bit: .bit } }
+#Source: #Phenomenon & {
+    model: "fine"
+    signal: #Signal
+    coarse: #Summary, fine: #Summary
+    lower: #Map & { from: "fine", to: "coarse", evaluator: "focus.change" }
+    raise: #Map & { from: "coarse", to: "fine", evaluator: "focus.change" }
+}
+#Output: #Phenomenon & { input: #Signal, result: bool, copy: .result == .input.bit }
+#Probe: #Phenomenon & { bit: bool }
+source: #Source
+out: #Output & { input: source.signal }
+probe: #Probe
+parity: #Probe
