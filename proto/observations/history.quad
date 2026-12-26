@@ -17,3 +17,22 @@ delay: #Step & { new: { a: .old.b, b: .old.c, c: .old.b } }
 allBits: #Sensor & { answer: .state }
 twoBits: #Sensor & { answer: { a: .state.a, b: .state.b, c: false } }
 lastBit: #Sensor & { answer: { a: false, b: false, c: .state.c } }
+
+// Rotate and conditionally complement b. The command also replaces c.
+quiet: #Rotate & { command: false, new: { c: false } }
+#Toggle: #Step & { command: true, new: { a: .old.b, c: true } }
+rise: #Toggle & { old: { a: false }, new: { b: true } }
+fall: #Toggle & { old: { a: true }, new: { b: false } }
+
+// A partial entry constrains one transition. The reading is at its end.
+// The host supplies the tick and applies replacements at a new revision.
+#Entry: { command: bool, reading: bool }
+empty: #Entry
+u0: #Entry & { command: false }
+u1: #Entry & { command: true }
+o0: #Entry & { reading: false }
+o1: #Entry & { reading: true }
+u0o0: #Entry & { command: false, reading: false }
+u1o0: #Entry & { command: true, reading: false }
+u0o1: #Entry & { command: false, reading: true }
+u1o1: #Entry & { command: true, reading: true }

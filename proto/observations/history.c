@@ -136,6 +136,23 @@ static unsigned minimum(const Plans *p)
     return best;
 }
 
+/* A partial entry denotes a union of matching ground observations. */
+static Catalog catalog(Front *f)
+{
+    const char *keys[]={"empty","u0","u1","o0","u0o0","u1o0","o1","u0o1","u1o1"};
+    Catalog c={0};
+    QfStore *out=qf_store_new();
+    for (unsigned k=0;k<9;k++) for (unsigned u=0;u<2;u++) for (unsigned o=0;o<2;o++) {
+        const QfNode *entry=instance(f,keys[k]);
+        const QfNode *ground=instance(f,keys[4+u+3*o]);
+        bool ok=qf_unify(f->op,entry,ground,out,NULL)!=NULL;
+        CHECK(ok==((!(k%3) || k%3==1+u) && (!(k/3) || k/3==1+o)));
+        if (ok) c.allowed[k]|=bit(2*u+o);
+    }
+    qf_store_free(out);
+    return c;
+}
+
 static void binary(void)
 {
     unsigned checked=0;
@@ -153,7 +170,6 @@ static void binary(void)
 
 void history(bool bench)
 {
-    (void)bench;
     binary();
     Front *f=source();
     Law mixed=compile(f,"mixed",NULL,"allBits");
@@ -164,16 +180,25 @@ void history(bool bench)
     Law branch=compile(f,"branch",NULL,"allBits");
     Law part=compile(f,"branch",NULL,"twoBits");
     Law last=compile(f,"off","on","lastBit");
+    Law toggle=compile(f,"rise","fall","allBits");
+    Law quiet=compile(f,"quiet",NULL,"allBits");
+    Catalog entries=catalog(f);
     qf_free(f);
     for (unsigned x=0;x<STATES;x++) for (unsigned u=0;u<2;u++) {
         unsigned swap=((x&1)<<1)|((x&2)>>1);
+        toggle.post[x][u]|=quiet.post[x][u];
+        CHECK(toggle.post[x][u]==bit((swap^(2*u))+4*u));
         CHECK(mixed.post[x][u]==bit(swap+4*u));
         CHECK(coupled.post[x][u]==bit(swap+4*u*(x&1)));
         CHECK(branch.post[x][u]==(bit(swap)|bit(swap+4)));
         CHECK(shift.post[x][u]==bit((x>>1)+4*u));
         CHECK(delay.post[x][u]==bit((x>>1)+2*(x&2)));
         CHECK(latch.post[x][u]==bit((x&1)+((x&4)>>1)+4*u));
-        CHECK(mixed.reading[x]==(x&1) && mixed.answer[x]==x);
+        const Law *full[]={&mixed,&coupled,&shift,&delay,&latch,&branch,&toggle};
+        for (unsigned j=0;j<sizeof full/sizeof *full;j++)
+            CHECK(full[j]->reading[x]==(x&1) && full[j]->answer[x]==x);
+        CHECK(part.reading[x]==(x&1) && last.reading[x]==(x&1));
+        CHECK(part.post[x][u]==branch.post[x][u] && last.post[x][u]==coupled.post[x][u]);
         CHECK(part.answer[x]==(x&3) && last.answer[x]==(x&4));
     }
     for (unsigned h=0;h<=MAX_H;h++) {
@@ -211,5 +236,6 @@ void history(bool bench)
         CHECK(s.sufficient[commands]==(h>=3));
         if (h==2) CHECK(s.sufficient[commands|bit(4)]);
     }
+    revisions(&entries,&shift,&toggle,&coupled,&branch,&part,bench);
     puts("History: mixed minimum 3, delayed identification 2, branching permits only the narrower request");
 }

@@ -111,3 +111,7 @@ recovery-bench: $(BUILD)/observations
 .PHONY: history
 history: $(BUILD)/observations
 	QUAD_HISTORY_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: history-bench
+history-bench: $(BUILD)/observations
+	QUAD_HISTORY_ONLY=1 QUAD_HISTORY_BENCH=1 ./$(BUILD)/observations

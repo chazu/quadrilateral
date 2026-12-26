@@ -84,3 +84,47 @@ For arbitrary depth let k = floor((h+1)/2). Each parity must supply a reading in
 Latch needs the newest two commands and any r+1 readings per h+1 positions. Periodic sampling attains 1+(r+1)/(h+1) when feasible. Shift needs every current command. Depth two also needs every current reading. At greater depths the last three commands suffice. In particular two laws with the same minimum of three fields for one answer can have different optimal acquisition rates.
 
 Both search spaces grow exponentially with h. The graph here has at most 128 vertices. These results justify schedule comparisons for bounded windows. They give no production scheduler or CPU speedup.
+
+## Correcting the evidence at a fixed endpoint
+
+[The correction experiment](revisions.c) uses the same declared laws. Each dated `#Entry` constrains a command and the reading after it. Either can be absent. Unification compiles nine partial patterns against four ground records. The reader stores one pattern number per tick. It checks revision order and the old pattern before replacing one entry. A correction changes knowledge at evaluation time. It advances no simulated clock and commits no state to the world.
+
+For entry i, keep the relation Tᵢ of all transitions compatible with that entry. A fragment denotes the ordered relational product of its entries. Use the identity relation for an empty fragment. Composition is associative because both bracketings existentially quantify the same intermediate states. Apply the product to the initial candidate set filtered by the initial reading. Project the result through Q only at the end.
+
+**What must a reusable fragment remember?** Two fragments are interchangeable for every incoming set and full endpoint set query exactly when their relations agree. Equality suffices by composition. If a row differs, the singleton containing that source distinguishes them. A cache of the endpoint set from one prior can therefore be insufficient. Under toggle, (a,b,c) becomes (b,a XOR u,u). Command sequences 00 and 10 with no sensor readings both permit every endpoint with c=0 from an unrestricted start. From 000 they give 000 and 100 respectively. The executable test checks both contexts. Restricted priors or weaker queries can permit more compression.
+
+The reader distinguishes inconsistency from ambiguity. Both retract any old exact answer. A new singleton inserts its answer unless it equals the previous one. Consolidate after the whole replacement. A rejected revision leaves the reader unchanged. Impossible evidence remains available for correction. The host must supply a fixed law, projection, initial candidate set and dated window throughout.
+
+### Implementations and proof obligations
+
+1. Replay applies each entry to the candidate set. A precomputed table covers all 256 input sets for each entry.
+2. Prefix stores the set after every step. After an edit it stops at the first unchanged set. The remaining suffix applies identical functions to equal arguments.
+3. Tree stores a balanced product of relations. Recompute the ancestors of the edited leaf until the product stops changing. Recomputing each affected join preserves alternate supports. This takes at most log₂(n) products for n entries, each potentially cubic in the state count.
+4. Affine specializes command flips after a fixed initial segment. For three Boolean coordinates, recover the constant and response columns from zero and unit inputs. Check the formula on every row, rejecting branching or nonlinear tables. In arithmetic modulo two the update is Ax + Bu + c. A command flip at tick i changes the endpoint by A^(n−i)B. The constant cancels and each later step multiplies the difference by A. Precompute these vectors backward once. A flip then needs one lookup and XOR.
+
+The last proof assumes a unique endpoint, fixed earlier evidence, known later commands and no later readings that can exclude paths. Each original path maps to a corrected path from the same seed and vice versa. The implementation refuses edits outside that contract. For shift, the response vanishes after three steps. For toggle it persists. This gives an independent way to derive when a correction expires.
+
+### Checks and timings
+
+For shift, toggle, coupled and both branch queries, the oracle visits every path compatible with each four-entry log. Replay, prefix and tree matched its projected sets and signed publications on all 5 × 9⁴ × 4 × 8 replacements and their reversals. There were 389,376 inconsistent, 281,664 exact and 378,720 ambiguous results before reversal. Tests also reject stale old values and repeated revisions. The affine checker rejects coupled and branch.
+
+Run `make history-bench`. The timed workload fixes the initial and first readings and the first command to zero. Every subsequent entry records only a command. A repeatable sequence flips one later command per revision. Each method checks the old fact, updates the log and computes the signed answer. An untimed pass compares every edit across all four methods. Timed runs check matching digests.
+
+Median nanoseconds per correction on Darwin arm64, Apple Clang 21 at `-O2`. Each of three runs rotates method order across seven trials. Each trial warms 128 edits and times 4,096. Entries are medians of the three trial medians.
+
+| Law | Entries | Changed answers | Replay | Prefix | Tree | Affine |
+|---|---:|---:|---:|---:|---:|---:|
+| Shift | 16 | 827 | 10.99 | 5.62 | 62.99 | 6.10 |
+| Toggle | 16 | 4,096 | 10.99 | 11.47 | 72.75 | 7.57 |
+| Shift | 256 | 43 | 252.69 | 5.13 | 68.85 | 5.37 |
+| Toggle | 256 | 4,096 | 256.84 | 133.06 | 164.55 | 7.57 |
+| Shift | 4,096 | 3 | 4,511.23 | 5.62 | 73.24 | 7.57 |
+| Toggle | 4,096 | 4,096 | 4,414.31 | 2,193.36 | 246.34 | 7.81 |
+
+Replay retains n payload bytes. Prefix and affine each use 2n including the log. Tree uses 17n including its unused root slot at index zero. At 4,096 entries this gives 4,096, 8,192 and 69,632 bytes respectively. These sizes exclude reader fields, allocator overhead, edit inputs and shared tables (2,632 bytes). Building each index takes linear work in n at fixed state size. Times exclude construction, compilation, evidence production, transport and consumer delivery. These are repeated local corrections to a long-lived log. Small differences at nanosecond scale need caution.
+
+The tree lost to replay for short logs. It beat prefix for long persistent changes and lost badly when changes expired quickly. The derived affine update had the lowest median for long persistent changes. A specialized shift reader could retain only three commands if it gave up validation of older edits. The comparison gives no reason to install a general tree in the runtime.
+
+## What remains open?
+
+The fixed-window guarantee allows a reader to start from scratch. An uninterrupted reader can retain a smaller sufficient state. For example, it can keep the two rotating bits after observing them once. How much state must it keep if the producer may retract arbitrary old evidence? A useful next comparison would fix the correction horizon and the reader restart deadline together. Derive a lower bound for that contract before choosing checkpoints. Variable laws, hidden events between readings and continuous time remain outside these proofs.

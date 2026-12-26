@@ -93,3 +93,5 @@ The polynomial proof gives sufficient command windows. The finite proof decides 
 Keep this work in the finite prototype. Only recommend an index or retention rule under the evidence, latency and cost assumptions it actually meets.
 
 [The history experiment](proto/observations/HISTORY.md) derives sufficient sets of dated fields for a requested observation. Run `make history`. Forgetting and identification both eliminate pairs of paths that disagree on the answer.
+
+[Overlapping windows](proto/observations/HISTORY.md#every-boundary-after-warmup) can require a higher acquisition rate than a single request suggests. [Correcting a history](proto/observations/HISTORY.md#correcting-the-evidence-at-a-fixed-endpoint) compares replay, prefix caches, relation products and a derived affine update. Run `make history-bench`. The best method depends on whether the law forgets a change and which edits the reader accepts.

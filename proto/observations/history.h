@@ -15,6 +15,10 @@ typedef struct {
     bool sufficient[MASKS];
 } Plans;
 
+typedef struct { unsigned allowed[9]; } Catalog;
+
 void schedule(const Plans *p,const char *name,bool loss,int cost,int period);
+void revisions(const Catalog *entries,const Law *shift,const Law *toggle,
+               const Law *coupled,const Law *branch,const Law *part,bool bench);
 void history(bool bench);
 #endif
