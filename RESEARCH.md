@@ -77,3 +77,17 @@ Through depth four, the three-block model admitted 1,680 realizable prefixes and
 ## Recovery from observation history
 
 [Three further results](proto/observations/RECOVERY.md) cover exact recovery for finite branching relations, full-state versus observation-history costs, and typed trajectory joins under signed law edits. Run `make recovery` or `make recovery-bench`. External readings can identify state that commands alone never recover. Their availability is an explicit premise.
+
+## Observation history as a resource
+
+Review of `b706d43` and `4015466` on 2026-12-26. Both passed `make test` (310 runtime tests, 1,893,031 checks, plus the research suites). An independent reverse search started with disagreeing endpoints and followed compatible predecessors through unordered state pairs, including equal pairs. Paths as long as the pair count imply a cycle. It reproduced 1,840 versus 35,712 and 117 versus 7,245 recoverable laws without and with readings. This supports the merge.
+
+The polynomial proof gives sufficient command windows. The finite proof decides a minimum depth for two fixed evidence policies. Neither prices individual observations or settles which facts can expire while a reader stays ready. The passive benchmark needs a producer. On arm64 with Apple Clang 21 at `-O2`, 128 requests took 4.106, 2.287 and 2.237 µs for words, history and full planes respectively. At 256, words won. Layout explains much of the apparent gain. Exactness alone cannot select a policy.
+
+### Plan and decision tests
+
+1. Derive sufficient subsets of dated commands and readings from typed laws and a requested projection. Check all masks on small branching relations against explicit trajectories. Require a mixed example where neither commands nor readings alone suffice.
+2. Minimize the long-run cost of keeping every sliding window sufficient. Prove a lower bound for arbitrary fixed schedules. Test whether repeating a cheapest single window attains it.
+3. Treat corrections as changes to evidence at fixed simulated times. Compare incremental composition with fresh replay and cached prefixes. Check refusals, restored alternatives and signed differences. Measure update time and storage, including cases where the extra index loses.
+
+Keep this work in the finite prototype. Only recommend an index or retention rule under the evidence, latency and cost assumptions it actually meets.
