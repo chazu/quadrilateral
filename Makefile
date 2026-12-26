@@ -99,3 +99,11 @@ infer: export QUAD_LAW_NAME = $(LAW)
 infer: export QUAD_LAW_FILE = $(LAW_FILE)
 infer: $(BUILD)/observations
 	QUAD_INFER_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: recovery
+recovery: $(BUILD)/observations
+	QUAD_RECOVERY_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: recovery-bench
+recovery-bench: $(BUILD)/observations
+	QUAD_RECOVERY_ONLY=1 QUAD_TRACE_BENCH=1 ./$(BUILD)/observations

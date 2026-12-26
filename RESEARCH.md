@@ -73,3 +73,7 @@ Through depth four, the three-block model admitted 1,680 realizable prefixes and
 ## Derivation from declared laws
 
 [Law inference](proto/observations/INFERENCE.md) derives state dependencies, total updates and sufficient recovery bounds from inherited typed equations. Run `make infer` for the suite or `make infer LAW=gated` for a recoverable law the pass cannot yet certify. A proved bound permits replay. Its cost still depends on the observation schedule.
+
+## Recovery from observation history
+
+[Three further results](proto/observations/RECOVERY.md) cover exact recovery for finite branching relations, full-state versus observation-history costs, and typed trajectory joins under signed law edits. Run `make recovery` or `make recovery-bench`. External readings can identify state that commands alone never recover. Their availability is an explicit premise.
