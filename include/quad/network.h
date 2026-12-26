@@ -9,11 +9,11 @@
  * epoch. The real value of a quantity is always inside the cell's current
  * interval.
  *
- * Inside an epoch, everything is monotonic. qn_tell only narrows a cell, and a
- * propagator writes only through qn_tell. Propagation to a fixed point
- * therefore gives the same result in every order. The only non-monotonic
- * operations are qn_stage and qn_begin_epoch, and they are refused during
- * propagation.
+ * Inside an epoch, qn_tell only narrows a cell. Order independence also
+ * needs monotone operators and fair scheduling through closure (ADR 0008).
+ * A fixed point need not have a joint solution. The conflict policy of
+ * qn_compute and arbitrary custom functions require separate analysis.
+ * Staging and opening another epoch are refused during propagation.
  *
  * The agenda is first in, first out, and it starts in the order in which the
  * propagators were added, so a run that stops at its budget is reproducible.
