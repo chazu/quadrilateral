@@ -14,6 +14,8 @@ void relations(void);
 void observers(void);
 void limits(void);
 void structures(void);
+void recovery(void);
+void trace_cost(bool bench);
 void dynamic(bool bench);
 void moving(bool bench);
 #endif

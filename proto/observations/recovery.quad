@@ -1,0 +1,11 @@
+// The two trajectories have the same command. Seen also shares the
+// published observation at both ends. Private bits can still differ.
+#Point: { visible: bool, hidden: bool }
+#Step: { old: #Point, command: bool, new: #Point }
+#Twin: { left: #Step, right: #Step & { command: .left.command } }
+#Seen: #Twin & {
+    right: { old: { visible: .left.old.visible }, new: { visible: .left.new.visible } }
+}
+#Notice: { change: "insert" | "retract", row: #Step }
+addRow: #Notice & {change: "insert"}
+dropRow: #Notice & {change: "retract"}

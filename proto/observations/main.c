@@ -28,6 +28,7 @@ Front *load_source(const char *path, const char *extra)
 
 int main(void)
 {
+    if (getenv("QUAD_RECOVERY_ONLY")) { recovery(); return 0; }
     if (getenv("QUAD_MOVING_ONLY") || getenv("QUAD_INFER_ONLY")) {
         moving(getenv("QUAD_MOVING_BENCH")!=NULL);
         return 0;
@@ -39,5 +40,6 @@ int main(void)
     observers();
     limits();
     structures();
+    recovery();
     return 0;
 }
