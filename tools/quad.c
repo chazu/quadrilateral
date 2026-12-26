@@ -119,7 +119,7 @@ static void report(const QIr *ir, QWorld *w, int64_t ticks)
 {
     QnCell where;
     uint32_t prop;
-    char at[64] = "", text[256];
+    char text[256], at[sizeof text + sizeof " at  s"] = "";
     if (ticks > 0) {
         q_format_decimal(ticks, ir->tick_scale, text, sizeof text);
         snprintf(at, sizeof at, " at %s s", text);
