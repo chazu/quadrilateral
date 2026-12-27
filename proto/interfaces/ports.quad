@@ -1,0 +1,13 @@
+// The terminal states own the bits. Each constraint reads typed ports.
+// This lets the constraint graph have cycles without recursive instances.
+#Bit: #Port & { value: bool }
+#Terminal: #Phenomenon & {
+    value: bool
+    wire: #Bit & {value: .value}
+}
+#Pair: #Phenomenon & { x: #Bit, z: #Bit }
+#Triple: #Pair & { y: #Bit }
+#Copy: #Pair & { rule: .z.value == .x.value }
+#Invert: #Pair & { rule: .z.value == !.x.value }
+#Both: #Triple & { rule: .z.value == (.x.value && .y.value) }
+#Either: #Triple & { rule: .z.value == (.x.value || .y.value) }

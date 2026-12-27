@@ -4,5 +4,6 @@
 #include "../observations/check.h"
 
 void causal(void);
+void composition(void);
 
 #endif

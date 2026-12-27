@@ -122,3 +122,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 ### Relational composition and authority
 
 [The causal experiment](proto/interfaces/CAUSAL.md) separates possible histories from online commitments. Input assumptions, access to state and authority over each choice change which evaluators are valid. Run `make causal`.
+
+[Composing typed ports](proto/interfaces/COMPOSITION.md) requires the joint boundary relation. Eliminating a field after its last use preserves support counts and gives a witness. The finite checks found 124 impossible stores that ordinary propagation did not reject. Run `make composition`.
