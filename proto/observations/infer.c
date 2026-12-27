@@ -179,6 +179,57 @@ static bool gains_bit(Law *l)
     return true;
 }
 
+static unsigned low_equal(uint32_t x)
+{
+    unsigned k=0;
+    while (k<32 && !(x>>k&1)) k++;
+    return k;
+}
+
+/* A single dependency follows one predecessor at every step. Compare
+ * pairs with given residues modulo four. For a polynomial P, the
+ * divided difference (P(x)-P(y))/(x-y) is itself a polynomial, with
+ * the derivative on the diagonal. Its first two bits depend only on
+ * these residues and the drive modulo four. */
+static unsigned scalar_bound(const Law *l,unsigned width)
+{
+    CHECK(width>=2 && width<=32 && l->deps && !(l->deps&(l->deps-1)));
+    unsigned tap=0;
+    while (!(l->deps>>tap&1)) tap++;
+    unsigned gain[16][4], post[16][4], min[16];
+    for (unsigned i=0;i<16;i++) {
+        unsigned x=i/4,y=i%4;
+        min[i]=x==y ? 2:low_equal(x-y);
+        for (unsigned u=0;u<4;u++) {
+            uint32_t v[NEXT]={0};
+            v[DRIVE]=u;
+            v[tap]=x;
+            uint32_t a=evaluate(&l->step,v,-1);
+            v[tap]=y;
+            uint32_t b=evaluate(&l->step,v,-1);
+            unsigned bits=x==y ? low_equal(evaluate(&l->step,v,tap)):low_equal(a-b)-min[i];
+            gain[i][u]=bits<2 ? bits:2;
+            post[i][u]=4*(a&3)+(b&3);
+        }
+    }
+    for (unsigned t=1;t<2*width;t++) {
+        unsigned next[16];
+        for (unsigned i=0;i<16;i++) next[i]=width;
+        bool any=false;
+        for (unsigned i=0;i<16;i++) for (unsigned u=0;u<4;u++) {
+            unsigned j=post[i][u], k=min[i]+gain[i][u];
+            if (k<next[j]) { next[j]=k; any=true; }
+        }
+        if (!any) return t;
+        if (!memcmp(min,next,sizeof min)) return 0;
+        memcpy(min,next,sizeof min);
+    }
+    /* If a parity permutation or a cycle of odd derivatives exists,
+     * two seeds disagree forever. Otherwise every two steps after the
+     * first gain a bit. See PRECISION.md. */
+    return 0;
+}
+
 /* Summing over a periodic ring identifies translated state monomials.
  * A linear total survives if every nonlinear orbit cancels. */
 static void analyze(Law *l)
@@ -212,6 +263,17 @@ static void analyze(Law *l)
     if (!gain && gains_bit(l)) { gain=1; l->parity=true; }
     l->gain=gain;
     l->horizon=gain ? (32+gain-1)/gain : 0;
+
+    if (l->deps && !(l->deps&(l->deps-1))) {
+        l->scalar=true;
+        l->bound=scalar_bound(l,32);
+        CHECK(!l->horizon || l->bound);
+        if (l->horizon && l->horizon<l->bound) l->bound=l->horizon;
+        if (l->bound && l->bound<=H && (!l->horizon || l->bound<l->horizon)) {
+            l->path=true;
+            l->horizon=l->bound;
+        }
+    }
 
     /* The old fast kernel is legal only on exact coefficient identity. */
     Polynomial diff=l->step;
@@ -372,6 +434,7 @@ static unsigned small_check(Front *f, const Law *l)
     CHECK(!(support&~l->deps));
     unsigned h=horizon(table);
     if (l->gain) CHECK(h && h<=(2+l->gain-1)/l->gain);
+    if (l->scalar) CHECK(scalar_bound(l,2)==h && !!l->bound==!!h);
     qf_records_free(&c.uses);
     return h;
 }
@@ -429,6 +492,83 @@ static void cubic_sweep(void)
     qf_free(f);
 }
 
+static uint32_t direct(unsigned code,uint32_t x,uint32_t u)
+{
+    uint32_t result=0;
+    for (unsigned j=0;j<4;j++,code>>=2)
+        result=result*x+(code&3)+u*((code>>8)&3);
+    return result;
+}
+
+/* Independent reference for two or four bits. Keep only distinct
+ * pairs, since the update is deterministic for a common input. */
+static unsigned exact_small(unsigned code,unsigned width)
+{
+    unsigned n=1u<<width;
+    CHECK(n<=16);
+    uint8_t table[16][16];
+    unsigned pairs[16]={0};
+    for (unsigned x=0;x<n;x++) {
+        pairs[x]=((1u<<n)-1)^(1u<<x);
+        for (unsigned u=0;u<n;u++) table[x][u]=direct(code,x,u)&(n-1);
+    }
+    for (unsigned t=1;;t++) {
+        unsigned next[16]={0};
+        bool any=false;
+        for (unsigned x=0;x<n;x++) for (unsigned y=0;y<n;y++)
+            if (pairs[x]&(1u<<y)) for (unsigned u=0;u<n;u++) {
+                unsigned a=table[x][u], b=table[y][u];
+                if (a!=b) { next[a]|=1u<<b; any=true; }
+            }
+        if (!any) return t;
+        if (!memcmp(next,pairs,sizeof pairs)) return 0;
+        memcpy(pairs,next,sizeof pairs);
+    }
+}
+
+static void controlled_sweep(bool large)
+{
+    unsigned cases=large ? 65536:256, persistent=0, prior=0, extra=0, over=0, tight=0;
+    for (unsigned start=0;start<cases;start+=256) {
+        Buf src={0};
+        for (unsigned k=start;k<start+256;k++) {
+            unsigned code=large ? k:((k*40503u+91u)&65535);
+            qf_buf_printf(&src,"trial%u: #Controlled & {",code);
+            for (unsigned j=0;j<8;j++)
+                qf_buf_printf(&src,"%c:%u,",'a'+j,(code>>(2*j))&3);
+            qf_buf_puts(&src,"}\n");
+        }
+        Front *f=load_source("proto/observations/laws.quad",src.s);
+        qf_buf_free(&src);
+        for (unsigned k=start;k<start+256;k++) {
+            unsigned code=large ? k:((k*40503u+91u)&65535);
+            char name[32];
+            snprintf(name,sizeof name,"trial%u",code);
+            Law l=infer(f,name);
+            CHECK(!l.error && !(l.deps&~(1u<<RADIUS)));
+            unsigned h=exact_small(code,2);
+            CHECK(!!h==!!(l.horizon || l.bound));
+            if (l.deps) CHECK(h==scalar_bound(&l,2));
+            if (!h) persistent++;
+            else {
+                unsigned h4=exact_small(code,4);
+                unsigned cap=l.deps ? scalar_bound(&l,4):1;
+                CHECK(h4 && h4<=cap && cap<=7);
+                tight+=h4==cap;
+                if (l.gain) prior++;
+                else extra++;
+                over+=l.bound>H;
+            }
+            uint32_t row[3]={0,code*2933197u,0}, u=code*125903u;
+            CHECK(law_eval(&l,row,3,1,(Input){0,u})==direct(code,row[1],u));
+        }
+        qf_free(f);
+    }
+    if (large) CHECK(persistent==61952 && prior==2560 && extra==1024 && over==768 && tight==3536);
+    printf("Controlled %u: persistent=%u prior=%u additional=%u over-cache=%u tight4=%u\n",
+           cases,persistent,prior,extra,over,tight);
+}
+
 static void print_offsets(unsigned mask)
 {
     putchar('{');
@@ -447,9 +587,14 @@ static void report(const Plan *plan, Front *f, const Law *l)
     print_offsets(l->reads);
     printf(" deps=");
     print_offsets(l->deps);
+    const char *proof="unknown";
+    if (l->gain) proof=l->invariant ? "invariant":l->parity ? "parity":"coefficients";
+    if (l->scalar && !l->bound) proof="persistent";
+    if (l->bound>H) proof="over-capacity";
+    if (l->path) proof="residues";
     printf(" radius=%u gain=%u horizon=%u sum=%s proof=%s small_h=%u\n",
-           l->radius,l->gain,l->horizon,l->closed ? "yes":"unknown",
-           !l->gain ? "unknown" : l->invariant ? "invariant" : l->parity ? "parity" : "coefficients",h);
+           l->radius,l->gain,l->horizon,l->closed ? "yes":"unknown",proof,h);
+    if (l->bound>H) printf("  certified=%u cache=%u\n",l->bound,H);
     if (l->closed)
         printf("  total_next = %u * total + %u * sum_drive + %u * sites (mod 2^32)\n",
                l->sum_scale,l->sum_drive,l->sum_bias);
@@ -482,12 +627,10 @@ static void proof_limits(Front *f)
         row[1]=b;
         CHECK(law_eval(&n,row,3,1,(Input){0})==b);
     }
-    /* Gated is recoverable but the one-step test cannot certify it.
-     * For p = old parity, q = drive parity, the gain in equal bits
-     * is at least (1-p)+q. Check the base and parity cases for the
-     * separate induction in INFERENCE.md. Never feed it to planning. */
+    /* Compare the inferred path bound with the separate proof in
+     * INFERENCE.md. The gain depends on both old and new parity. */
     Law g=infer(f,"gated");
-    CHECK(!g.error && !g.horizon && small_check(f,&g)==2);
+    CHECK(!g.error && g.path && g.horizon==32 && small_check(f,&g)==2);
     for (unsigned x=0; x<4; x++) for (unsigned u=0; u<4; u++) {
         row[1]=x;
         uint32_t y=law_eval(&g,row,3,1,(Input){0,u});
@@ -499,6 +642,17 @@ static void proof_limits(Front *f)
             unsigned bits=2-(x&1)+(u&1);
             CHECK(!(diff&((1u<<bits)-1)));
         }
+    }
+    Law alt=infer(f,"alternating");
+    CHECK(alt.bound==63 && !alt.horizon);
+    uint32_t x=0, y=1;
+    for (unsigned t=1;t<=63;t++) {
+        uint32_t u=(t-1)&1;
+        row[1]=x;
+        x=law_eval(&alt,row,3,1,(Input){0,u});
+        row[1]=y;
+        y=law_eval(&alt,row,3,1,(Input){0,u});
+        CHECK(low_equal(x-y)==(t+1)/2);
     }
     /* In the ambiguous relation two distinct next values satisfy the
      * same input. The rejected implicit equation actually has one. */
@@ -530,10 +684,10 @@ void inference(const Plan *plan, Front *f)
         {"ring",14,32,true},{"reversed",14,32,true},{"fast",14,16,true},
         {"persistent",14,0,true},{"reset",0,1,true},{"cancel",4,11,true},
         {"aliased",0,1,true},{"wide",16,16,true},{"mixed",14,32,false},
-        {"square",14,0,false},{"evenSquare",4,32,false},{"evenOnly",4,0,false},
-        {"eventual",4,32,false},{"driven",4,16,false},
-        {"interrupted",4,0,false},{"gated",4,0,false},{"zeroFunction",4,2,false},
-        {"pair",17,16,true},{"leftOnly",2,32,true}
+        {"square",14,0,false},{"evenSquare",4,16,false},{"evenOnly",4,0,false},
+        {"eventual",4,17,false},{"driven",4,16,false},
+        {"interrupted",4,0,false},{"gated",4,32,false},{"zeroFunction",4,2,false},
+        {"alternating",4,0,false},{"pair",17,16,true},{"leftOnly",2,32,true}
     };
     const char *invalid[]={"unbound","unplaced","ambiguous","inequality","quotient",
                            "simultaneous","noLaw","implicit","conflict"};
@@ -550,4 +704,5 @@ void inference(const Plan *plan, Front *f)
     }
     proof_limits(f);
     cubic_sweep();
+    controlled_sweep(getenv("QUAD_PRECISION_SWEEP")!=NULL);
 }

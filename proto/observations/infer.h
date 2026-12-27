@@ -15,6 +15,8 @@ typedef struct {
     Polynomial step;
     unsigned reads, deps, radius, gain, horizon;
     bool parity, invariant, closed, specialized;
+    bool scalar, path;
+    unsigned bound; /* Scalar proof, even if the cache is too short. */
     uint32_t sum_scale, sum_drive, sum_bias;
 } Law;
 

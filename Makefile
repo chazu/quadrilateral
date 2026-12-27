@@ -127,3 +127,7 @@ affine: $(BUILD)/observations
 .PHONY: switching
 switching: $(BUILD)/observations
 	QUAD_SWITCH_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: precision
+precision: $(BUILD)/observations
+	QUAD_INFER_ONLY=1 QUAD_PRECISION_SWEEP=1 ./$(BUILD)/observations

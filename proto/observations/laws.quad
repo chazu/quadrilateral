@@ -87,3 +87,17 @@ conflict: #AliasConflict
     x: .here.value
     equation: .next == ((.a * .x + .b) * .x + .c) * .x + .d + .control * .drive
 }
+
+// A uniform bound of 63. Alternating drives 0 and 1 attain it.
+#Alternating: #Even & {
+    law: .next == 2 * .alias + .drive * (.alias * .alias * .alias + .alias + 1)
+}
+alternating: #Alternating
+
+#Controlled: #Local & {
+    a: %count, b: %count, c: %count, d: %count
+    e: %count, f: %count, g: %count, h: %count
+    x: .here.value
+    law: .next == ((.a * .x + .b) * .x + .c) * .x + .d
+        + .drive * (((.e * .x + .f) * .x + .g) * .x + .h)
+}
