@@ -22,6 +22,8 @@ void storage(const Law *l,const char *name,const uint8_t *oracle,
              unsigned length,unsigned states,unsigned command_states);
 void revisions(const Catalog *entries,const Law *shift,const Law *toggle,
                const Law *coupled,const Law *branch,const Law *part,bool bench);
+void switch_laws(unsigned law[64][4]);
+void switching(void);
 void affine(const Law *mixed,const Law *shift,const Law *toggle,const Law *branch);
 void restart(const Catalog *e,const Law *shift,const Law *toggle,
              const Law *branch,const Law *part);

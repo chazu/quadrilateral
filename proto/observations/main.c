@@ -29,6 +29,7 @@ Front *load_source(const char *path, const char *extra)
 
 int main(void)
 {
+    if (getenv("QUAD_SWITCH_ONLY")) { switching(); return 0; }
     if (getenv("QUAD_HISTORY_ONLY") || getenv("QUAD_RESTART_ONLY") || getenv("QUAD_AFFINE_ONLY")) {
         history(getenv("QUAD_HISTORY_BENCH")!=NULL);
         return 0;
@@ -47,5 +48,6 @@ int main(void)
     structures();
     recovery();
     history(false);
+    switching();
     return 0;
 }

@@ -123,3 +123,7 @@ restart: $(BUILD)/observations
 .PHONY: affine
 affine: $(BUILD)/observations
 	QUAD_AFFINE_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: switching
+switching: $(BUILD)/observations
+	QUAD_SWITCH_ONLY=1 ./$(BUILD)/observations

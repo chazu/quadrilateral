@@ -461,3 +461,26 @@ void affine(const Law *mixed,const Law *shift,const Law *toggle,const Law *branc
     for (unsigned m=1;m<=16;m*=2) scale(m);
     scale(30);
 }
+
+/* Generate all linear maps of two hidden inputs into three coordinates.
+ * The old visible coordinate does not enter any equation. */
+void switch_laws(unsigned law[64][4])
+{
+    const char *rhs[]={"(.x0 && !.x0)",".x0",".x1",
+                       "((.x0 && !.x1) || (!.x0 && .x1))"};
+    for (unsigned i=0;i<64;i++) {
+        Buf b={0};
+        qf_buf_puts(&b,"#Move: #Profile & {x0: bool,x1: bool,x2: bool,y0: bool,y1: bool,y2: bool\n"
+                       "sense: .reading == .x2\nrequest: .target == .x0\n");
+        for (unsigned j=0;j<3;j++)
+            qf_buf_printf(&b,"move%u: .y%u == %s\n",j,j,rhs[((i>>j)&1)+2*((i>>(j+3))&1)]);
+        qf_buf_puts(&b,"}\ntrial: #Move");
+        Affine a;
+        CHECK(compile(b.s,&a) && a.reading==4 && a.column[2]==0 && a.column[BIAS]==0 && !a.noise.n);
+        for (unsigned x=0;x<4;x++) {
+            law[i][x]=(unsigned)image(&a,x);
+            CHECK(law[i][x]==(((x&1) ? i&7:0)^((x&2) ? i>>3:0)));
+        }
+        qf_buf_free(&b);
+    }
+}
