@@ -140,3 +140,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Typed join programs](proto/interfaces/PRIMITIVES.md) use the Quad unifier for compatibility, projection constraints and evaluation contracts. The host supplies integer weights and consolidates signed changes before testing membership. Run `make primitives`.
 
 [Recursive deletion and temporal advance](proto/interfaces/PRIMITIVES.md#positive-recursion-and-time) need different operations on the same typed compatibility table. Use a least fixed point for positive deduction, rederive after deletion and read the previous version for a declared delay. Run `make recursion`.
+
+[A live joint reader](proto/interfaces/JOINT.md) connects typed facts, positive closure and time to a real Quad world. In 25 revisions the exact relational answer changed with no changed scalar reading. Even a joint snapshot loses some temporal correlations. Run `make joint`.

@@ -137,9 +137,9 @@ INTERFACE_SRC := $(wildcard proto/interfaces/*.c) proto/observations/source.c pr
 $(BUILD)/interfaces: $(INTERFACE_SRC) $(wildcard proto/interfaces/*.h) proto/observations/check.h proto/observations/watch.h $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(INTERFACE_SRC) $(BUILD)/libquad.a -lm -o $@
 
-.PHONY: interfaces causal composition delivery measure operations publication primitives recursion
+.PHONY: interfaces causal composition delivery measure operations publication primitives recursion joint
 interfaces: $(BUILD)/interfaces
 	./$(BUILD)/interfaces
 
-causal composition delivery measure operations publication primitives recursion: $(BUILD)/interfaces
+causal composition delivery measure operations publication primitives recursion joint: $(BUILD)/interfaces
 	./$(BUILD)/interfaces $@

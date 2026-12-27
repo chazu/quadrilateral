@@ -35,3 +35,18 @@ partialMode: #Program & {timing: "closure", body: #Follow}
 alternatives: distinct & {body: #Alternatives}
 countedDelay: #Program & {timing: "next", support: "count"}
 countedClosure: #Program & {timing: "closure", support: "count"}
+
+// An observation can support more than one fact. Several observations
+// can also support the same fact.
+#Watch: { mode: text, path: text }
+#Evidence: #Watch & { mode: "truth", row: #Arc }
+#Signals: #Phenomenon & {
+    p: bool, q: bool, r: bool, gate: bool
+    relate: .q == ((.p && !.gate) || (!.p && .gate))
+}
+signals: #Signals
+left: #Evidence & {path: "signals.p", row: {source:"a",target:"b"}}
+right: #Evidence & {path: "signals.q", row: {source:"b",target:"c"}}
+selfP: #Evidence & {path: "signals.p", row: {source:"a",target:"a"}}
+selfQ: #Evidence & {path: "signals.q", row: {source:"a",target:"a"}}
+reverse: #Evidence & {path: "signals.r", row: {source:"c",target:"b"}}

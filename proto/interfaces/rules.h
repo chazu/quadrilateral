@@ -9,6 +9,8 @@ typedef enum { COUNTED, DISTINCT, RECURSIVE, DELAYED } RuleMode;
 typedef struct { RuleMode mode; unsigned out[ARCS][ARCS]; } Rule;
 typedef struct { int n[ARCS]; } Weights;
 
+bool evidence(Front *f,const char *key,unsigned *arc);
+void joint(void);
 Front *programs(const char *extra);
 bool lower_rule(Front *f,const char *name,Rule *rule);
 Weights join_counts(const Rule *rule,Weights left,Weights right);

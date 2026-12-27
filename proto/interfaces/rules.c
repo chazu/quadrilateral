@@ -167,3 +167,21 @@ void primitives(void)
     edits(&peers,true);
     qf_free(f);
 }
+
+/* A watch supplies exactly one ground fact when true. Its instance
+ * name and the order of declarations have no meaning to the join. */
+bool evidence(Front *f,const char *key,unsigned *arc)
+{
+    const QfNode *w=get(f,key);
+    if (!w || !is_subtype(f,w->type,type_lookup(f,qf_sym(f,"#Evidence")))) return false;
+    const QfNode *row=node_arc(w,feat_lookup(f,qf_sym(f,"row")));
+    QfStore *out=qf_store_new();
+    unsigned matches=0;
+    for (unsigned i=0;i<ARCS;i++) {
+        char name[32];
+        snprintf(name,sizeof name,"arc%u",i);
+        if (qf_unify(f->op,row,get(f,name),out,NULL)) { *arc=i; matches++; }
+    }
+    qf_store_free(out);
+    return matches==1;
+}
