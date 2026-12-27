@@ -170,7 +170,6 @@ static void binary(void)
 
 void history(bool bench)
 {
-    binary();
     Front *f=source();
     Law mixed=compile(f,"mixed",NULL,"allBits");
     Law coupled=compile(f,"off","on","allBits");
@@ -201,6 +200,9 @@ void history(bool bench)
         CHECK(part.post[x][u]==branch.post[x][u] && last.post[x][u]==coupled.post[x][u]);
         CHECK(part.answer[x]==(x&3) && last.answer[x]==(x&4));
     }
+    restart(&entries,&shift,&toggle,&branch,&part);
+    if (getenv("QUAD_RESTART_ONLY")) return;
+    binary();
     for (unsigned h=0;h<=MAX_H;h++) {
         Plans m=derive(&mixed,h), c=derive(&coupled,h), s=derive(&shift,h);
         Plans d=derive(&delay,h), b=derive(&branch,h), p=derive(&part,h);

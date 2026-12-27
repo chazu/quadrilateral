@@ -108,3 +108,7 @@ Continue on `research/relational-recovery`. Keep the production interfaces uncha
 4. **Feature structures.** Test a small set of operations on typed records against unification, full recomputation and a specialized evaluator. Include duplicate supports, cyclic deletion and time. Establish which operations need state and when to refuse a specialization.
 
 Finish with a project decision for each question. Distinguish mathematical results, finite tests, measurements and remaining assumptions. A general negative answer can settle a question. Avoid choosing a production architecture from a single workload.
+
+### Refinement after a restart
+
+[The restart result](proto/observations/RESTART.md) gives the exact snapshot count for a sealed prefix, a moving interval of blind corrections and a deadline in new steps. For fixed finite observers this costs bounded or linearly many bits as the interval grows. Checking inconsistent evidence can require linear storage even for a law that forgets in three steps. Run `make restart`.

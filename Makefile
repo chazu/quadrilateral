@@ -115,3 +115,7 @@ history: $(BUILD)/observations
 .PHONY: history-bench
 history-bench: $(BUILD)/observations
 	QUAD_HISTORY_ONLY=1 QUAD_HISTORY_BENCH=1 ./$(BUILD)/observations
+
+.PHONY: restart
+restart: $(BUILD)/observations
+	QUAD_RESTART_ONLY=1 ./$(BUILD)/observations
