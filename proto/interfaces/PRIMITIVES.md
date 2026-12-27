@@ -30,3 +30,33 @@ Run `make primitives`. The harness checks every ground triple against independen
 | Common | 255,879 | 426,222 | 255,878 | 125,388 |
 
 The complete updates matched every count and projected membership. These are adversarial enumeration counts. They give no estimate of a typical application's error rate. A second use of a relation in the same rule makes the cross term relevant even with one changed row.
+
+## Positive recursion and time
+
+The programs `reach` and `advance` have identical compatibility tables. They answer different questions. Write J(S,E) for the set of compatible results, with each fact present at most once.
+
+- At the current boundary, `reach` is the least solution of S = E ∪ J(S,E).
+- At the next designated boundary, `advance` takes S(t+1) = J(S(t),E(t)). Read both arguments from the old version. A correction to that version is a revision, not another tick.
+
+The first rule grows a finite set. Starting from E, repeatedly join just the new facts with E. Every result has a finite proof. Conversely each proof of depth d appears by round d. This proves termination and leastness. Counting all proofs would not terminate on an accessible cycle. Even a self-loop has a proof of every positive length.
+
+**Deletion.** The [experiment](recursion.c) uses a form of [delete and rederive](https://www.cs.ox.ac.uk/boris.motik/pubs/mnph19maintenance-revisited.pdf) specialized to one recursive operand.
+
+1. For a removed set D, mark D and J(old,D). Close these marks using the old second operand. This reaches every fact with any old proof involving a removed occurrence.
+2. Temporarily remove the marked facts. Every survivor has an intact old proof and so belongs to the new least solution. Some removed facts can also have intact proofs.
+3. Seed the new computation with survivors, new base facts and all consequences of survivors with the new second operand. On insertion alone the last join needs only the inserted rows. Close under the new rule. Publish only the difference from the old solution.
+
+Every seed has a valid proof. The final set contains the new base and is closed, so it contains the least solution. Conversely every derived fact has a proof, so the two agree. This includes batches with simultaneous insertion and removal. A large deletion can still require rebuilding the whole component.
+
+**Counterexample.** Start with a to b and b to b. Remove a to b. Rechecking local support from the old closure still allows a to b via itself followed by the loop. The true least closure contains only b to b. A nonzero local count does not prove a finite derivation after deletion.
+
+Run `make recursion`. For each program the harness checks all 512 × 512 replacements of the nine possible base facts. An independent transitive closure on a graph of ground facts supplies the oracle. The last column tests the incorrect local deletion method on the 3⁹ deletion-only pairs, including identities.
+
+| Body | Temporarily removed facts returned in this many edits | Edits retaining some old facts outside removal | Changed inputs with unchanged answer | Wrong deletion-only results |
+|---|---:|---:|---:|---:|
+| Follow | 206,268 | 86,184 | 22,344 | 9,618 |
+| Common | 236,094 | 80,712 | 71,400 | 10,125 |
+
+All corrected results and their signed differences agreed. With identity as the initial state, all 262,144 ordered pairs of input sets also gave the exact two-step relation. Of 512 first steps, 341 differed from instantaneous closure. A path of length two can be deducible now without having occurred in one step.
+
+Keep recursion within a single version positive and finite for this guarantee. An explicit boundary can break a feedback loop when the declared law has memory. Adding a delay merely to schedule an inconvenient same-time cycle changes the meaning.

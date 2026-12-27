@@ -13,6 +13,11 @@ Front *programs(const char *extra);
 bool lower_rule(Front *f,const char *name,Rule *rule);
 Weights join_counts(const Rule *rule,Weights left,Weights right);
 unsigned presence(Weights counts);
+typedef struct { unsigned before, after, remove, add; } Difference;
+unsigned step_rule(const Rule *r,unsigned left,unsigned right);
+unsigned close_rule(const Rule *r,unsigned base);
+Difference revise(const Rule *r,unsigned base,unsigned closed,unsigned next);
 void primitives(void);
+void recursion(void);
 
 #endif

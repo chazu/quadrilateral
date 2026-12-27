@@ -138,3 +138,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 ### Computational primitives over typed feature structures
 
 [Typed join programs](proto/interfaces/PRIMITIVES.md) use the Quad unifier for compatibility, projection constraints and evaluation contracts. The host supplies integer weights and consolidates signed changes before testing membership. Run `make primitives`.
+
+[Recursive deletion and temporal advance](proto/interfaces/PRIMITIVES.md#positive-recursion-and-time) need different operations on the same typed compatibility table. Use a least fixed point for positive deduction, rederive after deletion and read the previous version for a declared delay. Run `make recursion`.
