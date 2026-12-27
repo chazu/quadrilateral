@@ -137,13 +137,17 @@ INTERFACE_SRC := $(wildcard proto/interfaces/*.c) proto/observations/source.c pr
 $(BUILD)/interfaces: $(INTERFACE_SRC) $(wildcard proto/interfaces/*.h) proto/observations/check.h proto/observations/watch.h $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(INTERFACE_SRC) $(BUILD)/libquad.a -lm -o $@
 
-.PHONY: interfaces causal composition delivery measure operations publication primitives recursion joint shape
+.PHONY: interfaces causal composition delivery measure operations publication primitives recursion joint shape indexed
 interfaces: $(BUILD)/interfaces
 	./$(BUILD)/interfaces
 
-causal composition delivery measure operations publication primitives recursion joint shape: $(BUILD)/interfaces
+causal composition delivery measure operations publication primitives recursion joint shape indexed: $(BUILD)/interfaces
 	./$(BUILD)/interfaces $@
 
 .PHONY: shape-bench
 shape-bench: $(BUILD)/interfaces
 	QUAD_RULE_BENCH=1 ./$(BUILD)/interfaces shape
+
+.PHONY: indexed-bench
+indexed-bench: $(BUILD)/interfaces
+	QUAD_RULE_BENCH=1 ./$(BUILD)/interfaces indexed

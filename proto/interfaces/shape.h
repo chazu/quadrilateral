@@ -6,6 +6,7 @@
  * column in that factor of the resulting matrix product. */
 typedef struct { bool left, right; } Shape;
 bool recognize(Front *f,const char *name,Shape *out);
+void indexed(void);
 void shape(void);
 
 #endif
