@@ -72,14 +72,14 @@ static Frame check(Client *c, bool reset)
     CHECK(!apply_frame(v,&bad));
     if (d.count) {
         bad=d;
-        bad.pair[d.count-1].remove="wrong";
+        bad.pair[d.count-1].remove=(Value){.tag=SYMBOL,.symbol="wrong"};
         CHECK(!apply_frame(v,&bad));
     }
     CHECK(apply_frame(v,&d) && !apply_frame(v,&d));
     for (unsigned i=0; i<d.count; i++) {
         const Watch *watch=&d.plan->watch[d.pair[i].key];
-        c->true_count += contribution(c,watch,d.pair[i].remove,"remove");
-        c->true_count += contribution(c,watch,d.pair[i].add,"add");
+        c->true_count += contribution(c,watch,d.pair[i].remove.symbol,"remove");
+        c->true_count += contribution(c,watch,d.pair[i].add.symbol,"add");
     }
     /* Oracle has no log, IR dependency information or cached result. */
     QwPhen p;
@@ -90,10 +90,10 @@ static Frame check(Client *c, bool reset)
     uint64_t gate=qw_get_set(w,"out.gate"), side=qw_get_set(w,"side.enabled");
     uint64_t both=gate==1 || bit==1 ? 1 : (gate==2 && bit==2 ? 2 : 3);
     CHECK(both==qw_get_set(w,"out.result") && bit==qw_get_set(w,"source.signal.bit"));
-    CHECK(!strcmp(v->values[c->published],truth(both)));
-    CHECK(!strcmp(v->values[c->side],truth(side==3 ? 3 : 3-side)));
-    CHECK(!strcmp(v->values[c->which],model));
-    CHECK(!strcmp(v->values[c->where],left ? "source.left.signal" : "source.right.signal"));
+    CHECK(!strcmp(v->values[c->published].symbol,truth(both)));
+    CHECK(!strcmp(v->values[c->side].symbol,truth(side==3 ? 3 : 3-side)));
+    CHECK(!strcmp(v->values[c->which].symbol,model));
+    CHECK(!strcmp(v->values[c->where].symbol,left ? "source.left.signal" : "source.right.signal"));
     CHECK(c->true_count==(both==2)+(side==1));
     CHECK(v->time==qw_now(w) && v->revision==++c->steps);
     c->reads+=d.reads;

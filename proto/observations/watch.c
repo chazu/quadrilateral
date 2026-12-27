@@ -21,7 +21,6 @@ static const char *field(Front *f, const QfNode *node, const char *name)
 static void dependencies(const QIr *ir, Watch *w)
 {
     uint64_t old, props=0;
-    w->bases=BIT(w->index);
     do {
         old=w->bases;
         for (uint32_t i=0; i<ir->ndeps; i++) {
@@ -38,19 +37,69 @@ static void dependencies(const QIr *ir, Watch *w)
     } while (old!=w->bases);
 }
 
-static bool resolve(const QIr *ir, Watch *w, const char *mode, const char *path)
+static bool coordinate(const QIr *ir,Watch *w,const char *path,const char *kind)
 {
-    if (!mode || !path) return false;
-    if (!strcmp(mode,"truth")) {
-        for (uint32_t i=0; i<ir->ncells; i++) {
-            const QiCell *c=&ir->cells[i];
-            if (strcmp(c->path,path)) continue;
-            if (c->inner || c->domain!=QI_SET || strcmp(ir->enums[c->kind].name,"bool")) return false;
-            w->mode=TRUTH;
-            w->index=i;
-            dependencies(ir,w);
-            return true;
+    unsigned index=QI_NONE;
+    for (unsigned i=0;i<ir->ncells;i++) if (!strcmp(ir->cells[i].path,path)) index=i;
+    for (unsigned i=0;i<ir->naliases;i++) if (!strcmp(ir->aliases[i].path,path)) index=ir->aliases[i].cell;
+    if (index==QI_NONE || ir->cells[index].inner) return false;
+    const QiCell *c=&ir->cells[index];
+    if (w->mode==TRUTH) {
+        if (c->domain!=QI_SET || strcmp(ir->enums[c->kind].name,"bool")) return false;
+    } else if (c->domain==QI_SET || !kind || strcmp(ir->kinds[c->kind].name,kind)) return false;
+    if (!w->bases) w->index=index;
+    w->bases|=BIT(index);
+    return true;
+}
+
+static const char *suffix(const QIr *ir,const QiPort *p,const char *path)
+{
+    const char *owner=ir->phens[p->phen].name;
+    size_t n=strlen(owner), m=strlen(p->name);
+    if (strncmp(path,owner,n) || path[n]!='.') return NULL;
+    path+=n+1;
+    return !strncmp(path,p->name,m) && path[m]=='.' ? path+m:NULL;
+}
+
+/* Resolve one connected port and one active-model selection, in that
+ * order. Include every possible target in the dependency closure. */
+static bool resolve_value(Front *f,const QIr *ir,Watch *w,const char *path,const char *kind)
+{
+    char target[512];
+    if (strlen(path)>=sizeof target) return false;
+    for (unsigned i=0;i<ir->nports;i++) {
+        const QiPort *p=&ir->ports[i];
+        const char *rest=suffix(ir,p,path);
+        if (p->state!=QI_PORT_CONNECTED || !rest) continue;
+        int n=snprintf(target,sizeof target,"%s%s",p->target,rest);
+        if (n<=0 || (size_t)n>=sizeof target) return false;
+        path=qf_sym(f,target);
+        break;
+    }
+    w->path=path;
+    for (unsigned i=0;i<ir->nports;i++) {
+        const QiPort *p=&ir->ports[i];
+        const char *rest=suffix(ir,p,path);
+        if (p->state!=QI_PORT_MODEL || !rest) continue;
+        w->models|=BIT(p->phen);
+        for (unsigned m=0;m<ir->phens[p->phen].nmodels;m++) {
+            int n=snprintf(target,sizeof target,"%s%s",p->targets[m],rest);
+            if (n<=0 || (size_t)n>=sizeof target || !coordinate(ir,w,target,kind)) return false;
         }
+        break;
+    }
+    if (!w->bases && !coordinate(ir,w,path,kind)) return false;
+    dependencies(ir,w);
+    return true;
+}
+
+static bool resolve(Front *f,const QIr *ir,Watch *w,const QfNode *node)
+{
+    const char *mode=field(f,node,"mode"), *path=field(f,node,"path");
+    if (!mode || !path) return false;
+    if (!strcmp(mode,"truth") || !strcmp(mode,"quanta") || !strcmp(mode,"decimal")) {
+        w->mode=!strcmp(mode,"truth") ? TRUTH:!strcmp(mode,"quanta") ? QUANTA:DECIMAL;
+        return resolve_value(f,ir,w,path,field(f,node,"kind"));
     } else if (!strcmp(mode,"model")) {
         for (uint32_t i=0; i<ir->nphens; i++) if (!strcmp(ir->phens[i].name,path) && ir->phens[i].nmodels) {
             w->mode=MODEL_NAME;
@@ -86,7 +135,7 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out)
         InstInfo *in=&f->insts.v[i];
         if (!is_subtype(f,in->node->type,type)) continue;
         Watch w={.key=in->name};
-        if (p.count==MAX_WATCH || !resolve(ir,&w,field(f,in->node,"mode"),field(f,in->node,"path"))) return false;
+        if (p.count==MAX_WATCH || !resolve(f,ir,&w,in->node)) return false;
         unsigned j=p.count++;
         while (j && strcmp(w.key,p.watch[j-1].key)<0) {
             p.watch[j]=p.watch[j-1];
@@ -108,21 +157,38 @@ void subscribe(Stream *s, const Plan *plan, QWorld *w)
     qw_log_changes(w,true);
 }
 
-static const char *read_value(const Stream *s, const Watch *w)
+static Value symbol(const char *s) { return (Value){.tag=SYMBOL,.symbol=s}; }
+
+static Value read_value(const Stream *s, const Watch *w)
 {
     const QIr *ir=s->last.plan->ir;
+    if (w->mode==QUANTA) return (Value){.tag=FIXED_INTERVAL,.fixed=qw_get(s->world,w->path)};
+    if (w->mode==DECIMAL) return (Value){.tag=DECIMAL_INTERVAL,.decimal=qw_get_dec(s->world,w->path)};
     if (w->mode==TRUTH) {
         static const char *const truth[] = {NULL,"false","true","unknown"};
-        uint64_t mask=qw_get_set(s->world,ir->cells[w->index].path);
+        uint64_t mask=qw_get_set(s->world,w->path);
         CHECK(mask && mask<=3);
-        return truth[mask];
+        return symbol(truth[mask]);
     }
-    if (w->mode==MODEL_NAME) return s->active[w->index];
+    if (w->mode==MODEL_NAME) return symbol(s->active[w->index]);
     const QiPort *p=&ir->ports[w->index];
     const QiPhen *ph=&ir->phens[p->phen];
     for (uint32_t i=0; i<ph->nmodels; i++)
-        if (!strcmp(ph->models[i],s->active[p->phen])) return p->targets[i];
-    return NULL;
+        if (!strcmp(ph->models[i],s->active[p->phen])) return symbol(p->targets[i]);
+    CHECK(0);
+    return (Value){0};
+}
+
+static bool equal(Value a,Value b)
+{
+    if (a.tag!=b.tag) return false;
+    switch (a.tag) {
+    case ABSENT: return true;
+    case SYMBOL: return a.symbol && b.symbol && !strcmp(a.symbol,b.symbol);
+    case FIXED_INTERVAL: return a.fixed.lo==b.fixed.lo && a.fixed.hi==b.fixed.hi;
+    case DECIMAL_INTERVAL: return qd_iv_eq(a.decimal,b.decimal);
+    }
+    return false;
 }
 
 Frame sample(Stream *s, bool resync)
@@ -173,14 +239,14 @@ Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
     }
     for (unsigned i=0; i<v->plan->count; i++) {
         const Watch *w=&v->plan->watch[i];
-        const char *after=NULL;
+        Value after={0};
         if (enabled & BIT(i)) {
-            if (v->values[i] && !resync && !(w->bases & bases) && !(w->models & models)) continue;
+            if (v->values[i].tag && !resync && !(w->bases & bases) && !(w->models & models)) continue;
             after=read_value(s,w);
-            CHECK(after);
+            CHECK(after.tag);
             frame.reads++;
-            if (v->values[i] && !strcmp(v->values[i],after)) continue;
-        } else if (!v->values[i]) continue;
+            if (equal(v->values[i],after)) continue;
+        } else if (!v->values[i].tag) continue;
         unsigned j=frame.count++;
         frame.pair[j].key=i;
         frame.pair[j].remove=v->values[i];
@@ -190,10 +256,14 @@ Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
     return frame;
 }
 
-static bool accepts(const Plan *p,unsigned key,const char *value)
+static bool accepts(const Plan *p,unsigned key,Value record)
 {
-    if (!value) return true;
+    if (!record.tag) return true;
     const Watch *w=&p->watch[key];
+    if (w->mode==QUANTA) return record.tag==FIXED_INTERVAL && qi_valid(record.fixed);
+    if (w->mode==DECIMAL) return record.tag==DECIMAL_INTERVAL && qd_iv_valid(record.decimal);
+    if (record.tag!=SYMBOL || !record.symbol) return false;
+    const char *value=record.symbol;
     if (w->mode==TRUTH)
         return !strcmp(value,"true") || !strcmp(value,"false") || !strcmp(value,"unknown");
     const QiPort *port=w->mode==BINDING ? &p->ir->ports[w->index]:NULL;
@@ -213,15 +283,13 @@ bool apply_frame(View *v, const Frame *frame)
     for (unsigned j=0; j<frame->count; j++) {
         unsigned i=frame->pair[j].key;
         if (i>=v->plan->count || (j && frame->pair[j-1].key>=i)) return false;
-        const char *old=frame->pair[j].remove;
-        const char *add=frame->pair[j].add;
-        if (!accepts(v->plan,i,add)) return false;
-        if ((!old && !add) || (old && add && !strcmp(old,add))) return false;
-        if (!!old!=!!v->values[i] || (old && strcmp(old,v->values[i]))) return false;
-        next.values[i]=frame->pair[j].add;
+        Value old=frame->pair[j].remove, add=frame->pair[j].add;
+        if (!accepts(v->plan,i,old) || !accepts(v->plan,i,add)) return false;
+        if (equal(old,add) || !equal(old,v->values[i])) return false;
+        next.values[i]=add.tag ? add:(Value){0};
     }
     for (unsigned i=0; i<v->plan->count; i++)
-        if (!!next.values[i] != !!(frame->enabled & BIT(i))) return false;
+        if (!!next.values[i].tag != !!(frame->enabled & BIT(i))) return false;
     next.enabled=frame->enabled;
     next.revision=frame->revision;
     next.time=frame->time;

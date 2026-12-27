@@ -1,0 +1,37 @@
+// Two resolutions of one computed quantity. Intervals are values.
+#Watch: { mode: text, path: text }
+#Quanta: #Watch & { mode: "quanta", kind: "%count" }
+#Decimal: #Watch & { mode: "decimal", kind: "%count" }
+#Mark: #Watch & { mode: "truth" }
+#Measure: #Port & { mark: bool, level: %count }
+#Choice: #Model & {
+    enabled: bool, value: %count
+    output: #Measure & { mark: .enabled, level: .value }
+}
+#Source: #Phenomenon & {
+    model: "first"
+    first: #Choice
+    second: #Choice
+    output: #Measure
+    go: #Map & { from: "first", to: "second", evaluator: "test.copy" }
+    back: #Map & { from: "second", to: "first", evaluator: "test.copy" }
+}
+#Scale: #Phenomenon & {
+    input: #Measure
+    small: %count @derived
+    law: .small == .input.level / 4
+}
+#Separate: #Phenomenon & { value: %count }
+source: #Source
+scale: #Scale & { input: source.output }
+side: #Separate
+coarse: #Quanta & { path: "scale.small" }
+full: #Decimal & { path: "scale.small" }
+live: #Quanta & { path: "source.output.level" }
+link: #Quanta & { path: "scale.input.level" }
+mark: #Mark & { path: "source.output.mark" }
+alias: #Mark & { path: "source.first.output.mark" }
+where: #Watch & { mode: "binding", path: "source.output" }
+which: #Watch & { mode: "model", path: "source" }
+other: #Quanta & { path: "side.value" }
+wide: #Decimal & { path: "side.value" }

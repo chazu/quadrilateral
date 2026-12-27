@@ -3,7 +3,7 @@
 int main(int argc,char **argv)
 {
     static const struct { const char *name; void (*run)(void); } cases[]={
-        {"delivery",delivery}, {"causal",causal}, {"composition",composition}
+        {"measure",measure}, {"delivery",delivery}, {"causal",causal}, {"composition",composition}
     };
     bool ran=false;
     for (unsigned i=0;i<sizeof cases/sizeof *cases;i++)

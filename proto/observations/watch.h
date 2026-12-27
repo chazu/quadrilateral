@@ -6,9 +6,9 @@
  * resolved source and world must outlive all frames. Frames are local
  * to a subscription. Borrowed names are compared by content. */
 enum { MAX_WATCH = 32, MAX_DEP = 64 };
-typedef enum { TRUTH, MODEL_NAME, BINDING } Mode;
+typedef enum { TRUTH, MODEL_NAME, BINDING, QUANTA, DECIMAL } Mode;
 typedef struct {
-    const char *key;
+    const char *key, *path;
     Mode mode;
     uint32_t index;             /* IR cell, phenomenon or port */
     uint64_t bases, models;     /* conservative dependency closure */
@@ -19,11 +19,15 @@ typedef struct {
     Watch watch[MAX_WATCH];
 } Plan;
 typedef struct {
+    enum { ABSENT, SYMBOL, FIXED_INTERVAL, DECIMAL_INTERVAL } tag;
+    union { const char *symbol; QInterval fixed; QDecIv decimal; };
+} Value;
+typedef struct {
     const Plan *plan;
     uint64_t enabled;             /* subset of stable keys */
     uint64_t subscription, revision;
     int64_t time;
-    const char *values[MAX_WATCH];
+    Value values[MAX_WATCH];
 } View;
 typedef struct {
     View last;
@@ -38,7 +42,7 @@ typedef struct {
     int64_t time;
     bool resync;
     unsigned reads, count;
-    struct { unsigned key; const char *remove, *add; } pair[MAX_WATCH];
+    struct { unsigned key; Value remove, add; } pair[MAX_WATCH];
 } Frame;
 
 /* Compile ordinary #Watch instances against this world's typed IR.
@@ -49,7 +53,7 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out);
 /* Initialize each replica with a copy of s->last after subscribing. */
 void subscribe(Stream *s, const Plan *plan, QWorld *w);
 Frame sample(Stream *s, bool resync);
-/* Absent keys have NULL values. Widening always reads newly required
+/* ABSENT means no row. Widening always reads newly required
  * values. Dropping a key retracts its last fact without reading it. */
 Frame sample_selected(Stream *s, uint64_t enabled, bool resync);
 /* The caller supplies the greatest discarded epoch in this log.

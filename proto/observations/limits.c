@@ -27,7 +27,7 @@ static void compare_state(Stream *stream, unsigned key, int s)
 {
     const char *value[]={"false","true","unknown"};
     sample(stream,false);
-    CHECK(!strcmp(stream->last.values[key],value[observe(s)]));
+    CHECK(!strcmp(stream->last.values[key].symbol,value[observe(s)]));
     QWorld *w=stream->world;
     QwPhen source;
     WORLD(qw_find_phenomenon(w,"source",&source));

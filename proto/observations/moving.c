@@ -359,7 +359,7 @@ static void publish(Bus *b, const Request *q, const uint32_t *values, Packet *p)
             b->at[i]=at;
         }
         if (at==OFF) continue;
-        const char *old=b->stream.last.values[i];
+        const char *old=b->stream.last.values[i].symbol;
         unsigned high=values[i]>>31;
         if (old && (old[0]=='t')==high) continue;
         WORLD(qw_input_set(w,plan->ir->cells[plan->watch[i].index].path,1+high));
@@ -380,7 +380,7 @@ static void check_packet(Bus *b, const Request *q, const uint32_t *x,
     int total=0;
     CHECK(d->enabled==q->active && d->time==b->replica.truth.time+q->advance);
     for (unsigned i=0; i<K; i++) {
-        const char *old=b->replica.truth.values[i];
+        const char *old=b->replica.truth.values[i].symbol;
         unsigned at=q->active & bit(i) ? q->at[i] : OFF;
         const char *value=NULL;
         if (at!=OFF) {
@@ -397,7 +397,7 @@ static void check_packet(Bus *b, const Request *q, const uint32_t *x,
         }
         if (same || (!old && !value)) continue;
         CHECK(j<d->count && d->pair[j].key==i);
-        const char *del=d->pair[j].remove, *add=d->pair[j].add;
+        const char *del=d->pair[j].remove.symbol, *add=d->pair[j].add.symbol;
         CHECK(old ? del && !strcmp(old,del) : !del);
         CHECK(value ? add && !strcmp(value,add) : !add);
         b->count+=(add && !strcmp(add,"true"))-(del && !strcmp(del,"true"));
@@ -412,7 +412,7 @@ static void check_packet(Bus *b, const Request *q, const uint32_t *x,
     CHECK(accept(&b->replica,p,n) && !accept(&b->replica,p,n));
     for (unsigned i=0; i<K; i++) {
         unsigned at=b->replica.at[i];
-        const char *s=b->replica.truth.values[i];
+        const char *s=b->replica.truth.values[i].symbol;
         if (q->active & bit(i))
             CHECK(at==q->at[i] && s && !strcmp(s,x[at]>>31 ? "true":"false"));
         else CHECK(at==OFF && !s);

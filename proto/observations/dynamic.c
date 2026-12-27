@@ -189,9 +189,9 @@ void verify_delta(const Fixture *f, Frame *frame, View *replica, int *count,
     CHECK(d.enabled==demand);
     for (unsigned i=0; i<f->plan.count; i++) {
         if (!(demand & bit(i))) expected[i]=NULL;
-        if (same(expected[i],replica->values[i])) continue;
+        if (same(expected[i],replica->values[i].symbol)) continue;
         CHECK(j<d.count && d.pair[j].key==i);
-        CHECK(same(d.pair[j].remove,replica->values[i]) && same(d.pair[j].add,expected[i]));
+        CHECK(same(d.pair[j].remove.symbol,replica->values[i].symbol) && same(d.pair[j].add.symbol,expected[i]));
         j++;
     }
     CHECK(j==d.count);
@@ -201,13 +201,13 @@ void verify_delta(const Fixture *f, Frame *frame, View *replica, int *count,
         target+=same(expected[i],"true");
     }
     for (unsigned i=0; i<d.count; i++)
-        *count+=same(d.pair[i].add,"true")-same(d.pair[i].remove,"true");
+        *count+=same(d.pair[i].add.symbol,"true")-same(d.pair[i].remove.symbol,"true");
     CHECK(*count==target);
     Frame bad=d;
     bad.enabled^=bit(f->detail);
     CHECK(!apply_frame(replica,&bad));
     CHECK(apply_frame(replica,&d) && !apply_frame(replica,&d));
-    for (unsigned i=0; i<f->plan.count; i++) CHECK(same(replica->values[i],expected[i]));
+    for (unsigned i=0; i<f->plan.count; i++) CHECK(same(replica->values[i].symbol,expected[i]));
 }
 
 static uint32_t random_word(uint32_t *seed)
@@ -242,7 +242,7 @@ static void collision(const Fixture *f)
                 verify(&r,x[j],small,NULL,false);
             } else {
                 verify(&r,x[j],31,NULL,false);
-                CHECK(same(r.replica.values[f->audit],j ? "true" : "false"));
+                CHECK(same(r.replica.values[f->audit].symbol,j ? "true" : "false"));
             }
             finish(&r);
         }
@@ -340,9 +340,9 @@ static void lifecycle(const Fixture *f)
         Frame resumed;
         CHECK(publish(&r,31,NULL,false,&resumed));
         CHECK(apply_frame(&slow,&resumed) && apply_frame(&r.replica,&resumed));
-        for (unsigned i=0; i<f->plan.count; i++) CHECK(same(slow.values[i],r.replica.values[i]));
+        for (unsigned i=0; i<f->plan.count; i++) CHECK(same(slow.values[i].symbol,r.replica.values[i].symbol));
         r.count=0;
-        for (unsigned i=0; i<f->plan.count; i++) r.count+=same(slow.values[i],"true");
+        for (unsigned i=0; i<f->plan.count; i++) r.count+=same(slow.values[i].symbol,"true");
         verify(&r,x,31,NULL,false);
         finish(&r);
     }

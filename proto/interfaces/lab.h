@@ -3,6 +3,7 @@
 
 #include "../observations/check.h"
 
+void measure(void);
 void delivery(void);
 void causal(void);
 void composition(void);

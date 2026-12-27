@@ -21,7 +21,7 @@ static void reject(View *v,const Frame *f)
     CHECK(!apply_frame(v,f));
     CHECK(v->revision==old.revision && v->time==old.time && v->enabled==old.enabled &&
           v->subscription==old.subscription);
-    for (unsigned i=0;i<3;i++) CHECK(v->values[i]==old.values[i]);
+    for (unsigned i=0;i<3;i++) CHECK(v->values[i].symbol==old.values[i].symbol);
 }
 
 typedef struct {
@@ -37,22 +37,22 @@ static Frame check(Client *c,unsigned enabled,uint64_t through,bool restore)
     unsigned j=0;
     for (unsigned i=0;i<3;i++) {
         const char *value=enabled&(1u<<i) ? read_truth(c->stream.world,i):NULL;
-        if (same(value,v->values[i])) continue;
-        CHECK(j<f.count && f.pair[j].key==i && same(f.pair[j].add,value));
-        CHECK(same(f.pair[j].remove,v->values[i]));
+        if (same(value,v->values[i].symbol)) continue;
+        CHECK(j<f.count && f.pair[j].key==i && same(f.pair[j].add.symbol,value));
+        CHECK(same(f.pair[j].remove.symbol,v->values[i].symbol));
         j++;
     }
     CHECK(j==f.count);
     if (j) {
         Frame bad=f;
-        bad.pair[j-1].add="not a truth";
+        bad.pair[j-1].add=(Value){.tag=SYMBOL,.symbol="not a truth"};
         reject(v,&bad);
     }
     CHECK(apply_frame(v,&f));
     reject(v,&f);
     CHECK(v->time==qw_now(c->stream.world) && v->revision==++c->frames);
     for (unsigned i=0;i<3;i++)
-        CHECK(same(v->values[i],enabled&(1u<<i) ? read_truth(c->stream.world,i):NULL));
+        CHECK(same(v->values[i].symbol,enabled&(1u<<i) ? read_truth(c->stream.world,i):NULL));
     c->changes+=j;
     c->rereads+=f.resync;
     c->empty+=!j;
@@ -108,7 +108,7 @@ void delivery(void)
     through=discard(w,UINT64_MAX,through);
     Stream uninformed=a.stream;
     Frame stale=sample(&uninformed,false);
-    CHECK(!stale.count && !same(uninformed.last.values[0],read_truth(w,0)));
+    CHECK(!stale.count && !same(uninformed.last.values[0].symbol,read_truth(w,0)));
     CHECK(check(&a,7,through,false).resync);
 
     /* The same time and the same epoch can occur on another branch. */
@@ -122,7 +122,7 @@ void delivery(void)
     CHECK(qn_epoch(qw_net(w))==a.stream.epoch);
     uninformed=a.stream;
     stale=sample(&uninformed,false);
-    CHECK(!stale.count && !same(uninformed.last.values[0],read_truth(w,0)));
+    CHECK(!stale.count && !same(uninformed.last.values[0].symbol,read_truth(w,0)));
     through=0;
     check(&a,7,through,true);
     check(&b,7,through,true);
