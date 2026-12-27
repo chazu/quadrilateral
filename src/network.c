@@ -904,7 +904,7 @@ static void run_reify_float(QNet *net, const Prop *p)
     }
 }
 
-/* Each fixed cell is an exact number, quanta × 10^scale. A floating cell
+/* dec_of encloses fixed bounds at 18 digits. A floating cell
  * gets each result as it is, and a fixed cell gets it rounded outward to
  * its scale (qn_tell_dec). The directions are those of the fixed propagators. */
 static void run_float(QNet *net, const Prop *p)

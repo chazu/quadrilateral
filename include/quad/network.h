@@ -145,8 +145,8 @@ QnStatus qn_not(QNet *net, QnCell r, QnCell a);
  * the checks of a propagator.
  *
  * A propagator whose cells are all fixed computes as before. A propagator
- * with a floating cell takes each fixed cell as an exact number, quanta ×
- * 10^scale, and computes with numbers of 18 digits. A floating cell gets the
+ * with a floating cell converts each fixed interval to 18 digits, rounding
+ * outward if necessary. It computes at 18 digits. A floating cell gets the
  * result as it is, and a fixed cell gets it rounded outward to its scale.
  * For a floating cell, a < b removes one unit of the 18th digit of the bound.
  * qn_reify_in takes a sign range for a floating cell: each finite bound is
@@ -160,8 +160,8 @@ QnStatus qn_float_cell(QNet *net, const QType *type, QnCell *out);
 /* A floating cell with a base: `base` is in quanta of the scale of the type. A bound of 19 digits rounds outward. */
 QnStatus qn_float_cell_in(QNet *net, const QType *type, QInterval base, QnCell *out);
 bool     qn_is_float(const QNet *net, QnCell c);
-/* The value of a cell as numbers of 18 digits: exact for a fixed cell (a
- * bound of 19 digits rounds outward). Top for a set cell. */
+/* As 18-digit intervals. A fixed bound that needs 19 digits rounds outward.
+ * A set cell gives the top interval. */
 QDecIv   qn_get_dec(const QNet *net, QnCell c);
 /* Narrows a floating cell to its meet with v, with no rounding. A fixed cell
  * gets v rounded outward to its scale. Otherwise as qn_tell. */

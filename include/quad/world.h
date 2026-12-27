@@ -306,7 +306,8 @@ int64_t   qw_now(const QWorld *w);
 uint64_t  qw_boundaries(const QWorld *w);
 /* through ports; the top interval if unknown. A floating cell: rounded outward to whole units */
 QInterval qw_get(const QWorld *w, const char *path);
-QDecIv    qw_get_dec(const QWorld *w, const char *path); /* as numbers of 18 digits; exact for a fixed cell */
+/* As 18-digit intervals. A fixed bound that needs 19 digits rounds outward. */
+QDecIv    qw_get_dec(const QWorld *w, const char *path);
 uint64_t  qw_get_set(const QWorld *w, const char *path); /* through ports; 0 if not a set cell */
 uint64_t  qw_predicts(const QWorld *w, QwPhen p);        /* predict calls so far */
 uint64_t  qw_advances(const QWorld *w);                  /* advance calls so far */
