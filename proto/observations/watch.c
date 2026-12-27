@@ -179,6 +179,17 @@ bool subscribe(Stream *s, const Plan *plan, QWorld *w)
     return true;
 }
 
+void index_cells(Stream *s)
+{
+    const QIr *ir=s->last.plan->ir;
+    for (unsigned i=0;i<MAX_DEP;i++) s->ir_index[i]=QI_NONE;
+    for (unsigned i=0;i<ir->ncells;i++) {
+        WORLD(qw_find(s->world,ir->cells[i].path,&s->cells[i]));
+        if (s->cells[i]<MAX_DEP) s->ir_index[s->cells[i]]=i;
+    }
+    s->indexed=true;
+}
+
 static Value symbol(const char *s) { return (Value){.tag=SYMBOL,.symbol=s}; }
 
 static Value read_value(const Stream *s, const Watch *w)
@@ -188,7 +199,8 @@ static Value read_value(const Stream *s, const Watch *w)
     if (w->mode==DECIMAL) return (Value){.tag=DECIMAL_INTERVAL,.decimal=qw_get_dec(s->world,w->path)};
     if (w->mode==TRUTH) {
         static const char *const truth[] = {NULL,"false","true","unknown"};
-        uint64_t mask=qw_get_set(s->world,w->path);
+        uint64_t mask=s->indexed && !w->models ? qn_get_set(qw_net(s->world),s->cells[w->index])
+                                               : qw_get_set(s->world,w->path);
         CHECK(mask && mask<=3);
         return symbol(truth[mask]);
     }
@@ -245,10 +257,14 @@ Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
         else end=mid;
     }
     for (size_t i=first; !resync && i<n; i++) {
-        const char *path=qw_cell_path(s->world,changes[i].cell);
-        uint32_t c=0;
-        while (c<ir->ncells && strcmp(ir->cells[c].path,path)) c++;
-        if (c==ir->ncells) resync=true;
+        uint32_t c;
+        if (s->indexed && changes[i].cell<MAX_DEP) c=s->ir_index[changes[i].cell];
+        else {
+            const char *path=qw_cell_path(s->world,changes[i].cell);
+            c=0;
+            while (c<ir->ncells && strcmp(ir->cells[c].path,path)) c++;
+        }
+        if (c>=ir->ncells) resync=true;
         else bases |= BIT(c);
     }
     frame.resync=resync;

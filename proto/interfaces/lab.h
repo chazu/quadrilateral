@@ -3,6 +3,7 @@
 
 #include "../observations/check.h"
 
+void cost(void);
 void trajectory(void);
 void publication(void);
 void operations(void);

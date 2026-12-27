@@ -152,3 +152,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Continuous trajectory observations](proto/interfaces/TRAJECTORY.md) give exact event bounds for a scalar rate constraint. Four summary fields suffice for one threshold under appends. Endpoints alone missed a possible hit in 218,646 of 3,200,000 histories. Run `make trajectory`.
 
 [A reusable trajectory fragment](proto/interfaces/TRAJECTORY.md#a-prefix-is-cheaper-than-a-reusable-fragment) can require a bit per interior observation despite a constant-size prefix summary. An interval index supports logarithmic-time corrections on a fixed grid. Run `make interior-bench`.
+
+[End-to-end observation costs](proto/interfaces/DELIVERY.md#is-invalidation-worth-its-cost) include world updates and replica application. Binding identifiers once removes much of the apparent gain from skipping name lookups. Sparse invalidation still helped when one of 32 outputs changed. Run `make cost-bench`.

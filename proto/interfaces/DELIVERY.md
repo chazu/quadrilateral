@@ -29,3 +29,22 @@ Apply a frame only to its named predecessor. The replica checks the subscription
 The fast reader received 4,119 frames. The slower reader received 391. Both matched independent reads of the three truth values at every sample, including changes of demand, compaction and restoration. There were 8,079 changed keys and 296 empty frames. The readers performed 98 and 374 full rereads respectively. Invalid payloads, repeated frames and delivery past an empty revision failed before mutation. The original 496-revision test still used 619 reads and observed 442 changed keys.
 
 The subscription identifier is local to this single-threaded harness. Frames borrow the immutable plan and names. The protocol assumes a truthful producer. A plausible omitted change is not generally detectable by the consumer. Silence cannot establish freshness without an expected revision or another liveness signal.
+
+## Is invalidation worth its cost?
+
+Run `make cost-bench`. [The experiment](cost.c) uses [32 declared Boolean inputs and 32 outputs](cost.quad). Each output reads a port and computes its negation. One wiring gives each output an independent input. Another connects all outputs to the same input. Each write rotates one base through false, true and unknown.
+
+Compare full sampling without change logging to dependency-based sampling with logging. Run each with ordinary name resolution and with cached cell identifiers. The latter resolves stable Boolean paths once per subscription. It also maps log cells back to the IR by index. Model-dependent reads still use current bindings. The quantity and compaction tests exercise the indexed path too.
+
+The test checks 32 values after every revision in 16 combinations of workload and evaluator. Timed runs also compare counts and a checksum of changed keys and values. Time includes advancing the world, writing inputs through the host API, settling, sampling, applying the frame and discarding consumed log entries. It excludes compilation, subscription, the separate oracle pass and transport outside the process.
+
+Median microseconds per revision on Darwin arm64, Apple Clang 21 at `-O2`. Each of three runs rotates method order over seven trials. Each trial warms 64 revisions and measures 1,024. Entries are medians of the three medians.
+
+| Writes | Changed outputs | Full by name | Log by name | Full by cell | Log by cell |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 9.482 | 1.068 | 0.970 | 0.724 |
+| 8 | 8 | 11.450 | 5.353 | 2.899 | 2.688 |
+| 32 | 32 | 17.705 | 19.851 | 9.203 | 9.275 |
+| 1 | 32 | 11.161 | 11.174 | 2.811 | 2.822 |
+
+With names, skipping reads looks very profitable. Resolving names once removes much of that advantage. With one changed output, the indexed log still reduced total time by about 25 percent relative to the indexed scan. With all outputs changing the indexed methods were close. Even one write can affect every output. Choose by the cost of resolving and reading the affected values, not just the number of base writes. These times use one small graph and an in-process reader.

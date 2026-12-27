@@ -79,6 +79,7 @@ void delivery(void)
     WORLD(qw_run(w,0));
     Client a={0},b={0};
     CHECK(subscribe(&a.stream,&p,w));
+    index_cells(&a.stream);
     CHECK(subscribe(&b.stream,&p,w));
     a.consumer=a.stream.last;
     b.consumer=b.stream.last;

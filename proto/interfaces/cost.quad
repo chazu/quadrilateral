@@ -1,0 +1,11 @@
+#Watch: { mode: text, path: text }
+#Truth: #Watch & { mode: "truth" }
+#Signal: #Port & { value: bool }
+#Input: #Phenomenon & {
+    value: bool
+    wire: #Signal & { value: .value }
+}
+#Output: #Phenomenon & {
+    wire: #Signal, reversed: bool
+    rule: .reversed == !.wire.value
+}

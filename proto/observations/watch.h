@@ -35,6 +35,9 @@ typedef struct {
     QWorld *world;
     uint64_t epoch;
     QwPhen guard[MAX_WATCH];
+    bool indexed;
+    QnCell cells[MAX_DEP];
+    uint32_t ir_index[MAX_DEP];
     const char *active[MAX_DEP];
 } Stream;
 typedef struct {
@@ -54,6 +57,9 @@ typedef struct {
 bool compile_plan(Front *f, const QIr *ir, Plan *out);
 /* Initialize each replica with a copy of s->last after subscribing. */
 bool subscribe(Stream *s, const Plan *plan, QWorld *w);
+/* Optional fast path for stable cell names. Model guards still use
+ * the current port binding. Rebuild after a structural change. */
+void index_cells(Stream *s);
 Frame sample(Stream *s, bool resync);
 /* ABSENT means no row. Widening always reads newly required
  * values. Dropping a key retracts its last fact without reading it. */
