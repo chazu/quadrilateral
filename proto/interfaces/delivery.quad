@@ -1,0 +1,10 @@
+#Watch: { path: text, mode: text }
+#Truth: #Watch & { mode: "truth" }
+#Signal: #Phenomenon & {
+    x: bool, y: bool, z: bool
+    relation: .z == (.x && .y)
+}
+signal: #Signal
+a: #Truth & { path: "signal.x" }
+b: #Truth & { path: "signal.y" }
+c: #Truth & { path: "signal.z" }

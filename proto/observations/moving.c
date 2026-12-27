@@ -320,8 +320,9 @@ static void open_bus(Bus *b, const Plan *plan)
     QiOptions opts={0};
     WORLD(qi_instantiate(plan->ir,1,&opts,&w,NULL));
     WORLD(qw_run(w,0));
-    *b=(Bus){.replica.truth.plan=plan};
+    *b=(Bus){0};
     subscribe(&b->stream,plan,w);
+    b->replica.truth=b->stream.last;
     for (unsigned i=0; i<K; i++) b->at[i]=b->replica.at[i]=OFF;
 }
 
@@ -365,7 +366,6 @@ static void publish(Bus *b, const Request *q, const uint32_t *values, Packet *p)
     }
     p->truth=sample_selected(&b->stream,q->active,false);
     qw_changes_discard(w,UINT64_MAX);
-    b->stream.cursor=0;
     b->moves+=p->count;
     b->changes+=p->truth.count;
 }

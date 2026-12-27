@@ -57,7 +57,7 @@ static void release(Ring *r)
 static void begin(Trial *t, const Fixture *f, Method m, unsigned n, unsigned g, const uint32_t *x)
 {
     CHECK(n>=3 && (g==1 || g==2));
-    *t=(Trial){.f=f,.method=m,.r={.n=n,.g=g},.fine=true,.replica={.plan=&f->plan}};
+    *t=(Trial){.f=f,.method=m,.r={.n=n,.g=g},.fine=true};
     Ring *r=&t->r;
     CHECK(m!=STRIP || (g==2 && n>=WIDTH));
     r->width=m==STRIP ? WIDTH : n;
@@ -76,6 +76,7 @@ static void begin(Trial *t, const Fixture *f, Method m, unsigned n, unsigned g, 
     WORLD(qw_run(t->world,0));
     WORLD(qw_find_phenomenon(t->world,"source",&t->source));
     subscribe(&t->stream,&f->plan,t->world);
+    t->replica=t->stream.last;
 }
 
 static void end(Trial *t)
@@ -216,7 +217,6 @@ static bool publish(Trial *t, uint64_t demand, const Input *u, bool leak, Frame 
     *d=sample_selected(&t->stream,demand,false);
     t->changes+=d->count;
     qw_changes_discard(t->world,UINT64_MAX);
-    t->stream.cursor=0;
     size_t bytes=retained(t);
     if (bytes<t->minbytes) t->minbytes=bytes;
     return true;

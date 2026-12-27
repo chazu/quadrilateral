@@ -100,7 +100,11 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out)
 
 void subscribe(Stream *s, const Plan *plan, QWorld *w)
 {
-    *s=(Stream){.world=w,.last={.plan=plan}};
+    /* Local to this single-threaded experiment. Each new subscription
+     * starts a separate revision sequence, even on the same plan. */
+    static uint64_t serial;
+    CHECK(serial<UINT64_MAX);
+    *s=(Stream){.world=w,.last={.plan=plan,.subscription=++serial}};
     qw_log_changes(w,true);
 }
 
@@ -128,15 +132,29 @@ Frame sample(Stream *s, bool resync)
 
 Frame sample_selected(Stream *s, uint64_t enabled, bool resync)
 {
+    return sample_retained(s,enabled,resync,0);
+}
+
+Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
+{
     View *v=&s->last;
     CHECK(enabled < BIT(v->plan->count));
     const QIr *ir=v->plan->ir;
-    Frame frame={.plan=v->plan,.enabled=enabled,.previous=v->revision,.revision=v->revision+1,.time=qw_now(s->world)};
+    Frame frame={.plan=v->plan,.subscription=v->subscription,.enabled=enabled,.previous=v->revision,.revision=v->revision+1,.time=qw_now(s->world)};
     size_t n;
     const QwChange *changes=qw_changes(s->world,&n);
     uint64_t bases=0, models=0;
-    resync |= !v->revision || n<s->cursor;
-    for (size_t i=s->cursor; !resync && i<n; i++) {
+    uint64_t epoch=qn_epoch(qw_net(s->world));
+    resync |= !v->revision || epoch<s->epoch || discarded>s->epoch;
+    /* The log is ordered by epoch. Compaction moves indices even when
+     * the length at the next sample happens to be identical. */
+    size_t first=0,end=n;
+    while (first<end) {
+        size_t mid=first+(end-first)/2;
+        if (changes[mid].epoch<=s->epoch) first=mid+1;
+        else end=mid;
+    }
+    for (size_t i=first; !resync && i<n; i++) {
         const char *path=qw_cell_path(s->world,changes[i].cell);
         uint32_t c=0;
         while (c<ir->ncells && strcmp(ir->cells[c].path,path)) c++;
@@ -144,7 +162,7 @@ Frame sample_selected(Stream *s, uint64_t enabled, bool resync)
         else bases |= BIT(c);
     }
     frame.resync=resync;
-    s->cursor=n;
+    s->epoch=epoch;
     for (uint32_t i=0; i<ir->nphens; i++) if (ir->phens[i].nmodels) {
         QwPhen p;
         WORLD(qw_find_phenomenon(s->world,ir->phens[i].name,&p));
@@ -172,9 +190,23 @@ Frame sample_selected(Stream *s, uint64_t enabled, bool resync)
     return frame;
 }
 
+static bool accepts(const Plan *p,unsigned key,const char *value)
+{
+    if (!value) return true;
+    const Watch *w=&p->watch[key];
+    if (w->mode==TRUTH)
+        return !strcmp(value,"true") || !strcmp(value,"false") || !strcmp(value,"unknown");
+    const QiPort *port=w->mode==BINDING ? &p->ir->ports[w->index]:NULL;
+    const QiPhen *owner=&p->ir->phens[port ? port->phen:w->index];
+    for (unsigned i=0;i<owner->nmodels;i++)
+        if (!strcmp(value,port ? port->targets[i]:owner->models[i])) return true;
+    return false;
+}
+
 bool apply_frame(View *v, const Frame *frame)
 {
-    if ((!frame->resync && frame->time<v->time) || !v->plan || v->plan!=frame->plan || frame->previous!=v->revision ||
+    if (!frame->subscription || v->subscription!=frame->subscription ||
+        (!frame->resync && frame->time<v->time) || !v->plan || v->plan!=frame->plan || frame->previous!=v->revision ||
         !frame->revision || frame->revision!=v->revision+1 || frame->count>v->plan->count ||
         frame->enabled>=BIT(v->plan->count)) return false;
     View next=*v;
@@ -183,6 +215,7 @@ bool apply_frame(View *v, const Frame *frame)
         if (i>=v->plan->count || (j && frame->pair[j-1].key>=i)) return false;
         const char *old=frame->pair[j].remove;
         const char *add=frame->pair[j].add;
+        if (!accepts(v->plan,i,add)) return false;
         if ((!old && !add) || (old && add && !strcmp(old,add))) return false;
         if (!!old!=!!v->values[i] || (old && strcmp(old,v->values[i]))) return false;
         next.values[i]=frame->pair[j].add;

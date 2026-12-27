@@ -133,13 +133,13 @@ precision: $(BUILD)/observations
 	QUAD_INFER_ONLY=1 QUAD_PRECISION_SWEEP=1 ./$(BUILD)/observations
 
 # Interaction and observation experiments use the same front end.
-INTERFACE_SRC := $(wildcard proto/interfaces/*.c) proto/observations/source.c
-$(BUILD)/interfaces: $(INTERFACE_SRC) $(wildcard proto/interfaces/*.h) proto/observations/check.h $(BUILD)/libquad.a
+INTERFACE_SRC := $(wildcard proto/interfaces/*.c) proto/observations/source.c proto/observations/watch.c
+$(BUILD)/interfaces: $(INTERFACE_SRC) $(wildcard proto/interfaces/*.h) proto/observations/check.h proto/observations/watch.h $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(INTERFACE_SRC) $(BUILD)/libquad.a -lm -o $@
 
-.PHONY: interfaces causal composition
+.PHONY: interfaces causal composition delivery
 interfaces: $(BUILD)/interfaces
 	./$(BUILD)/interfaces
 
-causal composition: $(BUILD)/interfaces
+causal composition delivery: $(BUILD)/interfaces
 	./$(BUILD)/interfaces $@

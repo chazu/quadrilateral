@@ -136,9 +136,10 @@ void observers(void)
     QWorld *w=NULL;
     WORLD(qi_instantiate(ir,1,&opts,&w,NULL));
     WORLD(qw_run(w,0));
-    Client c={.front=f,.replica={.plan=&p},.published=find_key(&p,"published"),.side=find_key(&p,"unrelated"),
+    Client c={.front=f,.published=find_key(&p,"published"),.side=find_key(&p,"unrelated"),
               .where=find_key(&p,"where"),.which=find_key(&p,"which")};
     subscribe(&c.stream,&p,w);
+    c.replica=c.stream.last;
     CHECK(check(&c,false).count==4);
     void *snapshot;
     size_t len;

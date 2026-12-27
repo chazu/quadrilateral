@@ -79,11 +79,12 @@ static State initial(Policy p, unsigned n, const uint32_t *x)
 
 static void start(Run *r, const Fixture *f, Policy p, unsigned n, const uint32_t *x)
 {
-    *r=(Run){.fixture=f,.state=initial(p,n,x),.replica={.plan=&f->plan}};
+    *r=(Run){.fixture=f,.state=initial(p,n,x)};
     WORLD(qi_instantiate(f->plan.ir,1,&f->opts,&r->world,NULL));
     WORLD(qw_run(r->world,0));
     WORLD(qw_find_phenomenon(r->world,"source",&r->source));
     subscribe(&r->stream,&f->plan,r->world);
+    r->replica=r->stream.last;
 }
 
 static void finish(Run *r)
@@ -142,7 +143,6 @@ static bool publish(Run *r, uint64_t demand, const Command *c, bool restore, Fra
     r->changes+=d->count;
     /* Private world with a single subscriber. Release only consumed entries. */
     qw_changes_discard(r->world,UINT64_MAX);
-    r->stream.cursor=0;
     return true;
 }
 

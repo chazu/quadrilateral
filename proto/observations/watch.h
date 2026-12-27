@@ -21,20 +21,20 @@ typedef struct {
 typedef struct {
     const Plan *plan;
     uint64_t enabled;             /* subset of stable keys */
-    uint64_t revision;
+    uint64_t subscription, revision;
     int64_t time;
     const char *values[MAX_WATCH];
 } View;
 typedef struct {
     View last;
     QWorld *world;
-    size_t cursor;
+    uint64_t epoch;
     const char *active[MAX_DEP];
 } Stream;
 typedef struct {
     const Plan *plan;
     uint64_t enabled;
-    uint64_t previous, revision;
+    uint64_t subscription, previous, revision;
     int64_t time;
     bool resync;
     unsigned reads, count;
@@ -44,13 +44,17 @@ typedef struct {
 /* Compile ordinary #Watch instances against this world's typed IR.
  * The caller requests a full read on restore or a discontinuity in logging.
  * Sample only after successful settlement. Keep logging on and do not
- * compact entries between samples. */
+ * discard unseen entries without reporting the cut. */
 bool compile_plan(Front *f, const QIr *ir, Plan *out);
+/* Initialize each replica with a copy of s->last after subscribing. */
 void subscribe(Stream *s, const Plan *plan, QWorld *w);
 Frame sample(Stream *s, bool resync);
 /* Absent keys have NULL values. Widening always reads newly required
  * values. Dropping a key retracts its last fact without reading it. */
 Frame sample_selected(Stream *s, uint64_t enabled, bool resync);
+/* The caller supplies the greatest discarded epoch in this log.
+ * A restore or break in logging still requires an explicit resync. */
+Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded);
 bool apply_frame(View *v, const Frame *frame);
 
 /* Cross-check the finite model in limits.c. */
