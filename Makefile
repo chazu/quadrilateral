@@ -137,25 +137,16 @@ INTERFACE_SRC := $(wildcard proto/interfaces/*.c) proto/observations/source.c pr
 $(BUILD)/interfaces: $(INTERFACE_SRC) $(wildcard proto/interfaces/*.h) proto/observations/check.h proto/observations/watch.h $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(INTERFACE_SRC) $(BUILD)/libquad.a -lm -o $@
 
-.PHONY: interfaces causal composition delivery measure operations publication primitives recursion joint shape indexed early trajectory interior cost modes
+INTERFACE_CASES := causal composition modes delivery measure operations publication cost early \
+                   primitives recursion joint shape indexed trajectory interior
+.PHONY: interfaces $(INTERFACE_CASES)
 interfaces: $(BUILD)/interfaces
 	./$(BUILD)/interfaces
 
-causal composition delivery measure operations publication primitives recursion joint shape indexed early trajectory interior cost modes: $(BUILD)/interfaces
+$(INTERFACE_CASES): $(BUILD)/interfaces
 	./$(BUILD)/interfaces $@
 
-.PHONY: shape-bench
-shape-bench: $(BUILD)/interfaces
-	QUAD_RULE_BENCH=1 ./$(BUILD)/interfaces shape
-
-.PHONY: indexed-bench
-indexed-bench: $(BUILD)/interfaces
-	QUAD_RULE_BENCH=1 ./$(BUILD)/interfaces indexed
-
-.PHONY: interior-bench
-interior-bench: $(BUILD)/interfaces
-	QUAD_INTERIOR_BENCH=1 ./$(BUILD)/interfaces interior
-
-.PHONY: cost-bench
-cost-bench: $(BUILD)/interfaces
-	QUAD_COST_BENCH=1 ./$(BUILD)/interfaces cost
+INTERFACE_BENCH := shape-bench indexed-bench interior-bench cost-bench
+.PHONY: $(INTERFACE_BENCH)
+$(INTERFACE_BENCH): $(BUILD)/interfaces
+	QUAD_INTERFACE_BENCH=1 ./$(BUILD)/interfaces $(patsubst %-bench,%,$@)

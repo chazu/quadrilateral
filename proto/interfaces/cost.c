@@ -113,7 +113,7 @@ static void compare(bool fanout,bool bench)
 
 void cost(void)
 {
-    bool bench=getenv("QUAD_COST_BENCH")!=NULL;
+    bool bench=getenv("QUAD_INTERFACE_BENCH")!=NULL;
     compare(false,bench);
     compare(true,bench);
     puts("Observation cost: all 32 keys agree across 16 execution and demand combinations");

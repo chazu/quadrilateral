@@ -218,7 +218,7 @@ void interior(void)
 {
     distinguish();
     exhaustive();
-    if (!getenv("QUAD_INTERIOR_BENCH")) return;
+    if (!getenv("QUAD_INTERFACE_BENCH")) return;
     for (unsigned n=64;n<=4096;n*=8) for (unsigned prior=0;prior<2;prior++) {
         double samples[METHODS][TRIALS];
         unsigned observed[WARM+STEPS];

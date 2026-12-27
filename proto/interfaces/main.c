@@ -4,7 +4,12 @@
 int main(int argc,char **argv)
 {
     static const struct { const char *name; void (*run)(void); } cases[]={
-        {"modes",modes}, {"cost",cost}, {"interior",interior}, {"trajectory",trajectory}, {"early",early}, {"indexed",indexed}, {"shape",shape}, {"joint",joint}, {"recursion",recursion}, {"primitives",primitives}, {"publication",publication}, {"operations",operations}, {"measure",measure}, {"delivery",delivery}, {"causal",causal}, {"composition",composition}
+        {"causal",causal}, {"composition",composition}, {"modes",modes},
+        {"delivery",delivery}, {"measure",measure}, {"operations",operations},
+        {"publication",publication}, {"cost",cost}, {"early",early},
+        {"primitives",primitives}, {"recursion",recursion}, {"joint",joint},
+        {"shape",shape}, {"indexed",indexed},
+        {"trajectory",trajectory}, {"interior",interior}
     };
     bool ran=false;
     for (unsigned i=0;i<sizeof cases/sizeof *cases;i++)

@@ -262,7 +262,7 @@ void indexed(void)
     Shape path;
     CHECK(recognize(f,"paths",&path) && !path.left && !path.right);
     qf_free(f);
-    bool bench=getenv("QUAD_RULE_BENCH")!=NULL;
+    bool bench=getenv("QUAD_INTERFACE_BENCH")!=NULL;
     for (unsigned n=16;n<=64;n*=4) for (unsigned live=n*n/16;live<=n*n/2;live*=8) {
         compare(path,n,live,2,bench);
         compare(path,n,live,2*live,bench);

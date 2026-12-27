@@ -174,7 +174,7 @@ void shape(void)
         c.atoms[i]=node_arc(instance(f,name),c.source);
     }
     const char *names[]={"paths","peers","fork","back"};
-    for (unsigned i=0;i<4;i++) compare(&c,names[i],getenv("QUAD_RULE_BENCH")!=NULL);
+    for (unsigned i=0;i<4;i++) compare(&c,names[i],getenv("QUAD_INTERFACE_BENCH")!=NULL);
     CHECK(!recognize(f,"freeOutput",&c.shape) && !recognize(f,"restricted",&c.shape));
     CHECK(!recognize(f,"guarded",&c.shape));
     CHECK(!recognize(f,"reach",&c.shape) && !recognize(f,"partialMode",&c.shape));
