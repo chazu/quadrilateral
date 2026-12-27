@@ -148,3 +148,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [On-demand and indexed evaluation](proto/interfaces/SHAPE.md#when-is-a-signed-update-cheaper) compare identical typed queries under sparse and broad demand. Each of four methods wins somewhere. An incremental join can lose badly on a large replacement. Run `make indexed-bench`.
 
 [Early publication](proto/interfaces/EARLY.md) requires agreement on every legal completion. Monotone queries admit a simple bound. An exact support count can need stronger evidence. Run `make early` for adaptive and fixed-order read costs.
+
+[Continuous trajectory observations](proto/interfaces/TRAJECTORY.md) give exact event bounds for a scalar rate constraint. Four summary fields suffice for one threshold under appends. Endpoints alone missed a possible hit in 218,646 of 3,200,000 histories. Run `make trajectory`.

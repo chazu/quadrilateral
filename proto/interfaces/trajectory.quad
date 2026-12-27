@@ -1,0 +1,10 @@
+// Exact projections of two continuous path queries onto segment endpoints.
+// The interval has movement budget c = duration times a symmetric rate bound.
+#Segment: #Phenomenon & {
+    x: %count, y: %count, c: %count, level: %count
+    up: .y <= .x + .c
+    down: .x <= .y + .c
+    valid: .c >= 0
+}
+#Hit: #Segment & { possible: 2 * .level <= .x + .y + .c }
+#Avoid: #Segment & { start: .x < .level, end: .y < .level }
