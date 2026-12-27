@@ -1,0 +1,22 @@
+#Watch: { mode: text, path: text }
+#Count: #Watch & { mode: "quanta", kind: "%count" }
+#Relay: #Phenomenon & {
+    raw: %count
+    input: %count @derived
+    output: %count @derived
+    prepare: .input == .raw
+    same: .output == .input
+    evaluator: "trial.relay"
+}
+#Order: #Phenomenon & {
+    low: %count
+    high: %count
+    evaluator: "trial.order"
+}
+#Separate: #Phenomenon & { value: %count }
+relay: #Relay
+order: #Order
+side: #Separate
+bound: #Count & { path: "order.high" }
+out: #Count & { path: "relay.output" }
+other: #Count & { path: "side.value" }

@@ -11,6 +11,7 @@ typedef struct {
     const char *key, *path;
     Mode mode;
     uint32_t index;             /* IR cell, phenomenon or port */
+    bool refresh;                /* dependencies touch a native operation */
     uint64_t bases, models;     /* conservative dependency closure */
 } Watch;
 typedef struct {

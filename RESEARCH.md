@@ -130,3 +130,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Independent readers](proto/interfaces/DELIVERY.md) can survive log compaction when the host reports the discarded epochs. A world epoch alone cannot identify a branch after restore. Run `make delivery` for the evidence and negative controls.
 
 [Quantity observations](proto/interfaces/MEASURE.md) show why kind, resolution and active binding belong in the query. Neither whole quanta nor 18-digit intervals detect every change to the other. Run `make measure`.
+
+[Kernel observations](proto/interfaces/OPERATIONS.md) separate interval overlap, enclosure and equality under the requested projection. Run `make operations`. A native input slot can narrow a watched value without a base write. The prototype rereads affected keys conservatively.

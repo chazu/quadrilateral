@@ -29,12 +29,23 @@ static void dependencies(const QIr *ir, Watch *w)
             props |= BIT(d.node);
             const QiProp *p=&ir->props[d.node];
             if (p->model != QI_NONE) w->models |= BIT(p->mphen);
+            if (p->cover) w->refresh=true;
         }
         for (uint32_t i=0; i<ir->ndeps; i++) {
             QiDep d=ir->deps[i];
             if (!d.kernel && (props & BIT(d.node))) w->bases |= BIT(d.cell);
         }
     } while (old!=w->bases);
+    /* A kernel can narrow even an input slot. Operations can cover a
+     * law, so the remaining propagators alone cannot certify reuse. */
+    for (unsigned i=0;i<ir->ndeps;i++)
+        if (ir->deps[i].kernel && (w->bases&BIT(ir->deps[i].cell))) w->refresh=true;
+    for (unsigned i=0;i<ir->nops;i++) {
+        const QiOpUse *op=&ir->ops[i];
+        if (op->why) continue;
+        for (unsigned j=0;j<op->nbinds;j++)
+            if (op->binds[j].role==QK_OUT && (w->bases&BIT(op->binds[j].cell))) w->refresh=true;
+    }
 }
 
 static bool coordinate(const QIr *ir,Watch *w,const char *path,const char *kind)
@@ -126,10 +137,8 @@ static bool resolve(Front *f,const QIr *ir,Watch *w,const QfNode *node)
 bool compile_plan(Front *f, const QIr *ir, Plan *out)
 {
     uint32_t type=type_lookup(f,qf_sym(f,"#Watch"));
-    /* Covered laws and arbitrary narrowing kernels require their own
-     * dependency contracts. Fail closed for this prototype. */
     if (type==QF_BOTTOM || ir->ncells>MAX_DEP || ir->nprops>MAX_DEP ||
-        ir->nphens>MAX_DEP || ir->nkernels || ir->nops) return false;
+        ir->nphens>MAX_DEP) return false;
     Plan p={.ir=ir};
     for (size_t i=0; i<f->insts.n; i++) {
         InstInfo *in=&f->insts.v[i];
@@ -241,7 +250,7 @@ Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
         const Watch *w=&v->plan->watch[i];
         Value after={0};
         if (enabled & BIT(i)) {
-            if (v->values[i].tag && !resync && !(w->bases & bases) && !(w->models & models)) continue;
+            if (v->values[i].tag && !resync && !w->refresh && !(w->bases & bases) && !(w->models & models)) continue;
             after=read_value(s,w);
             CHECK(after.tag);
             frame.reads++;
