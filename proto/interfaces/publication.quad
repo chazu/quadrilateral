@@ -1,0 +1,11 @@
+#Watch: { mode: text, path: text }
+#WhileAlive: #Watch & { lifetime: text }
+#Reading: #WhileAlive & { mode: "quanta", kind: "%count" }
+#Series: #Phenomenon & {
+    index: %count, active: bool, limit: %count
+    permitted: .index <= .limit
+    evaluator: "trial.tick"
+}
+series: #Series & {index: 0, active: false, limit: 2}
+activation: #Watch & {mode: "truth", path: "series.active"}
+live: #Reading & {path: "series.index", lifetime: "sample"}

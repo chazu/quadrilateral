@@ -8,7 +8,7 @@
 enum { MAX_WATCH = 32, MAX_DEP = 64 };
 typedef enum { TRUTH, MODEL_NAME, BINDING, QUANTA, DECIMAL } Mode;
 typedef struct {
-    const char *key, *path;
+    const char *key, *path, *lifetime;
     Mode mode;
     uint32_t index;             /* IR cell, phenomenon or port */
     bool refresh;                /* dependencies touch a native operation */
@@ -34,6 +34,7 @@ typedef struct {
     View last;
     QWorld *world;
     uint64_t epoch;
+    QwPhen guard[MAX_WATCH];
     const char *active[MAX_DEP];
 } Stream;
 typedef struct {
@@ -52,7 +53,7 @@ typedef struct {
  * discard unseen entries without reporting the cut. */
 bool compile_plan(Front *f, const QIr *ir, Plan *out);
 /* Initialize each replica with a copy of s->last after subscribing. */
-void subscribe(Stream *s, const Plan *plan, QWorld *w);
+bool subscribe(Stream *s, const Plan *plan, QWorld *w);
 Frame sample(Stream *s, bool resync);
 /* ABSENT means no row. Widening always reads newly required
  * values. Dropping a key retracts its last fact without reading it. */

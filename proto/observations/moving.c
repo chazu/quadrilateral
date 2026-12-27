@@ -321,7 +321,7 @@ static void open_bus(Bus *b, const Plan *plan)
     WORLD(qi_instantiate(plan->ir,1,&opts,&w,NULL));
     WORLD(qw_run(w,0));
     *b=(Bus){0};
-    subscribe(&b->stream,plan,w);
+    CHECK(subscribe(&b->stream,plan,w));
     b->replica.truth=b->stream.last;
     for (unsigned i=0; i<K; i++) b->at[i]=b->replica.at[i]=OFF;
 }

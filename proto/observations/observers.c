@@ -138,7 +138,7 @@ void observers(void)
     WORLD(qw_run(w,0));
     Client c={.front=f,.published=find_key(&p,"published"),.side=find_key(&p,"unrelated"),
               .where=find_key(&p,"where"),.which=find_key(&p,"which")};
-    subscribe(&c.stream,&p,w);
+    CHECK(subscribe(&c.stream,&p,w));
     c.replica=c.stream.last;
     CHECK(check(&c,false).count==4);
     void *snapshot;

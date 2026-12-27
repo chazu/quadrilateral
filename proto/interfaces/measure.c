@@ -143,7 +143,7 @@ void measure(void)
     WORLD(qi_instantiate(ir,1,&opt,&w,NULL));
     WORLD(qw_run(w,0));
     Trial t={.other=qi_top(),.mark={3,3}};
-    subscribe(&t.stream,&p,w);
+    CHECK(subscribe(&t.stream,&p,w));
     t.replica=t.stream.last;
     set_level(&t,0,1,1);
     set_level(&t,1,2,2);

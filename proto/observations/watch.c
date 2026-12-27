@@ -139,11 +139,16 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out)
     uint32_t type=type_lookup(f,qf_sym(f,"#Watch"));
     if (type==QF_BOTTOM || ir->ncells>MAX_DEP || ir->nprops>MAX_DEP ||
         ir->nphens>MAX_DEP) return false;
+    uint32_t guard=type_lookup(f,qf_sym(f,"#WhileAlive"));
     Plan p={.ir=ir};
     for (size_t i=0; i<f->insts.n; i++) {
         InstInfo *in=&f->insts.v[i];
         if (!is_subtype(f,in->node->type,type)) continue;
         Watch w={.key=in->name};
+        if (guard!=QF_BOTTOM && is_subtype(f,in->node->type,guard)) {
+            w.lifetime=field(f,in->node,"lifetime");
+            if (!w.lifetime) return false;
+        }
         if (p.count==MAX_WATCH || !resolve(f,ir,&w,in->node)) return false;
         unsigned j=p.count++;
         while (j && strcmp(w.key,p.watch[j-1].key)<0) {
@@ -156,14 +161,21 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out)
     return p.count>0;
 }
 
-void subscribe(Stream *s, const Plan *plan, QWorld *w)
+bool subscribe(Stream *s, const Plan *plan, QWorld *w)
 {
     /* Local to this single-threaded experiment. Each new subscription
      * starts a separate revision sequence, even on the same plan. */
     static uint64_t serial;
     CHECK(serial<UINT64_MAX);
-    *s=(Stream){.world=w,.last={.plan=plan,.subscription=++serial}};
+    Stream built={.world=w,.last={.plan=plan}};
+    for (unsigned i=0;i<plan->count;i++) {
+        const char *key=plan->watch[i].lifetime;
+        if (key && qw_find_phenomenon(w,key,&built.guard[i])!=QW_OK) return false;
+    }
+    built.last.subscription=++serial;
+    *s=built;
     qw_log_changes(w,true);
+    return true;
 }
 
 static Value symbol(const char *s) { return (Value){.tag=SYMBOL,.symbol=s}; }
@@ -214,6 +226,8 @@ Frame sample_retained(Stream *s,uint64_t enabled,bool resync,uint64_t discarded)
 {
     View *v=&s->last;
     CHECK(enabled < BIT(v->plan->count));
+    for (unsigned i=0;i<v->plan->count;i++)
+        if (v->plan->watch[i].lifetime && !qw_alive(s->world,s->guard[i])) enabled&=~BIT(i);
     const QIr *ir=v->plan->ir;
     Frame frame={.plan=v->plan,.subscription=v->subscription,.enabled=enabled,.previous=v->revision,.revision=v->revision+1,.time=qw_now(s->world)};
     size_t n;

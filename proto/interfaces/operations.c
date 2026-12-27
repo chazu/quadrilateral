@@ -93,7 +93,7 @@ static void operation(void (*fn)(const QkTable *),const char *name)
         opt.check_operations=m==CHECKED;
         WORLD(qi_instantiate(ir,1,&opt,&w[m],NULL));
         WORLD(qw_run(w[m],0));
-        subscribe(&s[m],&p,w[m]);
+        CHECK(subscribe(&s[m],&p,w[m]));
         v[m]=s[m].last;
         Frame first=sample(&s[m],false);
         CHECK(apply_frame(&v[m],&first));
@@ -102,7 +102,7 @@ static void operation(void (*fn)(const QkTable *),const char *name)
     Plan unsafe=p;
     unsafe.watch[0].refresh=false;
     Stream naive;
-    subscribe(&naive,&unsafe,w[DIRECT]);
+    CHECK(subscribe(&naive,&unsafe,w[DIRECT]));
     sample(&naive,false);
     WORLD(qw_input(w[DIRECT],"order.low",qi_point(7)));
     Frame stale=sample(&naive,false);

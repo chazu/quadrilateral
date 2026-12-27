@@ -43,7 +43,7 @@ void check_commands(const Plan *p, const QiOptions *opts, unsigned published)
     WORLD(qi_instantiate(p->ir,1,opts,&w,NULL));
     WORLD(qw_run(w,0));
     Stream stream;
-    subscribe(&stream,p,w);
+    CHECK(subscribe(&stream,p,w));
     QwPhen source;
     WORLD(qw_find_phenomenon(w,"source",&source));
     const char *path[]={"source.left.bit","source.right.bit","out.gate"};

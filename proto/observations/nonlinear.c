@@ -75,7 +75,7 @@ static void begin(Trial *t, const Fixture *f, Method m, unsigned n, unsigned g, 
     WORLD(qi_instantiate(f->plan.ir,1,&f->opts,&t->world,NULL));
     WORLD(qw_run(t->world,0));
     WORLD(qw_find_phenomenon(t->world,"source",&t->source));
-    subscribe(&t->stream,&f->plan,t->world);
+    CHECK(subscribe(&t->stream,&f->plan,t->world));
     t->replica=t->stream.last;
 }
 

@@ -132,3 +132,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Quantity observations](proto/interfaces/MEASURE.md) show why kind, resolution and active binding belong in the query. Neither whole quanta nor 18-digit intervals detect every change to the other. Run `make measure`.
 
 [Kernel observations](proto/interfaces/OPERATIONS.md) separate interval overlap, enclosure and equality under the requested projection. Run `make operations`. A native input slot can narrow a watched value without a base write. The prototype rereads affected keys conservatively.
+
+[Publication boundaries](proto/interfaces/PUBLICATION.md) determine whether a reader can expose intermediate results. Eight failing multi-step calls advanced authoritative state before contradiction. A snapshot and private batch isolated the tested readers. Run `make publication`.

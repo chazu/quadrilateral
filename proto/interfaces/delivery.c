@@ -78,8 +78,8 @@ void delivery(void)
     WORLD(qi_instantiate(ir,0,NULL,&w,NULL));
     WORLD(qw_run(w,0));
     Client a={0},b={0};
-    subscribe(&a.stream,&p,w);
-    subscribe(&b.stream,&p,w);
+    CHECK(subscribe(&a.stream,&p,w));
+    CHECK(subscribe(&b.stream,&p,w));
     a.consumer=a.stream.last;
     b.consumer=b.stream.last;
     Frame first=check(&a,7,0,false);

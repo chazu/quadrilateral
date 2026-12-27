@@ -83,7 +83,7 @@ static void start(Run *r, const Fixture *f, Policy p, unsigned n, const uint32_t
     WORLD(qi_instantiate(f->plan.ir,1,&f->opts,&r->world,NULL));
     WORLD(qw_run(r->world,0));
     WORLD(qw_find_phenomenon(r->world,"source",&r->source));
-    subscribe(&r->stream,&f->plan,r->world);
+    CHECK(subscribe(&r->stream,&f->plan,r->world));
     r->replica=r->stream.last;
 }
 
