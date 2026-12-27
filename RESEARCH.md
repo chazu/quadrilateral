@@ -146,3 +146,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Shared feature paths](proto/interfaces/SHAPE.md) let the compiler recognize an equality join and derive matrix orientations without ground enumeration. Direct unification, ground masks and the derived product agree on four patterns. Run `make shape-bench`.
 
 [On-demand and indexed evaluation](proto/interfaces/SHAPE.md#when-is-a-signed-update-cheaper) compare identical typed queries under sparse and broad demand. Each of four methods wins somewhere. An incremental join can lose badly on a large replacement. Run `make indexed-bench`.
+
+[Early publication](proto/interfaces/EARLY.md) requires agreement on every legal completion. Monotone queries admit a simple bound. An exact support count can need stronger evidence. Run `make early` for adaptive and fixed-order read costs.

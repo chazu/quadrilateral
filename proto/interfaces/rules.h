@@ -10,6 +10,7 @@ typedef struct { RuleMode mode; unsigned out[ARCS][ARCS]; } Rule;
 typedef struct { int n[ARCS]; } Weights;
 
 bool evidence(Front *f,const char *key,unsigned *arc);
+void early(void);
 void joint(void);
 Front *programs(const char *extra);
 bool contract(Front *f,const char *name,RuleMode *mode);
