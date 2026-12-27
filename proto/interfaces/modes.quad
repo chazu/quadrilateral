@@ -1,0 +1,6 @@
+// All records have the same schema. The query chooses the input fields.
+#Row: { x: bool, y: bool, z: bool }
+#SameXY: #Row & { y: .x }
+#SameXZ: #Row & { z: .x }
+#SameYZ: #Row & { z: .y }
+#Same: #SameXY & #SameXZ

@@ -154,3 +154,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [A reusable trajectory fragment](proto/interfaces/TRAJECTORY.md#a-prefix-is-cheaper-than-a-reusable-fragment) can require a bit per interior observation despite a constant-size prefix summary. An interval index supports logarithmic-time corrections on a fixed grid. Run `make interior-bench`.
 
 [End-to-end observation costs](proto/interfaces/DELIVERY.md#is-invalidation-worth-its-cost) include world updates and replica application. Binding identifiers once removes much of the apparent gain from skipping name lookups. Sparse invalidation still helped when one of 32 outputs changed. Run `make cost-bench`.
+
+[Evaluator dispatch](proto/interfaces/MODES.md) depends on the requested direction and whether type identity remains visible. Unification alone cannot certify input coverage or guarantee all answers. Run `make modes`.

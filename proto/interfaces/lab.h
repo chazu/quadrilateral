@@ -3,6 +3,7 @@
 
 #include "../observations/check.h"
 
+void modes(void);
 void cost(void);
 void trajectory(void);
 void publication(void);
