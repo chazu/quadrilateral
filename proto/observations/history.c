@@ -200,6 +200,8 @@ void history(bool bench)
         CHECK(part.post[x][u]==branch.post[x][u] && last.post[x][u]==coupled.post[x][u]);
         CHECK(part.answer[x]==(x&3) && last.answer[x]==(x&4));
     }
+    if (!getenv("QUAD_RESTART_ONLY")) affine(&mixed,&shift,&toggle,&branch);
+    if (getenv("QUAD_AFFINE_ONLY")) return;
     restart(&entries,&shift,&toggle,&branch,&part);
     if (getenv("QUAD_RESTART_ONLY")) return;
     binary();

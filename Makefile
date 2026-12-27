@@ -119,3 +119,7 @@ history-bench: $(BUILD)/observations
 .PHONY: restart
 restart: $(BUILD)/observations
 	QUAD_RESTART_ONLY=1 ./$(BUILD)/observations
+
+.PHONY: affine
+affine: $(BUILD)/observations
+	QUAD_AFFINE_ONLY=1 ./$(BUILD)/observations

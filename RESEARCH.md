@@ -112,3 +112,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 ### Refinement after a restart
 
 [The restart result](proto/observations/RESTART.md) gives the exact snapshot count for a sealed prefix, a moving interval of blind corrections and a deadline in new steps. For fixed finite observers this costs bounded or linearly many bits as the interval grows. Checking inconsistent evidence can require linear storage even for a law that forgets in three steps. Run `make restart`.
+
+[Affine Boolean laws](proto/observations/AFFINE.md) admit an exact symbolic test. It derives the effect of missing fields and correlated choices from elaborated equations. A 60-bit coupled law needs 30 steps for one target and 59 for full recovery. Run `make affine`.

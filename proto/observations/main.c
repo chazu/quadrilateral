@@ -29,7 +29,10 @@ Front *load_source(const char *path, const char *extra)
 
 int main(void)
 {
-    if (getenv("QUAD_HISTORY_ONLY") || getenv("QUAD_RESTART_ONLY")) { history(getenv("QUAD_HISTORY_BENCH")!=NULL); return 0; }
+    if (getenv("QUAD_HISTORY_ONLY") || getenv("QUAD_RESTART_ONLY") || getenv("QUAD_AFFINE_ONLY")) {
+        history(getenv("QUAD_HISTORY_BENCH")!=NULL);
+        return 0;
+    }
     if (getenv("QUAD_RECOVERY_ONLY")) { recovery(); return 0; }
     if (getenv("QUAD_MOVING_ONLY") || getenv("QUAD_INFER_ONLY")) {
         moving(getenv("QUAD_MOVING_BENCH")!=NULL);

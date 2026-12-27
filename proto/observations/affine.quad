@@ -1,0 +1,24 @@
+// The experiment supplies a clock. x and y name a state before and after
+// a transition. The reading and the requested target describe x.
+#Profile: #Phenomenon & { command: bool, reading: bool, target: bool }
+#Three: #Profile & {
+    x0: bool, x1: bool, x2: bool, y0: bool, y1: bool, y2: bool
+    observe: .reading == .x0
+    request: .target == .x1
+    first: .y0 == .x1
+}
+#Exchange: #Three & { second: .y1 == .x0 }
+#Mixed: #Exchange & { third: .y2 == .command }
+#Shift: #Three & { second: .y1 == .x2, third: .y2 == .command }
+#Toggle: #Three & {
+    second: .y1 == ((.x0 && !.command) || (!.x0 && .command))
+    third: .y2 == .command
+}
+#Coupled: #Exchange & { third: .y2 == (.x0 && .command) }
+#Partial: #Mixed & { guard: .x1 == .command }
+#Shared: #Three & { share: .y1 == !.y2 }
+#Invalid: #Profile & {
+    x0: bool, y0: bool
+    bad: .reading == .command
+    query: .target == .x0
+}
