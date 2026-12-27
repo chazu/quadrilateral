@@ -163,6 +163,8 @@ The minimum is exactly **3^(2n−2) states**. Drop the first two readings to get
 
 The two command-only controls gave 8 and 16 states for shift and toggle. The partial cases each explore 6,561 records. Full branch recovery is impossible even with all readings. The reader still needs state to distinguish contradictory evidence from ambiguity.
 
-## What remains open?
+## Follow-up on the remaining questions
+
+[The restart experiment](RESTART.md) answers the finite question below for a sealed prefix and blind corrections. [Model switching](SWITCHING.md) and [trajectory observations](../interfaces/TRAJECTORY.md) extend the fixed-law result under additional assumptions.
 
 A restartable reader can use a fixed window. A continuous reader can sometimes retain the rotating bits after observing them once. Arbitrary corrections can defeat both savings. The next question is how to price a bounded correction interval together with a restart deadline. Which evidence may expire when the reader must also validate a corrected prefix? The product proof assumes that every other slot can change. A sealed prefix needs a separate summary. Variable laws, hidden events between readings and continuous time remain outside these proofs.

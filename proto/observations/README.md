@@ -1,5 +1,7 @@
 # Quadrilateral • What must a model preserve?
 
+For the current conclusions, see [Four answers for Quadrilateral](../../docs/reports/2026-12-26-relational-model.md). This report records the second series. Later experiments extend [delivery](../interfaces/DELIVERY.md), [numeric observations](../interfaces/MEASURE.md) and [native dependency handling](../interfaces/OPERATIONS.md). [Joint queries](../interfaces/JOINT.md) show where complete individual readings lose information.
+
 The design asks when we can switch representations (§7), what a relation buys us (§18) and how to separate information from change. This second series takes the declared observer as the reference point. It extends the [first series](../../RESEARCH.md) beyond one permutation. All results concern discrete, settled observations or finite traces. A counterexample rules out a universal claim. A passing finite experiment establishes only its stated scope.
 
 Run `make observations` from the root. `make research` runs both series and `make test` includes them. `make observation-bench` also exercises the largest witness set and prints machine-dependent timings. The experiments use the existing compiler, world and unifier. The plan and stream live here as a research API.

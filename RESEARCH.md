@@ -1,6 +1,12 @@
-# Quadrilateral research plan
+# Quadrilateral research
 
-The first milestone defined claims an evaluator could fail. Keep the C runtime and use it as one implementation under test. The [design questions](quadrilateral-design.md#18-open-questions) set the agenda. The [original discussion](Brigadoon%20Triangle%20Language%20(2026-11-20).md#L873-L897) distinguishes the meaning of a law from the directions in which a kernel can evaluate it.
+Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
+
+Run `make research` for the research suites or `make test` to include the runtime tests. Run `make precision` for all 65,536 controlled cubics.
+
+## Original research plan
+
+The first milestone defined claims an evaluator could fail. Keep the C runtime and use it as one implementation under test. The [design questions](quadrilateral-design.md#18-open-questions) set the agenda. The [original discussion](Brigadoon%20Triangle%20Language%20%282026-11-20%29.md#L1014-L1020) distinguishes the meaning of a law from the directions in which a kernel can evaluate it.
 
 ## Acceptance criteria
 
@@ -10,7 +16,7 @@ The first milestone defined claims an evaluator could fail. Keep the C runtime a
 
 ## Decisions
 
-Keep question 1 closed for this milestone. Use one clock and the existing C interface. Keep new mechanisms in a prototype until they survive the comparisons. A counterexample is a result. Record the smaller surviving claim and the next obligation before expanding the language, choosing a differential backend or automating model selection. No domain demonstration is an acceptance criterion.
+Defer the original design question about runtime selection during this milestone. Use one clock and the existing C interface. Keep new mechanisms in a prototype until they survive the comparisons. A counterexample is a result. Record the smaller surviving claim and the next obligation before expanding the language, choosing a differential backend or automating model selection. No domain demonstration is an acceptance criterion.
 
 ## Results on the first finite fragment
 
