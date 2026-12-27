@@ -1,0 +1,37 @@
+// The host enumerates the three atoms. Paths specify matching and projection.
+#Node: "a" | "b" | "c"
+#Arc: { source: #Node, target: #Node }
+#Join: { left: #Arc, right: #Arc, result: #Arc }
+#Follow: #Join & {
+    right: { source: .left.target }
+    result: { source: .left.source, target: .right.target }
+}
+#Common: #Join & {
+    right: { target: .left.target }
+    result: { source: .left.source, target: .right.source }
+}
+#Program: {
+    body: #Join
+    support: "count" | "presence"
+    timing: "once" | "closure" | "next"
+}
+counted: #Program & { timing: "once", support: "count" }
+distinct: #Program & { timing: "once", support: "presence" }
+recursive: #Program & { timing: "closure", support: "presence" }
+delayed: #Program & { timing: "next", support: "presence" }
+
+paths: counted & { body: #Follow }
+peers: counted & { body: #Common }
+pairs: distinct & { body: #Follow }
+reach: recursive & { body: #Follow }
+related: recursive & { body: #Common }
+advance: delayed & { body: #Follow }
+
+// Refuse an unspecified evaluation contract or an unbounded proof count.
+unspecified: #Program & {body: #Follow}
+unbounded: #Program & {timing: "closure", support: "count", body: #Follow}
+partialMode: #Program & {timing: "closure", body: #Follow}
+#Alternatives: #Join & {result: {source: .left.target}}
+alternatives: distinct & {body: #Alternatives}
+countedDelay: #Program & {timing: "next", support: "count"}
+countedClosure: #Program & {timing: "closure", support: "count"}

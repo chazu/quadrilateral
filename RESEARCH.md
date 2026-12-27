@@ -134,3 +134,7 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Kernel observations](proto/interfaces/OPERATIONS.md) separate interval overlap, enclosure and equality under the requested projection. Run `make operations`. A native input slot can narrow a watched value without a base write. The prototype rereads affected keys conservatively.
 
 [Publication boundaries](proto/interfaces/PUBLICATION.md) determine whether a reader can expose intermediate results. Eight failing multi-step calls advanced authoritative state before contradiction. A snapshot and private batch isolated the tested readers. Run `make publication`.
+
+### Computational primitives over typed feature structures
+
+[Typed join programs](proto/interfaces/PRIMITIVES.md) use the Quad unifier for compatibility, projection constraints and evaluation contracts. The host supplies integer weights and consolidates signed changes before testing membership. Run `make primitives`.
