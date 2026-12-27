@@ -64,3 +64,10 @@ fork: counted & {body: #Fork}
 back: counted & {body: #Back}
 restricted: counted & {body: #Follow & {left: {source:"a"}}}
 freeOutput: counted & {body: #Alternatives}
+
+// Structural unification alone would ignore this numerical obligation.
+#Guarded: #Follow & {
+    lower: %count, upper: %count
+    constraint: .lower <= .upper
+}
+guarded: counted & {body: #Guarded & {lower:2, upper:1}}

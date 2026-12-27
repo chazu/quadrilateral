@@ -60,3 +60,11 @@ Run `make recursion`. For each program the harness checks all 512 × 512 replace
 All corrected results and their signed differences agreed. With identity as the initial state, all 262,144 ordered pairs of input sets also gave the exact two-step relation. Of 512 first steps, 341 differed from instantaneous closure. A path of length two can be deducible now without having occurred in one step.
 
 Keep recursion within a single version positive and finite for this guarantee. An explicit boundary can break a feedback loop when the declared law has memory. Adding a delay merely to schedule an inconvenient same-time cycle changes the meaning.
+
+## Why a specialization must account for every declared law
+
+A final negative control adds a numerical guard to the same path pattern. Its two constants require 2 ≤ 1. Structural unification still matches 27 of 729 triples. The ground matcher alone would report a nonempty answer to an impossible rule. This was a defect in the first version of the experimental table compiler.
+
+The shared contract now inspects the front end's equation records, including inherited records inside substructures. Both the table and matrix paths refuse this program before evaluation. The structural observation compiler also refuses a request with an unhandled condition. An evaluator that does implement the extra law can instead discharge it explicitly. The [Boolean pass](../observations/AFFINE.md) and [polynomial pass](../observations/PRECISION.md) demonstrate two such specializations for different fragments.
+
+Treat an unhandled obligation as a reason to reject an evaluator. It never justifies reporting absence or ignoring that obligation. A library can supply a separate evaluator with the required semantics.

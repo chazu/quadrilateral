@@ -10,6 +10,7 @@
 #define WORLD(x) CHECK((x) == QW_OK)
 Front *load_source(const char *path, const char *extra);
 void diagnostics(Front *f);
+bool structural_only(const Front *f,const InstInfo *instance);
 void relations(void);
 void observers(void);
 void limits(void);

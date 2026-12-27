@@ -5,7 +5,7 @@ static unsigned bit(unsigned x) { return 1u<<x; }
 static const QfNode *instance(Front *f,const char *name)
 {
     uint32_t i=qf_instance(f,name);
-    CHECK(i!=QF_BOTTOM);
+    CHECK(i!=QF_BOTTOM && structural_only(f,&f->insts.v[i]));
     return f->insts.v[i].node;
 }
 

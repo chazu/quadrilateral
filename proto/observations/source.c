@@ -25,3 +25,14 @@ Front *load_source(const char *path, const char *extra)
     }
     return f;
 }
+
+/* qf_unify checks structure. A structural evaluator must not silently
+ * discard a separate law on the instance or an inherited subrecord. */
+bool structural_only(const Front *f,const InstInfo *instance)
+{
+    QfRecUses uses={0};
+    qf_records(f,instance->node,&instance->ariths,&uses);
+    bool ok=!uses.n;
+    qf_records_free(&uses);
+    return ok;
+}

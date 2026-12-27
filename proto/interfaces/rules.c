@@ -37,6 +37,7 @@ bool contract(Front *f,const char *name,RuleMode *mode)
 {
     const QfNode *program=get(f,name);
     if (!program || !is_subtype(f,program->type,type_lookup(f,qf_sym(f,"#Program")))) return false;
+    if (!structural_only(f,&f->insts.v[qf_instance(f,name)])) return false;
     QfStore *out=qf_store_new();
     const char *modes[]={"counted","distinct","recursive","delayed","countedClosure","countedDelay"};
     unsigned matched=0,index=0;
@@ -158,6 +159,15 @@ void primitives(void)
     CHECK(lower_rule(f,"pairs",&pairs) && pairs.mode==DISTINCT);
     CHECK(lower_rule(f,"alternatives",&alternatives) && alternatives.mode==DISTINCT);
     CHECK(!lower_rule(f,"partialMode",&invalid));
+    /* The guard says 2 <= 1. Structural matching still admits 27
+     * triples, so the entire evaluation contract must refuse it. */
+    QfStore *out=qf_store_new();
+    const QfNode *unsafe=body(f,get(f,"guarded"));
+    unsigned unsupported=0;
+    for (unsigned i=0;i<ARCS;i++) for (unsigned j=0;j<ARCS;j++) for (unsigned k=0;k<ARCS;k++)
+        unsupported+=qf_unify(f->op,unsafe,triple(f,i,j,k),out,NULL)!=NULL;
+    qf_store_free(out);
+    CHECK(unsupported==27 && !lower_rule(f,"guarded",&invalid));
     CHECK(!lower_rule(f,"unspecified",&invalid) && !lower_rule(f,"unbounded",&invalid));
     for (unsigned i=0;i<ARCS;i++) for (unsigned j=0;j<ARCS;j++) {
         unsigned k=3*(i/3);
@@ -177,6 +187,7 @@ bool evidence(Front *f,const char *key,unsigned *arc)
 {
     const QfNode *w=get(f,key);
     if (!w || !is_subtype(f,w->type,type_lookup(f,qf_sym(f,"#Evidence")))) return false;
+    if (!structural_only(f,&f->insts.v[qf_instance(f,key)])) return false;
     const QfNode *row=node_arc(w,feat_lookup(f,qf_sym(f,"row")));
     QfStore *out=qf_store_new();
     unsigned matches=0;

@@ -127,6 +127,8 @@ void measure(void)
     CHECK(compile_plan(front,ir,&p) && p.count==KEYS);
     for (unsigned i=0;i<KEYS;i++) CHECK(!strcmp(keys[i],p.watch[i].key));
     const char *bad[]={
+        ("#Conditional: #Quanta & {a:%count,b:%count,test:.a <= .b}\n"
+        "bad: #Conditional & {path:\"scale.small\",a:2,b:1}"),
         "bad: #Watch & {mode:\"quanta\",path:\"scale.small\"}",
         "bad: #Mark & {path:\"source.output.level\"}",
         "bad: #Quanta & {path:\"scale.input.mark\"}",

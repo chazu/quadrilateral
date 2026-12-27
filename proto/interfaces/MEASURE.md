@@ -15,7 +15,7 @@ Each change contains typed old and new values. Equality compares symbols by cont
 1. A model switch changes the selected input from 1 to 2 with no base write. The computed field divides by four. Both coarse answers are [0,1]. The decimal answer changes from 0.25 to 0.5. The model name and binding also change.
 2. Two consecutive stored values 10¹⁸+1 and 10¹⁸+2 give different exact quanta. Both decimal enclosures are [10¹⁸,10¹⁸+10]. A decimal-only subscriber misses the replacement.
 
-[The checker](measure.c) computes expectations from separate inputs, signed integer rounding and exact quarters. It checks direct and connected paths, an inactive alias, each signed difference and a replica. It varies intervals, unknown truth, switches and every subset of ten keys. It rejects five malformed requests and tests invalid payloads before accepting each numeric update.
+[The checker](measure.c) computes expectations from separate inputs, signed integer rounding and exact quarters. It checks direct and connected paths, an inactive alias, each signed difference and a replica. It varies intervals, unknown truth, switches and every subset of ten keys. It rejects six malformed requests and tests invalid payloads before accepting each numeric update.
 
 All 3,986 revisions matched. They contained 23,303 changes. The plan read 18,470 values against 29,620 requested values in a complete reread. Among retained pairs of keys, 334 changes to the computed decimal left its whole interval unchanged. On the large integers, 80 changes to the stored value left the decimal interval unchanged.
 

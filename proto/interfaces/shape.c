@@ -19,16 +19,8 @@ bool recognize(Front *f,const char *name,Shape *out)
 {
     RuleMode mode;
     if (!contract(f,name,&mode) || mode!=COUNTED) return false;
-    unsigned id=qf_instance(f,name);
-    if (id==QF_BOTTOM) return false;
-    InstInfo *in=&f->insts.v[id];
-    const QfNode *program=in->node;
-    if (!is_subtype(f,program->type,type_lookup(f,qf_sym(f,"#Program")))) return false;
-    QfRecUses uses={0};
-    qf_records(f,in->node,&in->ariths,&uses);
-    bool plain=!uses.n;
-    qf_records_free(&uses);
-    if (!plain) return false;
+    const QfNode *program=instance(f,name);
+    CHECK(program);
     const QfNode *clause=child(f,program,"body");
     if (!clause || clause->narcs!=3) return false;
     const char *names[]={"left","right","result"};
@@ -184,6 +176,7 @@ void shape(void)
     const char *names[]={"paths","peers","fork","back"};
     for (unsigned i=0;i<4;i++) compare(&c,names[i],getenv("QUAD_RULE_BENCH")!=NULL);
     CHECK(!recognize(f,"freeOutput",&c.shape) && !recognize(f,"restricted",&c.shape));
+    CHECK(!recognize(f,"guarded",&c.shape));
     CHECK(!recognize(f,"reach",&c.shape) && !recognize(f,"partialMode",&c.shape));
     puts("Shapes: 2048 weighted queries agree, constant and free result rejected");
     qf_free(f);

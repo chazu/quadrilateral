@@ -144,6 +144,7 @@ bool compile_plan(Front *f, const QIr *ir, Plan *out)
     for (size_t i=0; i<f->insts.n; i++) {
         InstInfo *in=&f->insts.v[i];
         if (!is_subtype(f,in->node->type,type)) continue;
+        if (!structural_only(f,in)) return false;
         Watch w={.key=in->name};
         if (guard!=QF_BOTTOM && is_subtype(f,in->node->type,guard)) {
             w.lifetime=field(f,in->node,"lifetime");
