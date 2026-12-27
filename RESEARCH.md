@@ -118,3 +118,7 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Model changes](proto/observations/SWITCHING.md) can prevent recovery forever even when both models forget in two steps. A joint guarantee must account for the permitted sequences, actual maps and which model facts the reader receives. Run `make switching`.
 
 [The polynomial test](proto/observations/PRECISION.md) decides finite forgetting for single-tap integer polynomials on wrapping words. A two-bit calculation suffices for the classification. The sufficient replay bound can reach 63 for 32-bit words. Run `make precision`.
+
+### Relational composition and authority
+
+[The causal experiment](proto/interfaces/CAUSAL.md) separates possible histories from online commitments. Input assumptions, access to state and authority over each choice change which evaluators are valid. Run `make causal`.
