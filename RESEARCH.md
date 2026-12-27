@@ -142,3 +142,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Recursive deletion and temporal advance](proto/interfaces/PRIMITIVES.md#positive-recursion-and-time) need different operations on the same typed compatibility table. Use a least fixed point for positive deduction, rederive after deletion and read the previous version for a declared delay. Run `make recursion`.
 
 [A live joint reader](proto/interfaces/JOINT.md) connects typed facts, positive closure and time to a real Quad world. In 25 revisions the exact relational answer changed with no changed scalar reading. Even a joint snapshot loses some temporal correlations. Run `make joint`.
+
+[Shared feature paths](proto/interfaces/SHAPE.md) let the compiler recognize an equality join and derive matrix orientations without ground enumeration. Direct unification, ground masks and the derived product agree on four patterns. Run `make shape-bench`.

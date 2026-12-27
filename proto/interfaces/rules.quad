@@ -1,6 +1,5 @@
-// The host enumerates the three atoms. Paths specify matching and projection.
-#Node: "a" | "b" | "c"
-#Arc: { source: #Node, target: #Node }
+// The query supplies a finite set of names. The ground oracle uses a,b,c.
+#Arc: { source: text, target: text }
 #Join: { left: #Arc, right: #Arc, result: #Arc }
 #Follow: #Join & {
     right: { source: .left.target }
@@ -50,3 +49,18 @@ right: #Evidence & {path: "signals.q", row: {source:"b",target:"c"}}
 selfP: #Evidence & {path: "signals.p", row: {source:"a",target:"a"}}
 selfQ: #Evidence & {path: "signals.q", row: {source:"a",target:"a"}}
 reverse: #Evidence & {path: "signals.r", row: {source:"c",target:"b"}}
+
+
+// Two more equality joins and two tests of the specialization boundary.
+#Fork: #Join & {
+    right: { source: .left.source }
+    result: { source: .right.target, target: .left.target }
+}
+#Back: #Join & {
+    right: { target: .left.source }
+    result: { source: .left.target, target: .right.source }
+}
+fork: counted & {body: #Fork}
+back: counted & {body: #Back}
+restricted: counted & {body: #Follow & {left: {source:"a"}}}
+freeOutput: counted & {body: #Alternatives}

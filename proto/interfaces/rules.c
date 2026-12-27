@@ -33,31 +33,34 @@ static const QfNode *body(Front *f,const QfNode *program)
 
 /* Use the actual unifier to check both the execution mode and every
  * compatible assignment. Runtime evaluation has no field-name tests. */
-bool lower_rule(Front *f,const char *name,Rule *rule)
+bool contract(Front *f,const char *name,RuleMode *mode)
 {
     const QfNode *program=get(f,name);
     if (!program || !is_subtype(f,program->type,type_lookup(f,qf_sym(f,"#Program")))) return false;
     QfStore *out=qf_store_new();
-    const char *modes[]={"counted","distinct","recursive","delayed"};
-    const char *unsupported[]={"countedClosure","countedDelay"};
-    for (unsigned i=0;i<2;i++) if (qf_unify(f->op,program,get(f,unsupported[i]),out,NULL)) {
-        qf_store_free(out);
-        return false;
-    }
-    unsigned matched=0;
-    Rule r={0};
-    for (unsigned i=0;i<4;i++) if (qf_unify(f->op,program,get(f,modes[i]),out,NULL)) {
-        r.mode=(RuleMode)i;
+    const char *modes[]={"counted","distinct","recursive","delayed","countedClosure","countedDelay"};
+    unsigned matched=0,index=0;
+    for (unsigned i=0;i<6;i++) if (qf_unify(f->op,program,get(f,modes[i]),out,NULL)) {
+        index=i;
         matched++;
     }
-    if (matched==1) {
-        const QfNode *clause=body(f,program);
-        for (unsigned i=0;i<ARCS;i++) for (unsigned j=0;j<ARCS;j++) for (unsigned k=0;k<ARCS;k++)
-            if (qf_unify(f->op,clause,triple(f,i,j,k),out,NULL)) r.out[i][j]|=1u<<k;
-        *rule=r;
-    }
     qf_store_free(out);
-    return matched==1;
+    if (matched!=1 || index>=4) return false;
+    *mode=(RuleMode)index;
+    return true;
+}
+
+bool lower_rule(Front *f,const char *name,Rule *rule)
+{
+    Rule r={0};
+    if (!contract(f,name,&r.mode)) return false;
+    QfStore *out=qf_store_new();
+    const QfNode *clause=body(f,get(f,name));
+    for (unsigned i=0;i<ARCS;i++) for (unsigned j=0;j<ARCS;j++) for (unsigned k=0;k<ARCS;k++)
+        if (qf_unify(f->op,clause,triple(f,i,j,k),out,NULL)) r.out[i][j]|=1u<<k;
+    *rule=r;
+    qf_store_free(out);
+    return true;
 }
 
 /* The harness bounds input weights by two. Joins of signed changes
