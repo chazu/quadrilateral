@@ -10,7 +10,7 @@ Let R be the required relation and E the relation of all results an evaluator ma
 |---|---|
 | Commit any compatible witness with authority over the choice | E(u) is nonempty and contained in R(u) |
 | Enumerate all possible outputs exactly | E(u) equals R(u) |
-| Enclose possibilities | R(u) is contained in E(u) |
+| Enclose possibilities | E(u) contains R(u) |
 
 These follow by considering each missing or extra answer. A missing input blocks a call. An extra output can violate a commitment. A missing output can invalidate an inverse query or an enclosure. Equality is equivalent to both choice safety and enclosure under the premise. Counts require equality of weights too. For multiple boundaries, apply the [strategy](CAUSAL.md) and [continuation](COMPOSITION.md#across-boundaries) tests. The rule assumes E describes actual behavior. Merely declaring E does not verify native code.
 

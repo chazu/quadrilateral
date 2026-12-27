@@ -6,7 +6,7 @@ Run `make trajectory` for [the checks](trajectory.c). [The Quad laws](trajectory
 
 ## A relational law over a whole segment
 
-On each segment let the signal be any continuous function whose change in absolute value between any two times is at most r times their separation. This is a Lipschitz bound. It permits reversals, constant paths and any slower motion. Write c for r times segment duration. Assume c ≥ 0. Observations give closed intervals at segment boundaries. The event is reaching **at least** T at any time, including the endpoints.
+Take any two times on a segment. The absolute difference between their signal values must not exceed r times their separation. This is a Lipschitz bound. It permits reversals, constant paths and any slower motion. Write c for r times segment duration. Assume c ≥ 0. Observations give closed intervals at segment boundaries. The event is reaching **at least** T at any time, including the endpoints.
 
 For endpoints x,y the necessary and sufficient relations are
 
@@ -20,7 +20,7 @@ For instance, zero endpoints and c=4 admit a flat path and a path reaching two a
 
 ## A sufficient and necessary history summary
 
-For one fixed threshold keep the current feasible interval [L,H], the lowest endpoint A admitting a past hit, and a flag F that all paths hit. Use infinity for an absent A. Inconsistency is a separate absorbing state under appends. Initially intersect the observed interval with [T,∞) to find A. Set F when the observed lower bound is at least T.
+For one fixed threshold keep the current feasible interval [L,H] and the lowest endpoint A admitting a past hit. A flag F tells whether every path hit. Use infinity for an absent A. Inconsistency is a separate absorbing state under appends. Initially intersect the observed interval with [T,∞) to find A. Set F when the observed lower bound is at least T.
 
 Given budget c and the next observation [l,h], compute
 
@@ -67,13 +67,13 @@ Give the fragment movement length n+1 and unit budget between integer positions.
 
 ## Correcting a reading without replaying the entire history
 
-[The correction experiment](interior.c) uses movement coordinates t₀ through tₙ₋₁, with tᵢ=i. A reading at tᵢ gives [lᵢ,hᵢ]. The threshold is fixed. For general nonnegative rate bounds one can change variables to accumulated movement. A zero movement interval forces equality. The executable index assumes equally spaced unit positions and bounded integer data.
+[The correction experiment](interior.c) uses movement coordinates t₀ through tₙ₋₁, with tᵢ=i. A reading at tᵢ gives [lᵢ,hᵢ]. The index uses one fixed threshold. For general nonnegative rate bounds one can change variables to accumulated movement. A zero movement interval forces equality. The executable index assumes equally spaced unit positions and bounded integer data.
 
 The largest possible signal is the lower envelope of the upper constraints
 
     U(t) = min over i of hᵢ + |t−tᵢ|.
 
-It is itself Lipschitz with constant one. Every feasible signal lies below it. Therefore feasibility is equivalent to lᵢ ≤ hⱼ + |tᵢ−tⱼ| for every ordered pair. If feasible, a hit is possible exactly when some U(t) ≥ T. A hit is forced exactly when some lᵢ ≥ T. Otherwise clip the feasible signal from above at the maximum lower bound. This preserves every constraint and avoids the threshold.
+It is itself Lipschitz with constant one. Every feasible signal lies below it. Therefore feasibility is equivalent to lᵢ ≤ hⱼ + |tᵢ−tⱼ| for every ordered pair. If feasible, a hit is possible exactly when some U(t) ≥ T. Every path hits exactly when some lᵢ ≥ T. Otherwise clip the feasible signal from above at the maximum lower bound. This preserves every constraint and avoids the threshold.
 
 The index combines two calculations.
 

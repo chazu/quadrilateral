@@ -28,7 +28,7 @@ Write P(x,u)−P(y,u) = (x−y)D(x,y,u). By factoring each power difference, D i
 
 For each common drive residue, send the old bound plus the gain to the ordered pair of new residues. Take the minimum over all ways to reach each pair. Cap at w and treat unreachable pairs as w. Induction gives an enclosure of every path. Each even derivative after the first step still gains a bit. Therefore the table reaches w by step 2w−1 whenever the theorem guarantees recovery. A failure by then proves persistence in this fragment.
 
-The pass keeps the better of this bound and the earlier proof. It enables replay only if the cache fits. Reusing a prior result is safe for this single dependency. Its path starts no later than the requested replay start. The entire suffix from that start follows the same inputs, and the bound works for any value at its start. No uniform per-step gain is assumed.
+The pass keeps the better of this bound and the earlier proof. It enables replay only if the cache fits. Reusing a prior result is safe for this single dependency. Its path starts no later than the requested replay start. The entire suffix from that start follows the same inputs, and the bound works for any value at its start. The proof needs no uniform gain per step.
 
 ## Results and limits
 

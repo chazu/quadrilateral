@@ -2,7 +2,7 @@
 
 A successful internal boundary and a successful application call are different publication units. An application that promises atomic results for a whole call must withhold intermediate frames or make its readers capable of compensation.
 
-Run `make publication`. A [typed request](publication.quad) selects the current index only while a named instance is alive. The reader resolves the lifetime guard when it subscribes. A missing subject refuses subscription. It checks existence at each sample before applying demand. Ending a life retracts the last published fact, even if the base value has changed since then. Restarting the same subject creates a new insertion under the same key. Clients that distinguish incarnations would need an additional identity.
+Run `make publication`. A [typed request](publication.quad) selects the current index only while a named instance is alive. The reader resolves the lifetime guard when it subscribes. A missing subject refuses subscription. It checks existence at each sample before applying demand. Ending a life retracts the last published fact, even if the base value changed since then. Restarting the same subject creates a new insertion under the same key. Clients that distinguish incarnations would need an additional identity.
 
 ## Experiment
 

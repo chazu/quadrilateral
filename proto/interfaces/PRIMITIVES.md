@@ -20,7 +20,9 @@ An immediate counted rule applied to a bag a on both inputs has the exact update
 
     F(a+d,a+d) − F(a,a) = F(d,a) + F(a,d) + F(d,d).
 
-Distributivity proves this identity for integer weights. Consolidate an entire revision before testing for presence. Negative weights describe differences. The resulting stored counts must be nonnegative. A count transition 2 to 1 changes a counted query and leaves a membership query unchanged. An accumulator that only keeps the unified row cannot distinguish it from 1 to 0. Provenance outside the row or equivalent recomputation is necessary. [Provenance semirings](https://www.cs.ucdavis.edu/~green/papers/pods07.pdf) provide related algebra for positive queries.
+Distributivity proves this identity for integer weights. Consolidate an entire revision before testing for presence. Negative weights describe differences. The resulting stored counts must be nonnegative.
+
+A count transition from 2 to 1 changes a counted query and leaves a membership query unchanged. An accumulator that only keeps the unified row cannot distinguish it from 1 to 0. Provenance outside the row or equivalent recomputation is necessary. [Provenance semirings](https://www.cs.ucdavis.edu/~green/papers/pods07.pdf) provide related algebra for positive queries.
 
 Run `make primitives`. The harness checks every ground triple against independent field predicates. It enumerates all 3⁹ bags with each input count in 0 through 2. For each bag, it tries every legal single-copy edit and one simultaneous replacement of all counts by their complements to two. One replacement is an identity. The oracle directly enumerates three endpoint indices. These bounds keep integer arithmetic well within range.
 
@@ -46,7 +48,7 @@ The first rule grows a finite set. Starting from E, repeatedly join just the new
 2. Temporarily remove the marked facts. Every survivor has an intact old proof and so belongs to the new least solution. Some removed facts can also have intact proofs.
 3. Seed the new computation with survivors, new base facts and all consequences of survivors with the new second operand. On insertion alone the last join needs only the inserted rows. Close under the new rule. Publish only the difference from the old solution.
 
-Every seed has a valid proof. The final set contains the new base and is closed, so it contains the least solution. Conversely every derived fact has a proof, so the two agree. This includes batches with simultaneous insertion and removal. A large deletion can still require rebuilding the whole component.
+Every seed has a valid proof. The final set contains the new base and every consequence of the rule. Thus it contains the least solution. Conversely every derived fact has a proof, so the two agree. This includes batches with simultaneous insertion and removal. A large deletion can still require rebuilding the whole component.
 
 **Counterexample.** Start with a to b and b to b. Remove a to b. Rechecking local support from the old closure still allows a to b via itself followed by the loop. The true least closure contains only b to b. A nonzero local count does not prove a finite derivation after deletion.
 

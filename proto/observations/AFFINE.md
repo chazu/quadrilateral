@@ -14,7 +14,7 @@ Eliminate the outputs in the simultaneous equations. Reject any remaining restri
 
     y = A x + B u + b + N v.
 
-Every v is permitted independently at each step. Its columns describe the free directions, including any induced changes to other coordinates. For example, y₁ = NOT y₂ gives one shared direction. Treating the two bits as independent admits two impossible pairs.
+Each step permits every v independently. Its columns describe the free directions, including any induced changes to other coordinates. For example, y₁ = NOT y₂ gives one shared direction. Treating the two bits as independent admits two impossible pairs.
 
 The pass supports one phenomenon with the declared field convention, up to 60 state bits, 256 cells and ten cells per source law including temporaries. It rejects unsupported shapes, model switching, non-Boolean cells, ports and kernels. A nonlinear conjunction, a guard excluding commands and a command-dependent reading are rejection tests. A refusal only describes this pass. Another set of equivalent equations might pass.
 
@@ -24,15 +24,15 @@ Represent the candidate set by a point p and a linear space D of differences. Al
 
 For a reading o, intersect the candidate set with Cx+c=o. If C vanishes on D, keep the set or report a contradiction according to the point. Otherwise choose a direction that flips C. Shift the point by that direction if needed. Add that direction to every other basis vector that flips C and drop the chosen direction. The resulting basis spans precisely D intersected with the kernel of C. Induction proves equality to the path projection, even with intermittent evidence. Publish a full state only for a nonempty singleton. Publish the target exactly when evidence is consistent and Q vanishes on D.
 
-**Minimum uniform horizon.** Fix whether commands are recorded and whether the sensor is present at every boundary. Among realizable records, D depends only on the recording policy. Start with the full space or the kernel of C. One step maps D into that initial space. The update preserves inclusion, so successive spaces descend. Every strict decrease loses at least one dimension. Stop on the first sufficient space or on equal dimensions. In the latter case a remaining disagreement persists at arbitrarily large depth. There are at most n strict decreases for n bits.
+**Minimum uniform horizon.** Fix the recording policy for all boundaries. It specifies whether the reader receives commands and whether it receives sensor readings. Among realizable records, D depends only on the recording policy. Start with the full space or the kernel of C. One step maps D into that initial space. The update preserves inclusion, so successive spaces descend. Every strict decrease loses at least one dimension. Stop on the first sufficient space or on equal dimensions. In the latter case a remaining disagreement persists at arbitrarily large depth. There are at most n strict decreases for n bits.
 
-This recovers dynamical forgetting when all commands and no readings are supplied. A sensor can remove differences that the dynamics preserve. Unreported choices can add them back. The fixed-policy horizon proof does not authorize a missing packet. The per-record procedure handles omissions explicitly.
+A reader with all commands and no readings tests dynamical forgetting. A sensor can remove differences that the dynamics preserve. Unreported choices can add them back. The fixed-policy horizon proof does not authorize a missing packet. The per-record procedure handles omissions explicitly.
 
 ## Independent checks
 
 The experiment compared each projected candidate set and both requests against direct finite images. It used 110,715 complete and partial records of depths zero through four across five laws. Four reference relations came from separately unified patterns. A direct predicate supplied the correlated branch. The checks include contradiction, ambiguity and exact answers.
 
-A second comparison used every two-bit affine update with one input (256), four choices of a shared noise column, four linear readings, five targets and four evidence policies. Explicit paired trajectories agreed on all 81,920 minimum horizons. Of these, 32,600 were finite. The family tests the symbolic algorithm independently of the source recognizer.
+A second comparison used all 256 two-bit affine updates with one input. It varied four choices of a shared noise column, four linear readings, five targets and four evidence policies. Explicit paired trajectories agreed on all 81,920 minimum horizons. Of these, 32,600 were finite. The family tests the symbolic algorithm independently of the source recognizer.
 
 ## A tight coupled family
 
