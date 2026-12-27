@@ -97,3 +97,14 @@ Keep this work in the finite prototype. Only recommend an index or retention rul
 [Overlapping windows](proto/observations/HISTORY.md#every-boundary-after-warmup) can require a higher acquisition rate than a single request suggests. [Correcting a history](proto/observations/HISTORY.md#correcting-the-evidence-at-a-fixed-endpoint) compares replay, prefix caches, relation products and a derived affine update. Run `make history-bench`. The best method depends on whether the law forgets a change and which edits the reader accepts.
 
 [Storage under corrections](proto/observations/HISTORY.md#how-much-history-must-survive-arbitrary-corrections) gives a tight state count for arbitrary replacements without old values. A three-step forgetting horizon can coexist with memory that grows linearly in the editable history length. The extra information lets the reader detect contradictions after later edits.
+
+## Closing the four project questions
+
+Continue on `research/relational-recovery`. Keep the production interfaces unchanged. Require a precise success condition, an executable comparison and a failure case before recommending a mechanism.
+
+1. **Refinement.** Derive a joint bound for a sealed prefix, recent corrections and a restart deadline. Check it against independent minimization. Test whether a symbolic law can avoid enumerating states.
+2. **Relations.** Determine when an exact local abstraction stays exact after composition through typed ports. Include shared choices, feedback and missing transitions. Separate computing possible tuples from committing a choice.
+3. **Observations.** Check which changes a declared reader must see across model and value changes. Deliberately challenge the dependency and delivery contracts against fresh reads of actual worlds.
+4. **Feature structures.** Test a small set of operations on typed records against unification, full recomputation and a specialized evaluator. Include duplicate supports, cyclic deletion and time. Establish which operations need state and when to refuse a specialization.
+
+Finish with a project decision for each question. Distinguish mathematical results, finite tests, measurements and remaining assumptions. A general negative answer can settle a question. Avoid choosing a production architecture from a single workload.
