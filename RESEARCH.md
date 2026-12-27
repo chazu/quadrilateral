@@ -150,3 +150,5 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [Early publication](proto/interfaces/EARLY.md) requires agreement on every legal completion. Monotone queries admit a simple bound. An exact support count can need stronger evidence. Run `make early` for adaptive and fixed-order read costs.
 
 [Continuous trajectory observations](proto/interfaces/TRAJECTORY.md) give exact event bounds for a scalar rate constraint. Four summary fields suffice for one threshold under appends. Endpoints alone missed a possible hit in 218,646 of 3,200,000 histories. Run `make trajectory`.
+
+[A reusable trajectory fragment](proto/interfaces/TRAJECTORY.md#a-prefix-is-cheaper-than-a-reusable-fragment) can require a bit per interior observation despite a constant-size prefix summary. An interval index supports logarithmic-time corrections on a fixed grid. Run `make interior-bench`.

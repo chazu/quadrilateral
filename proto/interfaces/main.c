@@ -1,9 +1,10 @@
 #include "shape.h"
+#include "trajectory.h"
 
 int main(int argc,char **argv)
 {
     static const struct { const char *name; void (*run)(void); } cases[]={
-        {"trajectory",trajectory}, {"early",early}, {"indexed",indexed}, {"shape",shape}, {"joint",joint}, {"recursion",recursion}, {"primitives",primitives}, {"publication",publication}, {"operations",operations}, {"measure",measure}, {"delivery",delivery}, {"causal",causal}, {"composition",composition}
+        {"interior",interior}, {"trajectory",trajectory}, {"early",early}, {"indexed",indexed}, {"shape",shape}, {"joint",joint}, {"recursion",recursion}, {"primitives",primitives}, {"publication",publication}, {"operations",operations}, {"measure",measure}, {"delivery",delivery}, {"causal",causal}, {"composition",composition}
     };
     bool ran=false;
     for (unsigned i=0;i<sizeof cases/sizeof *cases;i++)

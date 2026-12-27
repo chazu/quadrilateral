@@ -58,3 +58,45 @@ The test checks four samples with all closed intervals on {0,1,2,3}, three budge
 Checking only sampled endpoints missed a possible hit in 218,646 cases. It changed the set of endpoint and event alternatives in 268,356 cases, including histories whose current verdict still agreed. These are counts over possible histories, not rates of missed events in a simulation.
 
 **Decision.** Keep trajectory semantics for interval questions. Permit a local evaluator to use a proved sufficient summary. Changing the query, admitting jumps, prescribing a specific evolution or correcting the interior of a sealed history requires another argument.
+
+## A prefix is cheaper than a reusable fragment
+
+A prefix starts from a specified prior. A reusable fragment must answer after a context constrains **both** ends. No constant-bit exact summary works for the second contract, even for the single threshold zero.
+
+Give the fragment movement length n+1 and unit budget between integer positions. At each interior position j put a reading [−(n+1), Hⱼ], where Hⱼ independently equals zero or −1. To test position j, fix the left endpoint to −j and the right to j−(n+1). Any path hitting zero must use the entire rise and fall budget. Its peak can occur only at j. The path −|t−j| works exactly when Hⱼ is zero. A straight avoiding path always exists. Thus these n contexts read back all n independent bits. There are at least 2ⁿ distinguishable fragments. The experiment recovers every one of the 1,024 ten-bit records.
+
+## Correcting a reading without replaying the entire history
+
+[The correction experiment](interior.c) uses movement coordinates t₀ through tₙ₋₁, with tᵢ=i. A reading at tᵢ gives [lᵢ,hᵢ]. The threshold is fixed. For general nonnegative rate bounds one can change variables to accumulated movement. A zero movement interval forces equality. The executable index assumes equally spaced unit positions and bounded integer data.
+
+The largest possible signal is the lower envelope of the upper constraints
+
+    U(t) = min over i of hᵢ + |t−tᵢ|.
+
+It is itself Lipschitz with constant one. Every feasible signal lies below it. Therefore feasibility is equivalent to lᵢ ≤ hⱼ + |tᵢ−tⱼ| for every ordered pair. If feasible, a hit is possible exactly when some U(t) ≥ T. A hit is forced exactly when some lᵢ ≥ T. Otherwise clip the feasible signal from above at the maximum lower bound. This preserves every constraint and avoids the threshold.
+
+The index combines two calculations.
+
+1. For feasibility, store extrema of lᵢ±tᵢ and hᵢ±tᵢ for each block. Across adjacent blocks left and right, compare the maximum left lower-plus with the minimum right upper-plus. Compare the maximum right lower-minus with the minimum left upper-minus. These two tests cover every new ordered pair. Also keep the largest lower bound.
+2. Each hᵢ below T forbids a hit in the open interval centered at tᵢ of radius T−hᵢ. Add one to the coverage count in that interval. An uncovered point permits a hit. With integer positions, thresholds and bounds, any nonempty closed complement contains an integer point. The strict ends matter for a peak exactly at T.
+
+Changing one reading retracts its old exclusion, inserts the new one and repairs the feasibility summaries. The root gives the verdict. A balanced tree with interval additions and subtree minima uses O(n) words and O(log n) time per edit. The independent prefix recurrence agreed on two million replacements and all reversals at four positions. Those cases include contradictory histories and overlapping exclusions. Run `make interior` for the checks.
+
+### Costs and a stronger control
+
+Run `make interior-bench`. The two schedules use readings with lower bound −2 and upper bound −1 or zero, with T=0. Each pair of edits opens and closes a possible hit at a changing interior location. With a prior opening at position zero, the answer stays uncertain even during a close. Without it the verdict changes on every edit.
+
+The prefix cache stops after an unchanged summary. The special count method only works under this restricted input promise. At integer positions a −1 cap excludes just that position. Hence a count of zero-valued caps decides whether a hit is possible. Every history permits avoidance. A larger negative radius would invalidate this shortcut.
+
+Median nanoseconds per correction over seven trials rotating method order on Darwin arm64, Apple Clang 21 at `-O2`. Each trial warms 64 edits and times 2,048. The harness checks every answer after timing. It excludes initialization, compilation and delivery.
+
+| Positions | Prior opening | Replay | Prefix cache | Coverage tree | Special count |
+|---:|---|---:|---:|---:|---:|
+| 64 | no | 149.4 | 80.1 | 37.6 | 1.5 |
+| 64 | yes | 149.4 | 6.3 | 37.6 | 1.5 |
+| 512 | no | 1,227.1 | 621.6 | 56.2 | 1.5 |
+| 512 | yes | 1,226.6 | 6.8 | 55.7 | 1.5 |
+| 4,096 | no | 9,653.8 | 4,943.4 | 90.8 | 1.5 |
+| 4,096 | yes | 9,638.7 | 6.3 | 87.9 | 1.5 |
+
+At 4,096 positions the sample array uses 32,768 bytes. Including that array, prefix caching uses 98,304 bytes and the tree 294,912. The special count adds one counter. These are payload sizes. Small times are sensitive to compiler and clock effects. Replay and prefix compute richer endpoint information than the requested verdict. The tree demonstrates an improvement for general edits that propagate far, with extra storage. It loses on rapidly stabilizing prefixes and to the restricted count. No universal representation wins.
