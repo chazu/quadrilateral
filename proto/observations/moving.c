@@ -190,9 +190,10 @@ static void fill(Engine *e, uint32_t *y, const uint32_t *x, Input u,
 
 static uint32_t independent(Engine *e, unsigned center, unsigned h)
 {
+    CHECK(e->n && h<=H);
     unsigned n=e->n, start=(center+n-h%n)%n;
-    uint32_t row[2*H+1];
-    unsigned lane[2*H+1];
+    uint32_t row[2*H+1]={0};
+    unsigned lane[2*H+1]={0};
     for (unsigned i=0; i<=2*h; i++) {
         lane[i]=(start+i)%n;
         row[i]=e->t>e->law->horizon ? 0 : e->initial[lane[i]];

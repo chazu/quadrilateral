@@ -116,7 +116,8 @@ static bool lower(Context *c, const X *x, Polynomial *out, unsigned depth)
         return add(out,0,(uint32_t)x->u.num.mant);
     if (x->k==X_TAG) {
         const QfNode *v=resolve(c,x);
-        for (unsigned i=0; v && i<VARS; i++) if (c->role[i]==v) {
+        if (!v) { c->error="unresolved reference"; return false; }
+        for (unsigned i=0; i<VARS; i++) if (c->role[i]==v) {
             c->reads|=1u<<i;
             return add(out,var(i),1);
         }

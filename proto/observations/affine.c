@@ -60,6 +60,9 @@ static bool role(const char *name,Equation *eq)
 
 static bool fits(const QiProp *p,const unsigned *slot,unsigned row)
 {
+    CHECK(p->cell[0]<MAX_CELLS && p->cell[1]<MAX_CELLS);
+    CHECK(slot[p->cell[0]]<LOCAL && slot[p->cell[1]]<LOCAL);
+    CHECK(p->cell[2]==QI_NONE || (p->cell[2]<MAX_CELLS && slot[p->cell[2]]<LOCAL));
     unsigned z=(row>>slot[p->cell[0]])&1, x=(row>>slot[p->cell[1]])&1;
     unsigned y=p->cell[2]==QI_NONE ? 0:(row>>slot[p->cell[2]])&1;
     switch (p->op) {
@@ -76,7 +79,7 @@ static bool fits(const QiProp *p,const unsigned *slot,unsigned row)
 static bool local(const QIr *ir,unsigned first,const Equation *roles,Equation *eq)
 {
     unsigned slot[MAX_CELLS], ids[LOCAL], n=0, external=0;
-    for (unsigned i=0;i<ir->ncells;i++) slot[i]=QI_NONE;
+    for (unsigned i=0;i<MAX_CELLS;i++) slot[i]=QI_NONE;
     const char *name=ir->props[first].name;
     for (unsigned i=0;i<ir->nprops;i++) {
         const QiProp *p=&ir->props[i];
@@ -130,6 +133,13 @@ static bool lower(const QIr *ir,Affine *a)
 {
     if (ir->nphens!=1 || ir->ncells>MAX_CELLS || ir->nports || ir->nkernels ||
         ir->phens[0].nmodels || ir->naliases || ir->nops) return false;
+    for (unsigned i=0;i<ir->nprops;i++) {
+        const QiProp *p=&ir->props[i];
+        bool binary=p->op==QI_AND || p->op==QI_OR;
+        if (!binary && p->op!=QI_EQUAL && p->op!=QI_NOT) return false;
+        if (p->cell[0]>=ir->ncells || p->cell[1]>=ir->ncells ||
+            (binary ? p->cell[2]>=ir->ncells:p->cell[2]!=QI_NONE)) return false;
+    }
     Equation roles[MAX_CELLS]={0}, pivot[ROLES]={0};
     uint64_t input=0,output=0;
     for (unsigned i=0;i<ir->ncells;i++) {
@@ -412,6 +422,7 @@ static void necessity(const Affine *a,unsigned m,unsigned h)
 
 static void scale(unsigned m)
 {
+    CHECK(m && m<=WIDTH/2);
     Affine a=coupled(m);
     unsigned h=horizon(&a,true,true,true);
     CHECK(horizon(&a,true,false,true)==NEVER && horizon(&a,false,true,true)==NEVER);

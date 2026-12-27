@@ -117,10 +117,11 @@ static void recover_ring(Trial *t)
 static uint32_t midpoint(Trial *t)
 {
     Ring *r=&t->r;
+    CHECK(r->n && r->len<=H);
     if (!r->len) return r->x[r->n/2];
     unsigned start=(r->n/2+r->n-r->len%r->n)%r->n;
-    uint32_t row[2*H+1];
-    unsigned lane[2*H+1];
+    uint32_t row[2*H+1]={0};
+    unsigned lane[2*H+1]={0};
     for (unsigned i=0; i<=2*r->len; i++) {
         lane[i]=(start+i)%r->n;
         row[i]=r->x ? r->x[lane[i]] : 0;

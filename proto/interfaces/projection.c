@@ -59,10 +59,12 @@ static unsigned gate(Projection *p,Op op,unsigned left,unsigned right,unsigned c
     return p->size++;
 }
 
-static bool constraint(const QiProp *prop,Factor *f)
+static bool constraint(const QiProp *prop,Factor *f,unsigned cells)
 {
     if (prop->model!=QI_NONE || prop->oneway || prop->cover) return false;
     unsigned z=prop->cell[0], x=prop->cell[1], y=prop->cell[2];
+    if (z>=cells || x>=cells || (y!=QI_NONE && y>=cells)) return false;
+    if ((prop->op==QI_AND || prop->op==QI_OR) && y==QI_NONE) return false;
     f->scope=bit(z)|bit(x);
     if (y!=QI_NONE) f->scope|=bit(y);
     unsigned rows=1u<<size(f->scope);
@@ -103,7 +105,7 @@ static bool eliminate(Projection *p,Factor *f,unsigned count,uint64_t keep)
             unsigned n=size(mask);
             if (n<best) { best=n; field=j; bag=mask; }
         }
-        if (best>BAG) return false;
+        if (!best || best>BAG) return false;
         if (best>p->width) p->width=best;
         uint64_t v=bit(field);
         Factor result={.scope=bag&~v};
@@ -150,7 +152,7 @@ Projection *project(const QIr *ir,uint64_t keep)
         for (unsigned b=0;b<2;b++) f[i].row[b]=gate(p,INPUT,0,0,i);
     }
     bool ok=true;
-    for (unsigned i=0;i<ir->nprops;i++) ok&=constraint(&ir->props[i],&f[i+p->n]);
+    for (unsigned i=0;i<ir->nprops;i++) ok&=constraint(&ir->props[i],&f[i+p->n],p->n);
     if (!ok || !eliminate(p,f,n,keep)) { release(p); p=NULL; }
     free(f);
     return p;
