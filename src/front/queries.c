@@ -20,7 +20,7 @@ const char qi_query_prelude[] =
     "#Entail: {from:text, row:#Arc, path:text}\n"
     "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text}\n"
     "#Crossing: {timeline:text,level:%count}\n"
-    "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count}\n";
+    "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count,corrections:%count}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {

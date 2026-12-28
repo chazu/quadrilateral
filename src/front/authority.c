@@ -65,7 +65,8 @@ bool qi_compile_authority(Front *f, QIr *ir, const InstInfo **order)
             if (!qi_count(f,node,"allowed",mask,mask,mask,&allowed)) goto bad;
         } else if (!equal(inputs,"set") || !qi_count(f,node,"allowed",1,mask,0,&allowed)) goto bad;
         QiAuthority *a=qf_alloc(ir->mem,sizeof *a);
-        if (qa_strategy(r,allowed,a)) goto bad;
+        if (qa_strategy(r,allowed,a) ||
+            !qi_count(f,node,"corrections",0,r->history,r->history,&a->corrections)) goto bad;
         a->name=qi_keep_string(ir,in->name);
         r->authority=a;
         continue;
@@ -84,6 +85,7 @@ void qi_authority_text(Buf *b, const QIr *ir)
     if (!a) return;
     qf_buf_printf(b,"authority %s input-mask=%x reads=state choose=successor publish=batch strategy=%s\n",
                   a->name,a->allowed,(a->winning & r->prior) ? "causal" : "refused");
+    qf_buf_printf(b,"journal rows=%u corrections=%u\n",r->history,a->corrections);
     for (unsigned x=0; x<(1u<<r->registers); x++) {
         if (a->removed[x]) {
             qf_buf_printf(b,"state=%u removed=%u defeating-command=%u\n",x,a->removed[x],a->defeating[x]);

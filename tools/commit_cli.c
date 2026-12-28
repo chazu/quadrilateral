@@ -95,7 +95,14 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
                 continue;
             }
         } else if (!strcmp(op,"restore") && !strtok(NULL,space)) st=qa_restore(session,previous,&f);
-        else if (!strcmp(op,"batch")) {
+        else if (!strcmp(op,"correct")) {
+            char *index=strtok(NULL,space);
+            char *replacement=strtok(NULL,space);
+            unsigned position;
+            if (!replacement || strtok(NULL,space) || !number(index,QP_HISTORY+1,&position) ||
+                !command(ir->relation,replacement,cmd) || cmd->action!=QA_STEP) { rc=2; break; }
+            st=qa_correct(session,previous,position,*cmd,&f);
+        } else if (!strcmp(op,"batch")) {
             unsigned count=0;
             for (char *v=strtok(NULL,space); v; v=strtok(NULL,space)) {
                 if (count>=ir->relation->history || !command(ir->relation,v,&cmd[count++])) { rc=2; break; }

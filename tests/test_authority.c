@@ -145,3 +145,51 @@ void test_authority_restore(void)
     equal_log(s,r);
     qa_reader_free(r); qa_close(s); qi_free(ir);
 }
+
+void test_authority_correct(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/authority.quad");
+    if (!ir) return;
+    QaSession *s=NULL;
+    QaReader *reader=qa_reader(ir->relation);
+    const QaFrame *f=NULL;
+    CHECK(!qa_open(ir,4,NULL,&s));
+    QaCommand start={.action=QA_START};
+    CHECK(!qa_commit(s,0,&start,1,&f) && !qa_apply(reader,f) && !qa_mark(s));
+    uint64_t hash=qw_hash(qa_world(s));
+    unsigned tested=0;
+    for (unsigned i=0; i<32; i++) {
+        QaCommand commands[12];
+        for (unsigned j=0; j<12; j++) commands[j]=(QaCommand){.action=QA_STEP,.input=(i+j)%2};
+        CHECK(!qa_commit(s,qa_revision(s),commands,12,&f) && !qa_apply(reader,f));
+        for (unsigned j=0; j<12; j++) {
+            commands[j].input^=1;
+            CHECK(!qa_correct(s,qa_revision(s),j+2,commands[j],&f));
+            CHECK(f->count==12-j && !qa_apply(reader,f) && qa_verify(s));
+            uint32_t n;
+            const QaRecord *rows=qa_history(s,&n);
+            unsigned value=0;
+            for (unsigned k=0; k<12; k++) {
+                value^=commands[k].input;
+                CHECK(rows[k+1].state==value+2 && rows[k+1].answer==value);
+            }
+            equal_log(s,reader);
+            tested++;
+        }
+        CHECK(!qa_restore(s,qa_revision(s),&f) && !qa_apply(reader,f) && qw_hash(qa_world(s))==hash);
+    }
+    CHECK(tested==384);
+    QaCommand sequence[]={{.action=QA_STEP,.input=1},{QA_STEP,0,true,3}};
+    CHECK(!qa_commit(s,qa_revision(s),sequence,2,&f) && !qa_apply(reader,f));
+    uint64_t before=qw_hash(qa_world(s)), rev=qa_revision(s);
+    QaCommand flip={.action=QA_STEP,.input=0};
+    CHECK(qa_correct(s,rev,2,flip,&f)==QW_ECONTRADICTION);
+    CHECK(qa_correct(s,rev-1,2,flip,&f)==QW_ETIME);
+    CHECK(qa_correct(s,rev,1,flip,&f)==QW_ENAME);
+    CHECK(qa_revision(s)==rev && qw_hash(qa_world(s))==before && qa_verify(s));
+    CHECK(!qa_correct(s,rev,3,flip,&f) && !qa_apply(reader,f));
+    CHECK(!qa_restore(s,qa_revision(s),&f) && !qa_apply(reader,f) && qw_hash(qa_world(s))==hash);
+    qa_close(s);
+    qa_reader_free(reader);
+    qi_free(ir);
+}

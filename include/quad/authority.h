@@ -5,6 +5,7 @@
 typedef struct QiAuthority {
     const char *name;
     uint32_t allowed;         /* mask of permitted commands */
+    uint32_t corrections;
     uint64_t winning;
     uint8_t removed[QP_STATES], defeating[QP_STATES];
     uint8_t choice[QP_STATES][QP_INPUTS];
@@ -53,6 +54,8 @@ QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *commands,
                    size_t count, const QaFrame **out);
 /* Each session has one reusable in-memory checkpoint. A mark is not a
  * publication. A restore emits signed changes from the current revision. */
+QwStatus qa_correct(QaSession *s, uint64_t parent, uint32_t position,
+                    QaCommand replacement, const QaFrame **out);
 QwStatus qa_mark(QaSession *s);
 QwStatus qa_restore(QaSession *s, uint64_t parent, const QaFrame **out);
 typedef struct QaReader QaReader;

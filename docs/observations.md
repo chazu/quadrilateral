@@ -279,3 +279,7 @@ batch 0 1 0:2
 `qa_mark` saves a world snapshot and the accepted journal. A mark has no public revision. `qa_restore` publishes a new revision with signed withdrawals and replacements. The journal retains complete lifetimes even when both endpoint views are empty. New starts receive increasing identities across restores. A failed batch consumes no identity.
 
 A `QaReader` applies the signed changes in position order. It checks the parent revision, every withdrawal, the selected transitions, the clock and the last live row before replacing its journal. Use `qa_replica_log` to read its copy. Run a commit trace with `--verify` to check both this replica and fresh world replay.
+
+### Replacing a command
+
+`correct POSITION COMMAND` replaces one step. Journal positions start at one and include starts and ends. Set `corrections` on the authority to bound the editable suffix in rows. The default equals the journal capacity. The session replays the declared inputs and the original start identities. It derives every successor again and checks all later assertions. A stale parent, an expired position or a failing assertion cancels the edit. The saved checkpoint remains available.

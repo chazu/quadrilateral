@@ -346,3 +346,30 @@ invalid:
     free(copy);
     return QW_ESNAPSHOT;
 }
+
+QwStatus qa_correct(QaSession *s, uint64_t parent, uint32_t position,
+                    QaCommand replacement, const QaFrame **out)
+{
+    if (!s || !out || replacement.action!=QA_STEP) return QW_ETYPE;
+    const Branch *a=&s->current;
+    if (parent!=s->frame.revision || parent==UINT64_MAX) return QW_ETIME;
+    if (!position || position>a->length || a->log[position-1].command.action!=QA_STEP)
+        return QW_ENAME;
+    if (a->length-position>=s->ir->relation->authority->corrections) return QW_ETIME;
+    Branch b={0};
+    QwStatus st=build(s,&b);
+    if (st) return st;
+    st=qw_run(b.w,0);
+    b.highest=a->highest;
+    /* Replay only declared inputs and start identities. Stored answers
+     * and successor choices are outputs, never inputs to the new branch. */
+    for (uint32_t i=0; !st && i<a->length; i++) {
+        const QaRecord *row=&a->log[i];
+        QaCommand cmd=i+1==position ? replacement : row->command;
+        st=perform(s,&b,cmd,row->lifetime);
+    }
+    if (!st) st=qw_rebranch(b.w,a->w);
+    if (!st) st=publish(s,&b,out);
+    discard(&b);
+    return st;
+}
