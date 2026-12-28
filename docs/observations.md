@@ -162,3 +162,9 @@ Use `--policy composed` to execute the groups. They read the same old boundary a
 The composed policy keeps a persistent group and its suppliers live. A group with a proved recovery depth may defer work for sparse demand. A promotion reconstructs the old values of missing groups in one replay per lane before processing the new command. Each live group compares its input and parent message classes with the previous step. Equal inputs permit reuse. The CLI reports group counts, work, restorations and promoted lanes.
 
 The [coupled trace](../tests/data/observe/coupled.trace) uses all three methods together. Its 20,490 signed lane changes match whole-state evaluation. On this trace the mixed policy used 73,752 lookups against 122,880 for continuous group updates. The whole-state table used 40,960 transitions. These operations have different costs.
+
+### Shared subscriptions
+
+`qp_family_open` creates one monitor for several subscribers. Use increasing identities when adding new readers with `qp_family_select`. A reader can move or change fields under its existing identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. A retired identity cannot be reused.
+
+Run `QUAD_MEASURE_SHARED=1 build/test observe_family` for the comparison. Two stationary readers requested 2,048 lane answers across 128 steps. They required 1,024 distinct lane reads. Shared replay used 4,048 transition lookups against 8,096 independently. Moving the readers apart and together required 1,408 distinct reads and 6,736 lookups against 8,576 independently. Selection changes count toward work. Sharing retains a union view and separate delivery buffers. Inspect the reported peak bytes at revision boundaries alongside work. Sharing can use more space.

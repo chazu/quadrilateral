@@ -170,6 +170,7 @@ QwStatus qp_restore(QpMonitor **m, const QpCheckpoint *saved, const QpFrame **ou
 
 QpMonitor *qp_open(const QIr *ir, uint64_t subscription);
 QwStatus qp_open_with(const QIr *ir, uint64_t subscription, const QpOptions *opt, QpMonitor **out);
+size_t qp_memory(const QpMonitor *m); /* total retained monitor bytes */
 QpStorage qp_storage(const QpMonitor *m);
 void qp_close(QpMonitor *m);
 const QpHistory *qp_history(const QpMonitor *m);
@@ -188,4 +189,20 @@ QpReplica *qp_replica(const QiRelation *r, uint64_t subscription);
 void qp_release(QpReplica *v);
 QwStatus qp_apply(QpReplica *v, const QpFrame *f);
 uint64_t qp_tuples(const QpReplica *v, uint32_t lane);
+
+/* A family advances one history for multiple independently versioned
+ * views. Supply increasing nonzero IDs for new readers. A selection
+ * affects only that reader. Consume each frame before the next update. */
+typedef struct QpFamily QpFamily;
+typedef struct {
+    uint64_t requested, unique, work, replays;
+    size_t retained, peak;
+} QpSharedCost;
+QwStatus qp_family_open(const QIr *ir, const QpOptions *opt, QpFamily **out);
+void qp_family_close(QpFamily *family);
+QwStatus qp_family_select(QpFamily *family, uint64_t reader, const QpSelection *selection);
+QwStatus qp_family_detach(QpFamily *family, uint64_t reader);
+QwStatus qp_family_advance(QpFamily *family, const QpInput *input);
+const QpFrame *qp_delivery(const QpFamily *family, uint64_t reader);
+QpSharedCost qp_family_cost(const QpFamily *family);
 #endif

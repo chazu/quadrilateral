@@ -37,7 +37,7 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
         (f->fields & ~qp_fields(v->r)) || f->count > v->r->lanes || (f->count && !f->changes)) return QW_ETYPE;
     if (f->previous != v->revision || f->revision != v->revision+1 || f->time < 0 ||
         f->lineage != v->lineage + f->restart || (!f->restart &&
-        (f->time < v->time || f->step != v->step + (f->time > v->time)))) return QW_ETIME;
+        (f->time < v->time || (v->revision && f->step != v->step + (f->time > v->time))))) return QW_ETIME;
     for (uint32_t i=0; i<f->count; i++) {
         const QpDelta *d = &f->changes[i];
         if (d->lane >= v->r->lanes || (i && d->lane <= d[-1].lane) ||
@@ -81,6 +81,13 @@ QpStorage qp_storage(const QpMonitor *m)
         .view=m->count*sizeof *m->view,
         .delivery=m->delta_cap*sizeof *m->delta + m->retro_cap*sizeof *m->retro
     };
+}
+
+size_t qp_memory(const QpMonitor *m)
+{
+    if (!m) return 0;
+    QpStorage s=qp_storage(m);
+    return sizeof *m+s.live+s.evidence+s.validation+s.view+s.delivery;
 }
 
 static bool eligible(const QiRelation *r)
