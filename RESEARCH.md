@@ -1,5 +1,7 @@
 # Quadrilateral research
 
+[Seven milestones](docs/milestones.md) sets the objectives, benefits and acceptance checks for the work after the first executable planner.
+
 Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
 
 Run `make plan-demo` for [the unified executable](proto/plan/README.md). The [planner results](proto/plan/RESULTS.md) compare three exact methods and automatic selection on the same programs.
