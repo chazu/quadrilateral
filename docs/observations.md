@@ -370,3 +370,24 @@ This count excludes the immutable law and the optional verifier. A known state t
 Verification eliminates prior states and choices in a separate system of equations.
 The C tests also compare all reachable beliefs in a two-bit family and all 81,920 horizon decisions with enumeration.
 See [the derivation](../proto/observations/AFFINE.md).
+
+## Wrapping words
+
+```sh
+p=tests/data/observe/ring
+build/quad explain "$p.quad"
+build/quad run "$p.quad" --trace "$p.trace" --verify
+```
+
+A [word program](../tests/data/observe/ring.quad) declares an inherited equality on `#Word32` and names the instance in a `#WordPlan`.
+Site i starts at seed plus i. A `#Tap` reads a site at offset -2 through +2 on the previous ring.
+The current command `step A B` supplies drive A times (i+1) plus B. Values and operations wrap modulo 2³².
+A command and seed must fit an unsigned word. The ring has 3 to 1,048,576 sites.
+The compiler supports at most 64 polynomial terms, exponent 15 per variable, expression depth 48 and 512 instructions.
+See [ADR 0032](adr/0032-explicit-word-recurrences.md).
+
+Use `watch 0`, `watch total`, `watch all` or `watch none` at the current tick. A step preserves that selection.
+In [quad/word.h](../include/quad/word.h), open a session with `qx_open`. Pass a `QxRequest` to `qx_request`.
+The resulting `QxFrame` borrows any vector until the next successful request. Inspect the world clock through `qx_world`.
+Call `qx_close` before freeing the program. The reference function `qx_reference` evaluates the original equality using the complete previous vector.
+It tests the residual at zero and one, solves for the next value and checks the residual at that value.

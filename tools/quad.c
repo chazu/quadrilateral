@@ -436,11 +436,11 @@ int main(int argc, char **argv)
     free(diag);
     for (size_t i = 0; i < n; i++) free(sources[i]);
     if (!ir) return 1;
-    if (!ir->nphens && !ir->ntimelines)
+    if (!ir->nphens && !ir->ntimelines && !ir->word)
         fprintf(stderr, "quad: note: the content has no phenomenon. An instance is in the world if its type is below "
                         "#Phenomenon, as in `#Room: #Phenomenon & { ... }`\n");
     if (check) {
-        printf("ok: %u phenomena, %u cells, %u laws and kernels\n", ir->nphens, ir->ncells, ir->nprops + ir->nkernels);
+        printf("ok: %u phenomena, %u cells, %u laws and kernels\n", ir->nphens, ir->ncells, ir->nprops + ir->nkernels + !!ir->word);
         qi_free(ir);
         return 0;
     }
@@ -483,6 +483,11 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (ir->word && !plan.trace) {
+        fprintf(stderr,"quad: use --trace for synchronous word commands\n");
+        qi_free(ir);
+        return 2;
+    }
     plan.options=&options;
     plan.seed=seed;
     if (plan.promotion_limit && !plan.trace) { usage(); qi_free(ir); return 2; }
@@ -500,7 +505,7 @@ int main(int argc, char **argv)
         if (bad) usage();
         int result;
         if (bad) result = 2;
-        else if (plan.trace && ir->affine) result=symbolic_trace(ir,&plan);
+        else if (plan.trace && (ir->affine || ir->word)) result=symbolic_trace(ir,&plan);
         else if (plan.trace && ir->ntimelines && !ir->relation) {
             QWorld *world = NULL;
             result = qi_instantiate(ir,seed,&options,&world,NULL) ? 1 : time_trace(ir,world,&plan);

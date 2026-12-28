@@ -362,6 +362,7 @@ typedef struct QIr {
     uint32_t      ndeps;
     QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
     uint32_t      nops;
+    struct QiWord *word; /* optional wrapping recurrence, quad/word.h */
     struct QiAffine *affine; /* optional symbolic relation, quad/symbolic.h */
     struct QiTimeline *timelines;
     uint32_t ntimelines;

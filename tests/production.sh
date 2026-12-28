@@ -234,3 +234,16 @@ grep -q 'unit.step0: non-affine equation' "$d/invalid"
 sed 's/\.y0 == \.x1/.x0 == .command/' "$dir/chain.quad" >"$d/filter.quad"
 if "$quad" check "$d/filter.quad" >"$d/invalid" 2>&1; then exit 1; fi
 grep -q 'unsupported guard' "$d/invalid"
+"$quad" explain "$dir/ring.quad" >"$d/words"
+grep -q 'width=32 wrapping=unsigned periodic previous=-1 +0 +1 drive=current' "$d/words"
+"$quad" run "$dir/ring.quad" --trace "$dir/ring.trace" --verify >"$d/ring"
+grep -q 'revisions=21 tick=17 work=69632 ' "$d/ring"
+grep -q 'tick=17 .*total=193497088' "$d/ring"
+sed -e 's/seed:31/seed:4294967295/' -e 's/sites:4096/sites:3/' "$dir/ring.quad" >"$d/tiny.quad"
+printf 'watch all\nstep 0 0\nstep 4294967295 4294967295\nwatch total\n' |
+    "$quad" run "$d/tiny.quad" --trace - --verify >"$d/words"
+grep -q '^@1 tick=0 policy=continuous 4294967295 0 1$' "$d/words"
+grep -q '^@2 tick=1 policy=continuous 4294967280 0 16$' "$d/words"
+grep -q '^@3 tick=2 policy=continuous 4294965118 4294967293 2172$' "$d/words"
+grep -q '^@4 tick=2 policy=continuous total=4294967287$' "$d/words"
+if printf 'step 4294967296 0\n' | "$quad" run "$dir/ring.quad" --trace - 2>/dev/null; then exit 1; fi

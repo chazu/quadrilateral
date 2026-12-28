@@ -1,0 +1,49 @@
+#ifndef QUAD_WORD_H
+#define QUAD_WORD_H
+#include "quad/plan.h"
+
+/* Opt-in recurrence on a periodic ring. Each tap reads the previous
+ * boundary. The current command supplies a*(site+1)+b, modulo 2^32. */
+enum { QX_RADIUS=2, QX_TAPS=5, QX_TERMS=64, QX_HISTORY=64 };
+typedef struct { uint32_t a,b; } QxDrive;
+typedef struct { uint32_t powers, coefficient; } QiTerm;
+typedef struct { uint32_t n; QiTerm v[QX_TERMS]; } QiPolynomial;
+typedef struct { char op; uint32_t value; } QiInstruction;
+typedef struct QiWord {
+    const char *name, *law, *equation;
+    unsigned width, sites, seed, history;
+    bool wrapping, periodic, previous_taps, current_drive;
+    unsigned reads;
+    const QiInstruction *source; /* postfix expression for left minus right */
+    unsigned length;
+    QiPolynomial step; /* powers occupy four bits per tap, then four for drive */
+} QiWord;
+
+typedef enum { QX_KEEP, QX_NONE, QX_POINT, QX_TOTAL, QX_ALL } QxWatch;
+typedef struct {
+    bool advance;
+    QxDrive drive;
+    QxWatch watch;
+    uint32_t site;
+} QxRequest;
+typedef struct {
+    uint64_t revision, step;
+    QxWatch watch;
+    uint32_t site, value;
+    const uint32_t *all;
+    QpPolicy policy;
+    uint64_t work, scans, restored;
+    size_t retained, transient;
+} QxFrame;
+
+typedef struct QxSession QxSession;
+/* Evaluate the resolved source equality on the complete previous row. */
+QwStatus qx_reference(const QiWord *law, const uint32_t *previous, unsigned site,
+                      QxDrive command, uint32_t *result);
+/* Keep the compiled program and kernel registry alive. The returned
+ * world and frame are borrowed until the next successful request. */
+QwStatus qx_open(const QIr *ir, const QpOptions *options, bool verify, QxSession **out);
+QwStatus qx_request(QxSession *s, const QxRequest *q, const QxFrame **out);
+const QWorld *qx_world(const QxSession *s);
+void qx_close(QxSession *s);
+#endif

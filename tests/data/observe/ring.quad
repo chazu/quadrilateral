@@ -1,0 +1,9 @@
+#Flux: #Word32 & {
+    l:#Tap & {offset:-1}
+    x:#Tap & {offset:0}
+    r:#Tap & {offset:1}
+    gain:%count
+    law: .next == .gain * .x.value * (1 + .l.value - .r.value) + .drive
+}
+flux: #Flux & {gain:8}
+run: #WordPlan & {law:"flux", sites:4096, history:11, seed:31}

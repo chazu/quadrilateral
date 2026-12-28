@@ -1,4 +1,5 @@
 #include "plan_cli.h"
+#include "quad/word.h"
 #include "observe/symbolic.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -31,17 +32,80 @@ static bool affine_request(const QiAffine *a, QxBelief *b, QxDual *check, bool q
     return true;
 }
 
+static bool number32(const char *s, uint32_t *x)
+{
+    uint32_t result=0;
+    if (!s || !*s) return false;
+    for (; *s; s++) {
+        unsigned c=*s-'0';
+        if (c>9 || result>(UINT32_MAX-c)/10) return false;
+        result=result*10+c;
+    }
+    *x=result;
+    return true;
+}
+
+typedef struct {
+    uint64_t revision, step, work, scans, restore;
+    size_t peak, scratch;
+} WordCost;
+
+static bool word_request(QxSession *s, const QiWord *l, WordCost *cost, bool quiet, unsigned n, char **args)
+{
+    QxRequest q={0};
+    if (!strcmp(args[0],"step")) {
+        if (n!=3 || !number32(args[1],&q.drive.a) || !number32(args[2],&q.drive.b)) return false;
+        q.advance=true;
+    } else if (!strcmp(args[0],"watch") && n==2) {
+        if (!strcmp(args[1],"total")) q.watch=QX_TOTAL;
+        else if (!strcmp(args[1],"none")) q.watch=QX_NONE;
+        else if (!strcmp(args[1],"all")) q.watch=QX_ALL;
+        else if (number32(args[1],&q.site)) q.watch=QX_POINT;
+        else return false;
+    } else return false;
+    const QxFrame *f;
+    QwStatus st=qx_request(s,&q,&f);
+    if (st) { fprintf(stderr,"quad: word request: %s\n",qw_status_str(st)); return false; }
+    cost->revision=f->revision;
+    cost->step=f->step;
+    cost->work+=f->work;
+    cost->scans+=f->scans;
+    if (cost->restore<f->restored) cost->restore=f->restored;
+    if (cost->peak<f->retained) cost->peak=f->retained;
+    if (cost->scratch<f->transient) cost->scratch=f->transient;
+    if (!quiet) {
+        printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s",f->revision,f->step,qp_policy_name(f->policy));
+        if (f->watch==QX_POINT) printf(" site=%u value=%u",f->site,f->value);
+        else if (f->watch==QX_TOTAL) printf(" total=%u",f->value);
+        else if (f->watch==QX_ALL) for (unsigned i=0; i<l->sites; i++) printf(" %u",f->all[i]);
+        putchar('\n');
+    }
+    return true;
+}
+
 int symbolic_trace(const QIr *ir, const PlanArgs *args)
 {
-    QxBelief belief;
+    QxSession *session=NULL;
+    WordCost cost={0};
+    QxBelief belief={0};
     QxDual check={0};
-    if (args->promotion_limit || (args->policy && strcmp(args->policy,"auto") && strcmp(args->policy,"continuous")) ||
+    if (ir->word) {
+        QpOptions opt={.seed=args->seed,.world_options=args->options,.promotion_limit=args->promotion_limit};
+        if (args->policy) {
+            unsigned i=0;
+            while (i<=QP_AUTO && strcmp(qp_policy_name(i),args->policy)) i++;
+            if (i>QP_AUTO) { fprintf(stderr,"quad: unsupported word policy\n"); return 2; }
+            opt.policy=i;
+        }
+        QwStatus st=qx_open(ir,&opt,args->verify,&session);
+        if (st) { fprintf(stderr,"quad: word plan refused: %s\n",qw_status_str(st)); return 1; }
+    } else if (args->promotion_limit || (args->policy && strcmp(args->policy,"auto") && strcmp(args->policy,"continuous")) ||
         qx_begin(ir->affine,&belief)) {
         fprintf(stderr,"quad: unsupported affine policy\n");
         return 2;
     }
     FILE *input=!strcmp(args->trace,"-") ? stdin : fopen(args->trace,"r");
-    if (!input) { perror(args->trace); return 1; }
+    if (!input) { perror(args->trace); qx_close(session); return 1; }
     char *line=NULL;
     size_t capacity=0;
     ssize_t length;
@@ -58,7 +122,9 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
         }
         if (rc) break;
         if (!n) continue;
-        if (!affine_request(ir->affine,&belief,args->verify ? &check : NULL,args->quiet,n,words)) {
+        bool ok=session ? word_request(session,ir->word,&cost,args->quiet,n,words) :
+            affine_request(ir->affine,&belief,args->verify ? &check : NULL,args->quiet,n,words);
+        if (!ok) {
             rc=1;
             break;
         }
@@ -67,7 +133,11 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
     if (input!=stdin) fclose(input);
     free(line);
     if (rc) fprintf(stderr,"quad: %s:%u: refused symbolic request\n",args->trace,number);
+    else if (session) printf("revisions=%" PRIu64 " tick=%" PRIu64 " work=%" PRIu64
+        " scans=%" PRIu64 " max_restore=%" PRIu64 " retained=%zu transient=%zu verified=%s\n",
+        cost.revision,cost.step,cost.work,cost.scans,cost.restore,cost.peak,cost.scratch,args->verify ? "yes" : "no");
     else printf("revisions=%" PRIu64 " work=%" PRIu64 " retained=%zu verified=%s\n",
                 belief.revision,belief.work,sizeof belief,args->verify ? "yes" : "no");
+    qx_close(session);
     return rc;
 }
