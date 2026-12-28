@@ -245,6 +245,15 @@ const QwCall *qw_calls(const QWorld *w, size_t *n);
 /* Makes each call of a record, in order. A call that is not a run must have the time of the world. */
 QwStatus      qw_replay(QWorld *w, const QwCall *calls, size_t n);
 
+/* Execute the complete list or keep *current unchanged. Pass a separate,
+ * fresh world from the same constructor with the same seed. The call owns
+ * that scratch world, even on failure. Success replaces and frees the old
+ * world, preserves its logs, and calls its boundary observer once on the
+ * newly published world. Reacquire borrowed pointers after success.
+ * failed receives the failing index, or n for a failure outside the list.
+ * This API requires a single writer at a settled boundary. */
+QwStatus qw_batch(QWorld **current, QWorld *scratch, const QwCall *calls, size_t n, size_t *failed);
+
 /* --- instances (ADR 0013) ---------------------------------------------------------- */
 
 /* The built-in enumeration kind "boolean": atom 0 is "false", atom 1 "true". */

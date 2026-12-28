@@ -1,6 +1,7 @@
 #include "quad/world.h"
 
 #include "group.h"
+#include "batch.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -188,6 +189,7 @@ struct QWorld {
     size_t     nauto;       /* the transitions that have a condition in effect */
 
     /* the record of the calls of the application */
+    bool       record_failed;
     bool       recording;
     int        depth;       /* inside a call of the application: a call from the world is not in the record */
     QwCall    *calls;
@@ -2999,7 +3001,10 @@ static void record(QWorld *w, QwCallKind kind, const char *target, const char *n
                    bool clear, const QwCondition *cond)
 {
     if (!w->recording || w->depth) return;
-    if (!grow((void **) &w->calls, &w->capcalls, w->ncalls + 1, sizeof *w->calls)) return;
+    if (!grow((void **) &w->calls, &w->capcalls, w->ncalls + 1, sizeof *w->calls)) {
+        w->record_failed = true;
+        return;
+    }
     QwCall *c = &w->calls[w->ncalls];
     memset(c, 0, sizeof *c);
     c->kind = kind;
@@ -3013,6 +3018,8 @@ static void record(QWorld *w, QwCallKind kind, const char *target, const char *n
         c->cond = *cond;
         c->cond.path = cond->path ? dupstr(cond->path) : NULL;
     }
+    if ((target && !c->target) || (name && !c->name) || (cond && cond->path && !c->cond.path))
+        w->record_failed = true;
     w->ncalls++;
 }
 
@@ -3603,4 +3610,92 @@ uint64_t qw_hash(const QWorld *w)
         h = fnv(fnv(h, g), w->gfresh);
     }
     return fnv(h, sum);
+}
+
+/* A batch uses private storage. A successful destructive transfer of the
+ * two history prefixes is the last operation before publication. */
+static bool isolatable(const QWorld *w)
+{
+    if (w->nopctx || w->nnctx || w->stepper) return false;
+    for (size_t i = 0; i < w->nphens; i++) {
+        const Phen *p = &w->phens[i];
+        if (p->base.k || p->start_map || p->end_map || p->ntrans) return false;
+        for (size_t j = 0; j < p->nmodels; j++) if (p->models[j].att.k) return false;
+    }
+    return true;
+}
+
+QwStatus qw_stage_world(QWorld *w, QWorld *b)
+{
+    if (w->depth || b->depth || b->on_boundary || b->nlog || b->ncalls ||
+        !isolatable(w) || !isolatable(b))
+        return fail(w, QW_EKERNEL, "the batch requires an isolated, snapshot-capable world");
+    if (w->seed != b->seed || w->tick != b->tick || structure_hash(w) != structure_hash(b) ||
+        !qn_same_layout(w->net, b->net, 0))
+        return fail(w, QW_ESNAPSHOT, "the batch requires the same world, seed and laws");
+    for (size_t i = 0; i < w->ncells; i++) {
+        const CellInfo *p = &w->cells[i], *q = &b->cells[i];
+        if (p->init.lo != q->init.lo || p->init.hi != q->init.hi || p->kind != q->kind ||
+            p->model != q->model || p->owner != q->owner) return QW_ESNAPSHOT;
+    }
+    void *bytes = NULL;
+    size_t size;
+    QwStatus st = qw_snapshot(w, &bytes, &size);
+    if (st) return st;
+    st = qw_restore(b, bytes, size);
+    free(bytes);
+    if (st) return fail(w, st, "cannot restore private world: %s", qw_error(b));
+    if (qw_hash(w) != qw_hash(b)) return fail(w, QW_ESNAPSHOT, "private world differs after restore");
+    b->logging = w->logging;
+    b->recording = w->recording;
+    return QW_OK;
+}
+
+QwStatus qw_publish_world(QWorld **current, QWorld *b)
+{
+    QWorld *w = *current;
+    if (b->record_failed || b->nlog > SIZE_MAX - w->nlog || b->ncalls > SIZE_MAX - w->ncalls ||
+        !grow((void **)&b->log_entries, &b->caplog, w->nlog + b->nlog, sizeof *b->log_entries) ||
+        !grow((void **)&b->calls, &b->capcalls, w->ncalls + b->ncalls, sizeof *b->calls))
+        return fail(w, QW_ENOMEM, "no memory for the batch history");
+    if (w->nlog) {
+        memmove(b->log_entries + w->nlog, b->log_entries, b->nlog * sizeof *b->log_entries);
+        memcpy(b->log_entries, w->log_entries, w->nlog * sizeof *b->log_entries);
+        b->nlog += w->nlog;
+    }
+    if (w->ncalls) {
+        memmove(b->calls + w->ncalls, b->calls, b->ncalls * sizeof *b->calls);
+        memcpy(b->calls, w->calls, w->ncalls * sizeof *b->calls);
+        b->ncalls += w->ncalls;
+        w->ncalls = 0; /* the new world owns the strings */
+    }
+    b->on_boundary = w->on_boundary;
+    b->on_ctx = w->on_ctx;
+    *current = b;
+    qw_free(w);
+    if (b->on_boundary) b->on_boundary(b, b->on_ctx);
+    return QW_OK;
+}
+
+QwStatus qw_batch(QWorld **current, QWorld *b, const QwCall *calls, size_t n, size_t *failed)
+{
+    if (failed) *failed = n;
+    if (!current || !*current || !b || b == *current) return QW_ENAME;
+    QWorld *w = *current;
+    QwStatus st = n && !calls ? QW_ENAME : qw_stage_world(w, b);
+    for (size_t i = 0; !st && i < n; i++) {
+        const QwCall *c = &calls[i];
+        bool named = c->kind == QW_CALL_SWITCH || c->kind == QW_CALL_CONDITION || c->kind == QW_CALL_TYPE_CONDITION;
+        if ((unsigned)c->kind > QW_CALL_TYPE_CONDITION || (c->kind != QW_CALL_RUN && !c->target) ||
+            (named && !c->name) || (named && c->kind != QW_CALL_SWITCH && !c->clear && !c->cond.path))
+            st = QW_ENAME;
+        else st = qw_replay(b, c, 1);
+        if (st) {
+            if (failed) *failed = i;
+            fail(w, st, "batch call %zu failed: %s", i, qw_error(b));
+        }
+    }
+    if (!st && n) st = qw_publish_world(current, b);
+    if (st || !n) qw_free(b);
+    return st;
 }

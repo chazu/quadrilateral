@@ -1,4 +1,5 @@
 #include "quad/network.h"
+#include "batch.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -1378,4 +1379,32 @@ QnStatus qn_begin_epoch(QNet *net)
         if (net->pmark[p]) enqueue(net, (uint32_t) p);
     net->part = true;
     return QN_OK;
+}
+
+/* A snapshot checks cell paths. A batch also checks the actual network
+ * wiring and refuses unregistered callbacks before private propagation. */
+bool qn_same_layout(const QNet *a, const QNet *b, size_t callbacks)
+{
+    if (a->ncells != b->ncells || a->nprops != b->nprops || a->nccells != b->nccells ||
+        a->ntables != b->ntables || a->budget != b->budget || a->propagating || b->propagating) return false;
+    for (size_t i = 0; i < a->ncells; i++) {
+        const Cell *x = &a->cells[i], *y = &b->cells[i];
+        if (x->domain != y->domain || x->has_staged || y->has_staged ||
+            x->type.kind != y->type.kind || x->type.scale != y->type.scale ||
+            !qdim_eq(&x->type.dim, &y->type.dim)) return false;
+    }
+    for (size_t i = 0; i < a->nprops; i++) {
+        const Prop *x = &a->props[i], *y = &b->props[i];
+        if (x->kind != y->kind || x->group != y->group || x->fn != y->fn ||
+            memcmp(x->c, y->c, sizeof x->c) || x->tin != y->tin || x->tout != y->tout ||
+            x->first != y->first || x->n != y->n || x->arith != y->arith ||
+            x->atoms != y->atoms || x->strict != y->strict || x->flt != y->flt ||
+            x->range.lo != y->range.lo || x->range.hi != y->range.hi) return false;
+        if (x->kind == P_CUSTOM || x->kind == P_TABLE) {
+            if (!callbacks) return false;
+            callbacks--;
+        }
+    }
+    return !callbacks && (!a->nccells || !memcmp(a->ccells, b->ccells, a->nccells * sizeof *a->ccells)) &&
+           (!a->ntables || !memcmp(a->tables, b->tables, a->ntables * sizeof *a->tables));
 }

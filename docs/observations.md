@@ -1,0 +1,30 @@
+# Observations in Quadrilateral
+
+Use the production compiler, library and executable. Build with `make all`. Run `make production-test` for the C and CLI tests.
+
+## A Boolean observation
+
+```quad
+#Flag: #Phenomenon & { active:bool, inverse:bool, law: .inverse == !.active }
+flag: #Flag
+signal: #Observe & {path:"flag.active"}
+opposite: #Observe & {path:"flag.inverse"}
+```
+
+```sh
+p=tests/data/observe/basic.quad
+build/quad check "$p"
+build/quad ir "$p"
+build/quad run "$p" --observe signal --until 2s --every 1s \
+    --set flag.active=true@1s --set flag.active=false@2s
+```
+
+The output gives unknown, true and false. The compiler resolves an inherited path once. An observation has a stable name. Use `qo_find` to get its index and `qo_read` to read the settled world. The observation does not change the world hash. Without a selection, the executable prints declared observations. Programs without observations retain the original cell display. Use `--show` to request cells explicitly.
+
+## Atomic application calls
+
+Existing world calls publish at boundaries. A failed settlement can leave an updated base and clock. Use `qw_batch` when a group of calls must publish together. Call it at a settled boundary with a pointer to the current world and a fresh private world from the same constructor.
+
+The host checks the layout and seed before restoring into the private world. It executes the supplied `QwCall` records in order. A command other than a run must name the current valid time. An error discards the private world. The current world keeps its time, bases, logs and callback count. The return status and failed index identify the failure.
+
+On success the host joins both histories and replaces the world pointer. It calls the existing boundary observer once for the complete nonempty batch. Reacquire pointers into the world. The caller owns the new world. The host consumes the private world even on failure. The API assumes one writer and no concurrent readers. It provides in-process isolation and cannot undo external effects.
