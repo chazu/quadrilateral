@@ -1,37 +1,35 @@
 #include "plan.h"
 
+static const char profile[] =
+#include "plan_schema.h"
+;
+
 /* Profile types are ordinary declarations. Keep the program source in
  * diagnostics and accept no implicit truncation of paths or files. */
 static Front *load(const char *file)
 {
-    const char *names[]={"proto/plan/schema.quad",file};
     enum { LIMIT=1<<20 };
-    char *src[]={NULL,NULL};
-    Front *f=NULL;
-    for (unsigned i=0;i<2;i++) {
-        FILE *input=fopen(names[i],"rb");
-        if (!input) { perror(names[i]); goto done; }
-        src[i]=malloc(LIMIT+1);
-        CHECK(src[i]);
-        size_t n=fread(src[i],1,LIMIT+1,input);
-        bool ok=n<=LIMIT && !ferror(input) && !memchr(src[i],0,n);
-        fclose(input);
-        if (!ok) {
-            fprintf(stderr,"%s: expected text at most %u bytes\n",names[i],LIMIT);
-            goto done;
-        }
-        src[i][n]=0;
+    FILE *input=fopen(file,"rb");
+    if (!input) { perror(file); return NULL; }
+    char *src=malloc(LIMIT+1);
+    CHECK(src);
+    size_t n=fread(src,1,LIMIT+1,input);
+    bool ok=n<=LIMIT && !ferror(input) && !memchr(src,0,n);
+    fclose(input);
+    if (!ok) {
+        fprintf(stderr,"%s: expected text at most %u bytes\n",file,LIMIT);
+        free(src);
+        return NULL;
     }
-    f=qf_new();
-    const char *text[]={src[0],src[1]};
+    src[n]=0;
+    Front *f=qf_new();
+    const char *names[]={"proto/plan/schema.quad",file},*text[]={profile,src};
     if (!qf_load(f,names,text,2)) {
         diagnostics(f);
         qf_free(f);
         f=NULL;
     }
-done:
-    free(src[0]);
-    free(src[1]);
+    free(src);
     return f;
 }
 

@@ -153,9 +153,17 @@ $(INTERFACE_BENCH): $(BUILD)/interfaces
 
 # Source-driven observation planner. The production CLI is independent.
 PLANNER := $(wildcard proto/plan/*.c) proto/interfaces/projection.c proto/observations/source.c
-PLAN_HEADERS := $(wildcard proto/plan/*.h) proto/interfaces/projection.h proto/interfaces/lab.h proto/observations/check.h
+PLAN_HEADERS := $(wildcard proto/plan/*.h) proto/interfaces/projection.h proto/interfaces/lab.h proto/observations/check.h \
+                $(BUILD)/plan_schema.h
+
+# Carry the role declarations with the executable. An input program
+# can live anywhere and cannot replace the planner's schema by accident.
+$(BUILD)/plan_schema.h: proto/plan/schema.quad
+	@mkdir -p $(dir $@)
+	@sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $< > $@.tmp && mv $@.tmp $@
+
 $(BUILD)/quad-plan: $(PLANNER) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -I$(BUILD) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan
 plan: $(BUILD)/quad-plan
@@ -163,7 +171,7 @@ plan: $(BUILD)/quad-plan
 PLAN_CORE := $(filter-out proto/plan/main.c,$(PLANNER))
 PLAN_TESTS := $(wildcard proto/plan/tests/*.c)
 $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -I$(BUILD) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan-test
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
@@ -173,3 +181,10 @@ plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 .PHONY: plan-bench
 plan-bench: $(BUILD)/quad-plan
 	sh proto/plan/bench.sh ./$(BUILD)/quad-plan
+
+.PHONY: plan-demo
+plan-demo: $(BUILD)/quad-plan
+	./$(BUILD)/quad-plan explain proto/plan/examples/shift.quad
+	./$(BUILD)/quad-plan witness proto/plan/examples/shift.quad
+	./$(BUILD)/quad-plan run proto/plan/examples/shift.quad proto/plan/examples/switch.trace --decisions --verify
+	./$(BUILD)/quad-plan run proto/plan/examples/correlation.quad proto/plan/examples/narrow.trace --verify

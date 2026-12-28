@@ -1,5 +1,7 @@
 # Observation-driven execution
 
+Run `make plan-demo` at the repository root. It builds `build/quad-plan`, explains a program and checks both switching and changing correlations.
+
 Build one evaluator from a Quad relation and a set of requested Boolean fields. The unit of work is one replica of the same law. Each replica receives a command and, optionally, a reading supplied by an external producer. The reader asks for any subset of replicas at each settled boundary.
 
 ## Acceptance plan
@@ -22,7 +24,7 @@ build/quad-plan witness proto/plan/examples/shift.quad
 make plan-test
 ```
 
-The tool loads [the role declarations](schema.quad) and the supplied program through the existing Quad front end. Laws can use Boolean equality, negation, AND, OR and Boolean set tests. The [port example](examples/ports.quad) connects two phenomena. Use ordinary author-defined instance names. Within each role, names sort lexically, low bit first.
+The executable embeds [the role declarations](schema.quad). It loads them and the supplied program through the existing Quad front end. After building, run it from any directory. Laws can use Boolean equality, negation, AND, OR and Boolean set tests. The [port example](examples/ports.quad) connects two phenomena. Use ordinary author-defined instance names. Within each role, names sort lexically, low bit first.
 
 | Declaration | Contract |
 |---|---|
@@ -92,7 +94,7 @@ A command is a decimal number. Bit i specifies the i-th command in `explain`. La
 
 A frame header gives the tick, evaluation method, decision reason, lookup count, lanes reconstructed, retained payload and changed lanes. Apply `-` and `+` rows together to the previous view. Multiple rows for one lane are joint alternatives. One remaining row identifies the actual requested tuple. Removing all rows drops a lane. An empty difference does not mean the world stood still. This is a single local session with no network transport.
 
-`--quiet` prints only a summary. `--verify` grounds the original IR with the actual propagator network for up to 20 free Boolean cells. It checks the complete projected table. It then advances every lane's uncompressed belief from the beginning and checks every revision, tuple and signed change. This reference shares parsing and role binding. It does not use the optimized projection, minimized classes, planner, replay or dirty set.
+`--decisions` prints the strategy, retained history depth and counters without the tuple rows. `--quiet` prints only a summary. `--verify` grounds the original IR with the actual propagator network for up to 20 free Boolean cells. It checks the complete projected table. It then advances every lane's uncompressed belief from the beginning and checks every revision, tuple and signed change. This reference shares parsing and role binding. It does not use the optimized projection, minimized classes, planner, replay or dirty set.
 
 ## Choosing the work
 

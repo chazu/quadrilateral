@@ -229,7 +229,7 @@ static Row *find_row(Engine *e,unsigned lane)
 
 /* Price sparse work using the candidate frontier and the exception
  * counts in the next replay window. These estimates are not timings. */
-static Policy select_step(Engine *e,const Request *in,bool store,const char **reason)
+static Policy select_step(Engine *e,const Request *in,bool store,bool broad,const char **reason)
 {
     const Proof *p=e->proof;
     if (e->mode!=AUTO) { *reason="forced"; return e->mode; }
@@ -241,7 +241,7 @@ static Policy select_step(Engine *e,const Request *in,bool store,const char **re
     *reason=live==INCREMENTAL ? "small-frontier":"bulk";
     if (!store || p->blocked) {
         e->credit=0;
-        if (!store) *reason="log-budget";
+        if (!store && !broad) *reason="log-budget";
         return live;
     }
     unsigned depth=p->window[e->fields];
@@ -317,16 +317,18 @@ static void watch(Engine *e,const Request *in)
 static void advance(Engine *e,const Request *in,bool sparse)
 {
     const Proof *p=e->proof;
+    uint64_t *frontier=e->again;
     sparse=sparse && e->previous==p->symbol[in->base];
+    CHECK(!sparse || frontier);
     if (sparse) for (unsigned i=0;i<in->count;i++) {
         unsigned lane=in->patch[i].lane;
-        e->again[lane/64]|=bit(lane%64);
+        frontier[lane/64]|=bit(lane%64);
     }
     unsigned j=0;
     e->active=0;
     for (unsigned w=0;w<e->words;w++) {
         unsigned left=e->n-64*w;
-        uint64_t pending=sparse ? e->again[w]:left>=64 ? UINT64_MAX:bit(left)-1;
+        uint64_t pending=sparse ? frontier[w]:left>=64 ? UINT64_MAX:bit(left)-1;
         uint64_t again=0;
         while (pending) {
             unsigned lane=64*w+take_bit(&pending);
@@ -336,7 +338,7 @@ static void advance(Engine *e,const Request *in,bool sparse)
             CHECK(next);
             e->state[lane]=next;
             e->frame.transitions++;
-            if (e->again && (next!=old || p->symbol[a]!=p->symbol[in->base])) {
+            if (frontier && (next!=old || p->symbol[a]!=p->symbol[in->base])) {
                 again|=bit(lane%64);
                 e->active++;
             }
@@ -345,7 +347,7 @@ static void advance(Engine *e,const Request *in,bool sparse)
                 if (row) refresh(e,row);
             }
         }
-        if (e->again) e->again[w]=again;
+        if (frontier) frontier[w]=again;
     }
     CHECK(j==in->count);
     e->previous=p->symbol[in->base];
@@ -370,15 +372,15 @@ static void step(Engine *e,const Request *in)
 {
     unsigned depth=e->proof->window[e->fields];
     bool broad=e->mode==AUTO && e->state && e->length && depth && (depth+1)*e->demand>=e->n;
-    bool store=broad || fits_log(e,in);
-    if (!store || broad) {
+    bool store=!broad && fits_log(e,in);
+    if (!store) {
         if (!e->state) recover_all(e);
         if (e->used) forget_log(e);
     }
-    Policy mode=select_step(e,in,store,&e->frame.reason);
+    Policy mode=select_step(e,in,store,broad,&e->frame.reason);
     e->frame.policy=mode;
     e->frame.tick++;
-    if (store && !broad) remember(e,in);
+    if (store) remember(e,in);
     if (mode==DEFERRED) discard(e);
     else if (e->state) {
         advance(e,in,mode==INCREMENTAL);
@@ -489,6 +491,8 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
     } else if (in->fields) fields(e,in->fields);
     else watch(e,in);
     e->frame.changes=e->delta;
+    e->frame.demand=e->demand;
+    e->frame.history=e->used;
     *out=e->frame;
     return true;
 }

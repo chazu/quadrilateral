@@ -16,7 +16,7 @@ typedef struct {
     uint64_t tick, revision, transitions, restored, validations, guard_work;
     Policy policy;
     const char *reason;
-    unsigned count, previous_fields, fields;
+    unsigned count, previous_fields, fields, demand, history;
     const Delta *changes;
 } Frame;
 

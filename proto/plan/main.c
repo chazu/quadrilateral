@@ -5,7 +5,7 @@
 static int usage(FILE *out)
 {
     fprintf(out,"usage: quad-plan explain PROGRAM.quad\n       quad-plan witness PROGRAM.quad\n"
-                "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
+                "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet|--decisions]\n"
                 "                     [--policy auto|continuous|incremental|deferred]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
@@ -102,13 +102,14 @@ static void tuples(const Model *m,unsigned fields,unsigned lane,char sign,uint64
     }
 }
 
-static void print_frame(const Model *m,const Frame *f,size_t bytes)
+static void print_frame(const Model *m,const Frame *f,size_t bytes,bool decisions)
 {
     printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s reason=%s transitions=%" PRIu64
            " reconstructed=%" PRIu64 " checks=%" PRIu64 " guard_work=%" PRIu64
-           " bytes=%zu changed=%u\n",f->revision,f->tick,
+           " bytes=%zu watching=%u history=%u changed=%u\n",f->revision,f->tick,
            policy_name[f->policy],f->reason,f->transitions,f->restored,
-           f->validations,f->guard_work,bytes,f->count);
+           f->validations,f->guard_work,bytes,f->demand,f->history,f->count);
+    if (decisions) return;
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
         tuples(m,f->previous_fields,d->lane,'-',d->remove);
@@ -158,7 +159,7 @@ static bool compare(const Model *m,const Proof *p,FILE *file)
     return ok;
 }
 
-static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify,bool quiet)
+static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify,bool quiet,bool decisions)
 {
     Engine *e=start_engine(m,p,mode);
     if (!e) { fprintf(stderr,"deferred refused: %s\n",p->blocked); return false; }
@@ -179,7 +180,7 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
             break;
         }
         if (oracle) compare_reference(oracle,&action.request,e,&frame);
-        if (!quiet) print_frame(m,&frame,retained(e));
+        if (!quiet) print_frame(m,&frame,retained(e),decisions);
         if (action.request.step) steps[frame.policy]++;
         transitions+=frame.transitions;
         validation+=frame.validations+frame.guard_work;
@@ -204,13 +205,16 @@ int main(int argc,char **argv)
     if (argc==2 && !strcmp(argv[1],"--help")) return usage(stdout);
     if (argc<3) return usage(stderr);
     bool show=!strcmp(argv[1],"explain"),bench=!strcmp(argv[1],"bench"),verify=false,quiet=false;
-    bool counter=!strcmp(argv[1],"witness");
-    if (show || counter ? argc!=3:!bench && strcmp(argv[1],"run")) return usage(stderr);
+    bool counter=!strcmp(argv[1],"witness"),decisions=false;
+    if (show || counter) {
+        if (argc!=3) return usage(stderr);
+    } else if (!bench && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
     for (int i=3;i<argc;i++) {
         if (!bench && !strcmp(argv[i],"--verify")) verify=true;
-        else if (!bench && !strcmp(argv[i],"--quiet")) quiet=true;
+        else if (!bench && !decisions && !strcmp(argv[i],"--quiet")) quiet=true;
+        else if (!bench && !quiet && !strcmp(argv[i],"--decisions")) decisions=true;
         else if (!bench && !strcmp(argv[i],"--policy") && i+1<argc) {
             i++;
             mode=0;
@@ -226,11 +230,12 @@ int main(int argc,char **argv)
     if (ok && show) explain(&m,&p,stdout);
     else if (ok && counter) witness(&m,&p,stdout);
     else if (ok) {
-        FILE *file=trace && strcmp(trace,"-") ? fopen(trace,"rb"):stdin;
+        bool opened=trace && strcmp(trace,"-");
+        FILE *file=opened ? fopen(trace,"rb"):stdin;
         if (!file) { perror(trace); ok=false; }
         else {
-            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet);
-            if (file!=stdin) fclose(file);
+            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet,decisions);
+            if (opened) fclose(file);
         }
     }
     free_model(&m);

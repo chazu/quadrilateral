@@ -160,7 +160,10 @@ static unsigned depth(Proof *p,Edge *path,unsigned *last)
     bool infinite=tail!=p->classes*(p->classes-1)/2;
     if (infinite) for (unsigned i=1;i<size;i++)
         if (degree[i]) distinguish(p,i,UNBOUNDED);
-    if (path && !infinite) *last=queue[tail-1];
+    if (path && !infinite) {
+        CHECK(tail && last);
+        *last=queue[tail-1];
+    }
     if (path && infinite) {
         /* Follow only residual predecessors. After size steps the
          * cursor must lie on a cycle. */

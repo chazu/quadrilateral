@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
-exe=$1
+case "$1" in
+    /*) exe=$1 ;;
+    *) exe=$PWD/$1 ;;
+esac
 examples=proto/plan/examples
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -125,3 +128,12 @@ sed -e 's/u: bool, v: bool, w: bool/noise: bool, u: bool, v: bool, w: bool/' \
     -e 's/\.l == \.w/.l == (.w || (.v \&\& .noise))/' "$wide" >"$scratch/overflow.quad"
 refuse 'more than 255 reachable sets' explain "$scratch/overflow.quad"
 echo 'Planner: minimality witnesses, six-bit limits and state budget passed'
+
+cp "$examples/shift.quad" "$scratch/program.quad"
+cp "$examples/switch.trace" "$scratch/run.trace"
+(cd "$scratch" && "$exe" run program.quad run.trace --decisions --verify >out)
+grep -q 'policy=continuous' "$scratch/out"
+grep -q 'policy=incremental' "$scratch/out"
+grep -q 'policy=deferred' "$scratch/out"
+if grep -q ' lane=' "$scratch/out"; then exit 1; fi
+echo 'Planner: independent working directory and decision trace passed'
