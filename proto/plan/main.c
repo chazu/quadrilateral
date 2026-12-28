@@ -5,6 +5,7 @@
 #include "fidelity.h"
 #include "authority.h"
 #include "parallel.h"
+#include "scale.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
@@ -14,6 +15,7 @@ static int usage(FILE *out)
                 "                     [--policy auto|continuous|incremental|deferred|composed] [--workers N]\n"
                 "       quad-plan commit PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
+                "       quad-plan scale PROGRAM.quad [TRACE|-] [--workers N] [--budget-us N] [--budget-bytes N]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
                 "       fields NAME ... | fields *\n"
                 "       step INPUT [LANE=INPUT ...]\n"
@@ -154,8 +156,9 @@ static int read_action(FILE *file,const Model *m,char **line,size_t *capacity,Ac
     return 0;
 }
 
-static bool compare(const Model *m,const Proof *p,FILE *file)
+static bool compare(const Model *m,const Proof *p,FILE *file,Scale *config)
 {
+    uint64_t begin=monotonic_ns();
     Action *trace=NULL, action={0};
     size_t count=0, room=0, cap=0;
     char *line=NULL;
@@ -168,7 +171,8 @@ static bool compare(const Model *m,const Proof *p,FILE *file)
         }
         trace[count++]=action;
     }
-    bool ok=status==0 && benchmark(m,p,trace,count);
+    if (config) config->parse_ns=monotonic_ns()-begin;
+    bool ok=status==0 && (config ? scale(m,p,trace,count,config):benchmark(m,p,trace,count));
     for (size_t i=0;i<count;i++) free(trace[i].request.patch);
     free(trace);
     free(line);
@@ -236,20 +240,26 @@ int main(int argc,char **argv)
 {
     if (argc==2 && !strcmp(argv[1],"--help")) return usage(stdout);
     if (argc<3) return usage(stderr);
-    bool show=!strcmp(argv[1],"explain"),bench=!strcmp(argv[1],"bench"),verify=false,quiet=false;
+    bool scaling=!strcmp(argv[1],"scale");
+    bool show=!strcmp(argv[1],"explain"),bench=scaling || !strcmp(argv[1],"bench"),verify=false,quiet=false;
+    Scale config={0};
     bool counter=!strcmp(argv[1],"witness"),decisions=false,commit=!strcmp(argv[1],"commit");
     if (show || counter) {
         if (argc!=3) return usage(stderr);
     } else if (!bench && !commit && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
-    unsigned workers=1;
+    unsigned workers=scaling ? 4:1;
     for (int i=3;i<argc;i++) {
         if (!bench && !strcmp(argv[i],"--verify")) verify=true;
         else if (!bench && !decisions && !strcmp(argv[i],"--quiet")) quiet=true;
         else if (!bench && !commit && !quiet && !strcmp(argv[i],"--decisions")) decisions=true;
-        else if (!bench && !commit && !strcmp(argv[i],"--workers") && i+1<argc) {
+        else if ((!bench || scaling) && !commit && !strcmp(argv[i],"--workers") && i+1<argc) {
             if (!natural(argv[++i],MAX_WORKERS,&workers) || !workers) return usage(stderr);
+        } else if (scaling && !strcmp(argv[i],"--budget-us") && i+1<argc) {
+            if (!natural(argv[++i],UINT32_MAX,&config.budget_us)) return usage(stderr);
+        } else if (scaling && !strcmp(argv[i],"--budget-bytes") && i+1<argc) {
+            if (!natural(argv[++i],UINT32_MAX,&config.budget_bytes)) return usage(stderr);
         } else if (!bench && !commit && !strcmp(argv[i],"--policy") && i+1<argc) {
             i++;
             mode=0;
@@ -260,6 +270,8 @@ int main(int argc,char **argv)
     }
     Model m;
     Proof p;
+    config.workers=workers;
+    uint64_t begin=monotonic_ns();
     Front *front=open_program(argv[2]);
     if (!front) return 1;
     int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet,workers);
@@ -286,6 +298,7 @@ int main(int argc,char **argv)
         return !ok;
     }
     bool ok=analyze(&m,&p);
+    config.compile_ns=monotonic_ns()-begin;
     if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); explain_fidelity(&m,stdout); }
     else if (ok && counter) witness(&m,&p,stdout);
     else if (ok) {
@@ -293,7 +306,7 @@ int main(int argc,char **argv)
         FILE *file=opened ? fopen(trace,"rb"):stdin;
         if (!file) { perror(trace); ok=false; }
         else {
-            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet,decisions,workers);
+            ok=bench ? compare(&m,&p,file,scaling ? &config:NULL):run(&m,&p,file,mode,verify,quiet,decisions,workers);
             if (opened) fclose(file);
         }
     }

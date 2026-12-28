@@ -144,6 +144,8 @@ void stop_engine(Engine *e)
     free(e);
 }
 
+unsigned engine_lanes(const Engine *e) { return e->n; }
+
 /* State payload excludes the immutable program, incoming request,
  * demanded view and delivery buffer shared by all methods. */
 size_t retained(const Engine *e)

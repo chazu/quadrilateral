@@ -184,6 +184,7 @@ plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/tests/fidelity.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/authority.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/parallel.sh ./$(BUILD)/quad-plan
+	sh proto/plan/tests/scale.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
 
 .PHONY: plan-bench
@@ -200,3 +201,7 @@ plan-demo: $(BUILD)/quad-plan
 .PHONY: components-bench
 components-bench: $(BUILD)/quad-plan
 	sh proto/plan/tests/components-bench.sh ./$(BUILD)/quad-plan
+
+.PHONY: scale-bench
+scale-bench: $(BUILD)/quad-plan
+	sh proto/plan/scale-bench.sh ./$(BUILD)/quad-plan

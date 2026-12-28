@@ -204,7 +204,12 @@ bool team_execute(Team *t,const Request *in,Frame *out,char *why,size_t length)
 
 /* Compare the complete streams, including order. A digest alone
  * cannot establish equivalence or detect two compensating errors. */
-void compare_team(const Team *t,const Frame *f,const Engine *serial,const Frame *ref,const Reference *oracle)
+static void check_all_lanes(const Engine *e,const Reference *r,unsigned offset)
+{
+    for (unsigned j=0;j<engine_lanes(e);j++) check_representation(e,j,reference_state(r,offset+j));
+}
+
+static void compare_frames(const Frame *f,const Frame *ref)
 {
     CHECK(f->tick==ref->tick && f->revision==ref->revision && f->count==ref->count);
     CHECK(f->fields==ref->fields && f->previous_fields==ref->previous_fields && f->demand==ref->demand);
@@ -217,16 +222,28 @@ void compare_team(const Team *t,const Frame *f,const Engine *serial,const Frame 
         RuleChange a=f->relations[i],b=ref->relations[i];
         CHECK(a.name==b.name && a.arc==b.arc && a.change==b.change);
     }
+}
+
+void compare_serial(const Engine *e,const Frame *f,const Engine *serial,const Frame *ref,const Reference *oracle)
+{
+    compare_frames(f,ref);
+    unsigned n,k;
+    const Row *rows=current_view(serial,&n),*other=current_view(e,&k);
+    CHECK(n==k);
+    for (unsigned j=0;j<k;j++) CHECK(rows[j].lane==other[j].lane && rows[j].tuples==other[j].tuples);
+    if (f->representation) check_all_lanes(e,oracle,0);
+}
+
+void compare_team(const Team *t,const Frame *f,const Engine *serial,const Frame *ref,const Reference *oracle)
+{
+    compare_frames(f,ref);
     unsigned n,pos=0;
     const Row *rows=current_view(serial,&n);
     for (unsigned i=0;i<t->count;i++) {
         const Worker *w=&t->worker[i];
         unsigned k;
         const Row *part=current_view(w->engine,&k);
-        if (t->results[i].representation) {
-            for (unsigned j=0;j<w->model.lanes;j++)
-                check_representation(w->engine,j,reference_state(oracle,w->offset+j));
-        }
+        if (t->results[i].representation) check_all_lanes(w->engine,oracle,w->offset);
         for (unsigned j=0;j<k;j++,pos++) {
             CHECK(pos<n && part[j].lane+w->offset==rows[pos].lane);
             CHECK(part[j].tuples==rows[pos].tuples);

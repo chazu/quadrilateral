@@ -168,3 +168,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Authoritative execution](AUTHORITY.md) uses `commit` to choose a causal successor, isolate a batch and publish signed corrections.
 
 [Parallel evaluation](PARALLEL.md) partitions independent lanes with `--workers N`. Global rules run after the barrier.
+
+[Scaling measurements](SCALE.md) compare the verified methods, worker counts, latency and memory budgets. Run `make scale-bench`.

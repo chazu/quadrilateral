@@ -38,6 +38,7 @@ void check_representation(const Engine *e,unsigned lane,uint64_t actual);
  * The parallel coordinator validates every partition before any advance. */
 bool prepare(const Engine *e,const Request *in,Frame *f,char *why,size_t length);
 void accept_request(Engine *e,const Request *in,Frame *f);
+unsigned engine_lanes(const Engine *e);
 size_t retained(const Engine *e);
 size_t allocated(const Engine *e);
 const Row *current_view(const Engine *e,unsigned *count);
