@@ -1,0 +1,37 @@
+// Three linked phenomena. The receiver sees only the agreement of the
+// two source bits. Its output also uses an external driving bit.
+#Wire: #Port & { flag: bool }
+#Source: #Phenomenon & {
+    a: bool, b: bool, nextA: bool, nextB: bool, left: bool, right: bool
+    same: bool, output: #Wire & {flag: .same}
+    laws: [.same == ((.a && .b) || (!.a && !.b)), .nextA == .left, .nextB == .right]
+}
+#Latch: #Phenomenon & {
+    input: #Wire, value: bool, kept: bool
+    law: .kept == (.value || .input.flag)
+}
+#Receiver: #Phenomenon & {
+    input: #Wire, drive: bool, now: bool, after: bool
+    law: .after == (.input.flag && .drive)
+}
+source: #Source
+latch: #Latch & {input: source.output}
+receiver: #Receiver & {input: source.output}
+group: #Population & {lanes: 131, history: 2}
+a: #Register & {before:"source.a",after:"source.nextA",initial:false}
+b: #Register & {before:"source.b",after:"source.nextB",initial:false}
+c: #Register & {before:"latch.value",after:"latch.kept",initial:false}
+d: #Register & {before:"receiver.now",after:"receiver.after",initial:true}
+drive: #Command & {path:"receiver.drive"}
+left: #Command & {path:"source.left"}
+right: #Command & {path:"source.right"}
+current: #Observe & {path:"receiver.now"}
+latched: #Observe & {path:"latch.value"}
+fine: #Representation & {keep:"*",cost:4}
+compact: #Representation & {keep:"a b c",cost:3}
+hidden: #Representation & {keep:"c",cost:1}
+ab: #Fact & {field:"current",row:{source:"a",target:"b"}}
+bc: #Fact & {field:"latched",row:{source:"b",target:"c"}}
+paths: #Rule & {body:#Follow,timing:"once",support:"count"}
+reach: #Rule & {body:#Follow,timing:"closure",support:"presence"}
+previous: #Pipe & {from:"reach",body:#Follow,timing:"next",support:"presence"}

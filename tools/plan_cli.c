@@ -209,7 +209,7 @@ static QwStatus correct(Run *run, const QpFrame **out)
 static bool verify_view(const Run *run, const QpFrame *f)
 {
     const QpFrame *ref=run->expected;
-    if (!ref || ref->lineage!=f->lineage || ref->restart!=f->restart || ref->count!=f->count || ref->revision!=f->revision || ref->time!=f->time ||
+    if (!ref || ref->lineage!=f->lineage || ref->restart!=f->restart || ref->count!=f->count || ref->revision!=f->revision || ref->time!=f->time || ref->step!=f->step || ref->relations.step!=f->relations.step ||
         ref->fields!=f->fields || ref->corrections!=f->corrections || qp_apply(run->replica,f)) return false;
     for (uint32_t i=0; i<f->count; i++) {
         QpDelta x=ref->changes[i],y=f->changes[i];
@@ -232,9 +232,11 @@ static bool verify_view(const Run *run, const QpFrame *f)
         if (j<n && rows[j].lane==i) expected=rows[j++].tuples;
         if (expected!=qp_tuples(run->replica,i)) return false;
     }
-    if (qp_active(run->m)) for (uint32_t i=0; i<run->ir->relation->lanes; i++) {
+    for (uint32_t i=0; i<run->ir->relation->lanes; i++) {
         uint64_t x,y;
-        if (qp_state(run->control,i,&x) || qp_state(run->m,i,&y) || x!=y) return false;
+        QwStatus st=qp_state(run->m,i,&y);
+        if (st==QW_EINAPPLICABLE && !qp_active(run->m)) continue;
+        if (st || qp_state(run->control,i,&x) || x!=y) return false;
     }
     return j==n;
 }
@@ -328,7 +330,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
         else if (!strcmp(op,"step")) st=take_step(&run,&f);
         else if (!strcmp(op,"correct")) st=correct(&run,&f);
         if (st) {
-            if (attempt && st==QW_ECONTRADICTION) {
+            if (attempt && (st==QW_ECONTRADICTION || (!strcmp(op,"switch") && st==QW_EINAPPLICABLE))) {
                 if (!opt->quiet) printf("refused line=%zu revision=%" PRIu64 "\n",lineno,run.revision);
                 continue;
             }

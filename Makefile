@@ -47,6 +47,7 @@ production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
 	sh tests/workers.sh ./$(BUILD)/quad
+	sh tests/combined.sh ./$(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 
 test: production-test research

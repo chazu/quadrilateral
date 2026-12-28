@@ -491,3 +491,16 @@ These are `wait_ns`, `rules_ns` and `delivery_ns`. The last excludes formatting 
 One local run of 256 steps gave the same 1,980 signed contributions with two, three and four workers.
 Four workers averaged 9.57 µs of waiting, 0.45 µs of global evaluation and 0.16 µs of ordered delta construction per step.
 Small requests can cost less than the wait. The serial control recomputes base support from the complete view.
+
+### Combined acceptance case
+
+Run `sh tests/combined.sh build/quad`. The [131-lane program](../tests/data/observe/combined.quad) connects three phenomena through typed ports.
+It adds a compact representation, an invalid projection, a counted join, a closure and a delayed pipe.
+The compiler rejects the hidden input. A trace can use `try switch hidden` to test that refusal without losing the previous representation.
+
+Dropping, restoring and dropping one field at the same tick changes the pair count by -15, +15 and -15.
+The delayed result changes on the next accepted step. Broad demand later adds 17,161 pairs.
+The 205 requests run under six policies on one, three and four workers.
+All 2,460 original and 1,230 additional revisions matched the ordered continuous control.
+Verification checks every requested view and every available detailed reconstruction.
+A refused projection must preserve subsequent results.
