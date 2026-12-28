@@ -2,6 +2,8 @@
 
 Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
 
+Run `make plan-demo` for [the unified executable](proto/plan/README.md). The [planner results](proto/plan/RESULTS.md) compare three exact methods and automatic selection on the same programs.
+
 Run `make research` for the research suites or `make test` to include the runtime tests. Run `make precision` for all 65,536 controlled cubics.
 
 ## Original research plan
@@ -169,4 +171,4 @@ Finish with a project decision for each question. Distinguish mathematical resul
 
 ## Unified executable milestone
 
-[Observation-driven execution](proto/plan/README.md) brings declared relations, first-class requests, derived recovery and physical evaluation choices into a single prototype.
+[Observation-driven execution](proto/plan/README.md) compiles Boolean laws and typed requests into one executable. It derives exact dependencies, joint answers, minimum replay windows and counterexamples. It validates evidence before eviction and switches between continuous, incremental and deferred evaluation. Run `make plan-test` for correctness and `make plan-bench` for the [measured tradeoffs](proto/plan/RESULTS.md).

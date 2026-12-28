@@ -2,7 +2,9 @@
 
 Run `make plan-demo` at the repository root. It builds `build/quad-plan`, explains a program and checks both switching and changing correlations.
 
-Build one evaluator from a Quad relation and a set of requested Boolean fields. The unit of work is one replica of the same law. Each replica receives a command and, optionally, a reading supplied by an external producer. The reader asks for any subset of replicas at each settled boundary.
+The planner builds one evaluator from a Quad relation and a set of requested Boolean fields. Each lane is an independent replica of the same law. Each lane receives a command and, optionally, a reading from an external producer. At any settled boundary the reader can change the lanes and fields it requests.
+
+[Results and costs](RESULTS.md) show how the three execution methods compare on ten workloads. [Run a subscription](#run-a-subscription) gives the input grammar.
 
 ## Acceptance plan
 
@@ -24,7 +26,9 @@ build/quad-plan witness proto/plan/examples/shift.quad
 make plan-test
 ```
 
-The executable embeds [the role declarations](schema.quad). It loads them and the supplied program through the existing Quad front end. After building, run it from any directory. Laws can use Boolean equality, negation, AND, OR and Boolean set tests. The [port example](examples/ports.quad) connects two phenomena. Use ordinary author-defined instance names. Within each role, names sort lexically, low bit first.
+The executable embeds [the role declarations](schema.quad). It loads them and the supplied program through the existing Quad front end. After building, run it from any directory.
+
+Laws can use Boolean equality, negation, AND, OR and Boolean set tests. The [port example](examples/ports.quad) connects two phenomena. Use ordinary author-defined instance names. Within each role, names sort lexically, low bit first.
 
 | Declaration | Contract |
 |---|---|
@@ -34,7 +38,9 @@ The executable embeds [the role declarations](schema.quad). It loads them and th
 | Zero or one `#Reading` | If present, the producer supplies this field of the successor after every step. There is no initial reading. |
 | One to six `#Observe` instances | Read these fields together at a boundary. The result is the exact set of feasible tuples. A singleton identifies the actual tuple. |
 
-The [compiler](compile.c) uses [exact joint projection](../interfaces/COMPOSITION.md) to eliminate intermediate cells. Each query and sensor must be a function of current state alone. A step can branch. Private assignments contribute existence, not probability or multiplicity. This profile does not authorize the evaluator to commit one branch. The compiler refuses partial transitions, unsupported obligations on role records, kernels, model maps and non-Boolean cells. Limits include 60 cells, 128 propagators, eight cells per elimination scope and 255 reachable nonempty state sets.
+The [compiler](compile.c) uses [exact joint projection](../interfaces/COMPOSITION.md) to eliminate intermediate cells. Each query and sensor must be a function of current state alone. A step can branch. Private assignments contribute existence, not probability or multiplicity. This profile does not authorize the evaluator to commit one branch.
+
+The compiler refuses partial transitions, unsupported obligations on role records, kernels, model maps and non-Boolean cells. Limits include 60 cells, 128 propagators, eight cells per elimination scope and 255 reachable nonempty state sets.
 
 ## What the guarantees mean
 
@@ -42,7 +48,9 @@ The [analysis](analyze.c) computes three different results.
 
 1. It flips each state or command coordinate in turn. A change to the joint successor set or a requested bit gives an exact dependency for that relation. In [correlation](examples/correlation.quad), the command changes only the correlation between two unknowns.
 2. Starting with all pairs of states, it follows transitions with equal commands and, when available, equal successor readings. The first layer without conflicting endpoints gives the minimum uniform identification horizon. It tests both full state and the requested tuple. The sets descend. A repeated set with disagreement proves that no such bound exists.
-3. Starting from the declared prior, it collects every reachable set of possible states. These sets are called beliefs. Each input deterministically advances a belief by relational image and reading restriction. Empty means impossible evidence. Refine a partition by current answer and successor classes for every input until stable. Two beliefs share a class exactly when every future answer and refusal agrees. The compiler coalesces input symbols only when their transitions agree on every reachable class.
+3. Starting from the declared prior, it collects every reachable set of possible states. The planner calls each such set a belief. Each input deterministically advances a belief by relational image and reading restriction. Empty means impossible evidence. Refine a partition by current answer and successor classes for every input until stable. Two beliefs share a class exactly when every future answer and refusal agrees.
+
+The compiler coalesces input symbols only when their transitions agree on every reachable class.
 
 For replay, build a graph of distinct predictive class pairs. Follow the same valid input from both classes. Keep the edge only when the successors still differ. A surviving path of length h witnesses a suffix insufficient for restart. A cycle defeats every finite length. Otherwise the number of rounds removing sources is the minimum sufficient length. A single class needs no history.
 
@@ -50,7 +58,9 @@ A finite replay bound concerns exact sets, even when no actual hidden state is i
 
 ### Inspecting a counterexample
 
-`witness` produces two command histories from the declared initial condition. Append the printed common suffix to each. Each token is the input of one `step`. A length of zero means no steps. A finite class bound h gives a common suffix of length h−1 that still leaves two distinguishable classes. An infinite bound gives a repeatable cycle. The cycle can exchange the two classes. Repeating it still preserves a difference.
+`witness` produces two command histories from the declared initial condition. Append the printed common suffix to each. Each token is the input of one `step`. A length of zero means no steps.
+
+A finite class bound h gives a common suffix of length h−1 that still leaves two distinguishable classes. An infinite bound gives a repeatable cycle. The cycle can exchange the two classes. Repeating it still preserves a difference.
 
 The probe is a common continuation that exposes the difference. The tool replays both histories through the original transition relation to verify the result. For [the guard](examples/guard.quad), even the complete output is constant. One reading still matters because a later packet is legal in only one of the two histories. A constant answer alone does not authorize ignoring input validation.
 
@@ -64,7 +74,9 @@ Changing the field set can therefore cost work without advancing the clock. A sm
 
 ### Validity across eviction
 
-Validate the next frame before evicting the oldest one. Check against the live class when available. Otherwise reconstruct the previous class first. Before the log fills, replay starts at the declared prior. Once older entries expire, try reachable classes until one accepts the suffix. Such a class exists because the accepted prefix was valid. All successful starts give the same class by the suffix proof. A new reading must be valid there. This induction permits online validation without checking all expired entries again.
+Validate the next frame before evicting the oldest one. Check against the live class when available. Otherwise reconstruct the previous class first. Before the log fills, replay starts at the declared prior.
+
+Once older entries expire, try reachable classes until one accepts the suffix. Such a class exists because the accepted prefix was valid. All successful starts give the same class by the suffix proof. A new reading must be valid there. This induction permits online validation without checking all expired entries again.
 
 With sparse frames, lanes without exceptions in the retained suffix and new frame share one validation. Check each exceptional lane separately. With a packed frame and conditional validity, check all lanes. A plan whose letters are valid independently of prior class needs only a static alphabet check. These decisions use the same minimized relation as execution. Frame counters `checks` and `guard_work` cover conditional input checks and their replay lookups. They do not count structural parsing.
 
@@ -90,9 +102,13 @@ The stream starts with no demand. Supply one request per line on standard input 
 
 Initially the query contains every declared observation. Changing the field set retracts the old tuples and publishes the new ones at the same tick. Column names belong to the key. Repeating an unchanged selection publishes an empty difference.
 
-A command is a decimal number. Bit i specifies the i-th command in `explain`. Lane numbers start at zero. List lanes in strictly increasing order. Every accepted request increments the revision, even if the view stays equal. Only `step` advances time. A malformed request or impossible reading ends the CLI run with an error before the offending revision.
+A command is a decimal number. Bit i specifies the i-th command in `explain`. Lane numbers start at zero. List lanes in strictly increasing order.
 
-A frame header gives the tick, evaluation method, decision reason, lookup count, lanes reconstructed, retained payload and changed lanes. Apply `-` and `+` rows together to the previous view. Multiple rows for one lane are joint alternatives. One remaining row identifies the actual requested tuple. Removing all rows drops a lane. An empty difference does not mean the world stood still. This is a single local session with no network transport.
+Every accepted request increments the revision, even if the view stays equal. Only `step` advances time. A malformed request or impossible reading ends the CLI run with an error before the offending revision.
+
+A frame header gives the tick, evaluation method, decision reason, lookup count, lanes reconstructed, retained payload and changed lanes. Apply `-` and `+` rows together to the previous view. Multiple rows for one lane are joint alternatives. One remaining row identifies the actual requested tuple. Removing all rows drops a lane.
+
+An empty difference does not mean the world stood still. This is a single local session with no network transport.
 
 `--decisions` prints the strategy, retained history depth and counters without the tuple rows. `--quiet` prints only a summary. `--verify` grounds the original IR with the actual propagator network for up to 20 free Boolean cells. It checks the complete projected table. It then advances every lane's uncompressed belief from the beginning and checks every revision, tuple and signed change. This reference shares parsing and role binding. It does not use the optimized projection, minimized classes, planner, replay or dirty set.
 
@@ -102,13 +118,15 @@ A frame header gives the tick, evaluation method, decision reason, lookup count,
 
 - `continuous` advances the predictive class for every lane.
 - `incremental` retains all classes and a bit set. Revisit each lane whose class changed or which had an exception. Include the new exceptions. When the effective default changes, visit all lanes. Every skipped lane kept its previous class under the same effective input, so it remains fixed.
-- `deferred` drops the class vector. Keep at most the proved number of input frames. Rebuild only demanded lanes by replaying that suffix. A known prior supplies the initial class before the suffix fills. No continuous producer runs inside this method.
+- `deferred` drops the class vector. Keep at most the proved number of input frames. Rebuild only demanded lanes by replaying that suffix. A known prior supplies the initial class before the suffix fills. Conditional readings can require reconstructing additional lanes for validation.
 
 Automatic execution prices a full pass at the lane count and a sparse pass at one unit per bit-set word plus four per candidate. Replay uses the number of demanded lanes and the length and exception counts of the retained frames. The estimates guide selection. The proof determines eligibility. On a broad resubscription, reconstruct all lanes once and keep the result. A promotion after a step includes that step in the suffix, so it must not advance the recovered value a second time.
 
 ### Choosing a representation for history
 
-The compiler groups commands and readings by their effect on every predictive class. A code therefore preserves simultaneous changes, refusals and future behavior. The reader removes exceptions that denote the default class transition. Each retained frame uses the smaller of a sorted exception list and a packed code vector. The vector uses one, two or four bits per lane. The width is the smallest of those choices that represents all distinct effects. This is a storage choice rather than an information lower bound.
+The compiler groups commands and readings by their effect on every predictive class. A code therefore preserves simultaneous changes, refusals and future behavior. The reader removes exceptions that denote the default class transition. Each retained frame uses the smaller of a sorted exception list and a packed code vector.
+
+The vector uses one, two or four bits per lane. The width is the smallest of those choices that represents all distinct effects. This is a storage choice rather than an information lower bound.
 
 On the 1,024-lane shift workload with 128 exceptions per tick, the original sparse representation used 3,120 bytes for three frames. Its peak automatic payload reached 2,224 bytes when the planner switched to live state. Packing brought the log to 432 bytes and kept automatic execution deferred. The measured median on this trace fell from 1.899 to 0.358 µs per revision on Darwin arm64 with Apple Clang 21 at `-O2`. The benchmark excludes parsing and generating the input.
 
