@@ -1,0 +1,39 @@
+%span: {dimension:"m",scale:-3}
+#Gauge: #Phenomenon & {x:%span, half:%span @derived, law:.half == .x / 2}
+meter: #Gauge
+#Measure: #Observe & {kind:"%span",path:"meter.half"}
+fine: #Measure & {mode:"decimal"}
+whole: #Measure & {mode:"quanta"}
+low: #Measure & {mode:"at_least",threshold:%span & 1mm}
+high: #Measure & {mode:"at_least",threshold:%span & 2mm}
+
+#Pair: #Phenomenon & {
+    a:bool,b:bool,u:bool,v:bool,y:bool,z:bool
+    first:.y == .u, second:.z == .v
+}
+pair:#Pair
+population:#Population & {lanes:1,history:4}
+a:#Register & {before:"pair.a",after:"pair.y",initial:false}
+b:#Register & {before:"pair.b",after:"pair.z",initial:false}
+first:#Command & {path:"pair.u"}
+second:#Command & {path:"pair.v"}
+left:#Observe & {path:"pair.a"}
+right:#Observe & {path:"pair.b"}
+#Sample:#EvidencePort & {kind:"%span",timing:"before",rights:"observe"}
+sample1:#Sample & {from:"low",to:"first"}
+sample2:#Sample & {from:"high",to:"second"}
+
+#Toggle:#Phenomenon & {
+    x0:bool,y0:bool,command:bool,reading:bool,target:bool
+    change:.y0 == ((.x0 && !.command) || (!.x0 && .command))
+    sense:.reading == .x0, ask:.target == .x0
+}
+symbol:#Toggle
+toggle:#AffinePlan & {law:"symbol"}
+#Local:#Word32 & {x:#Tap & {offset:0}, law:.next == 16*.x.value + .drive}
+local:#Local
+ring:#WordPlan & {law:"local",sites:32,history:8,seed:4294967295}
+
+ab:#Fact & {field:"left",row:{source:"a",target:"b"}}
+bc:#Fact & {field:"high",row:{source:"b",target:"c"}}
+links:#Rule & {body:#Follow,timing:"closure",support:"presence"}

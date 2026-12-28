@@ -3966,3 +3966,24 @@ QwStatus qw_rebranch(QWorld *w, const QWorld *previous)
     w->storage_generation=previous->storage_generation+1;
     return QW_OK;
 }
+
+/* Set all physical inputs of a private branch in one epoch. Joint
+ * constraints can exclude intermediate assignments. */
+QwStatus qw_stage_intervals(QWorld *w, const QnCell *cells, const QInterval *values, size_t count)
+{
+    if (!log_reserve(w,count)) return QW_ENOMEM;
+    size_t logged=w->nlog;
+    for (size_t i=0; i<count; i++) {
+        QnCell c=cells[i];
+        if (c>=w->ncells || set_cell(w,c) || !qi_valid(values[i])) return QW_ETYPE;
+        if (w->cells[c].host_only || w->cells[c].derived) return QW_EOWNER;
+        if (w->kinds[w->cells[c].kind].conserved) return QW_ESTOCK;
+        log_change(w,c,QW_CHANGE_VALUE,qn_base(w->net,c),values[i],0);
+        if (qn_stage(w->net,c,values[i])!=QN_OK) return QW_ECONTRADICTION;
+    }
+    if (qn_begin_epoch(w->net)!=QN_OK) return QW_EKERNEL;
+    log_stamp(w,logged);
+    QwStatus st=settle(w);
+    invalidate(w);
+    return st;
+}

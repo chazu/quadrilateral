@@ -419,3 +419,38 @@ Automatic replay evaluated 484 sites and needed no total scans. These are work c
 Run `make precision` for all 65,536 controlled cubics in the compiler and the research harness.
 Both found 61,952 persistent laws. Of 3,584 positive results, 768 bounds exceed a 32-entry history.
 The four-bit reference found the sufficient bound tight for 3,536 positive cases at that width.
+
+## Mixed boundaries
+
+```sh
+p=tests/data/observe/mixed
+build/quad explain "$p.quad"
+build/quad run "$p.quad" --trace "$p.trace" --policy auto --verify
+```
+
+The [mixed example](../tests/data/observe/mixed.quad) connects two predicates of one quantity to a single finite consumer.
+An independent affine relation and a word ring advance on the same tick.
+
+```text
+sample1: #EvidencePort & {from:"low",to:"first",kind:"%span",timing:"before",rights:"observe"}
+```
+
+The source must be a stable `at_least` observation of the stated kind. The destination is a finite command.
+A port samples the current interval before each transition. Each sample supplies fresh evidence. An unknown truth permits both values.
+The reader checks all thresholds on the same cell together. If both thresholds are unknown, the high bit alone is impossible.
+A hexadecimal command mask of `b` therefore permits commands 0, 1 and 3. The raw known bits alone would also permit 2.
+The compiler refuses shared dependencies across different source cells until it can prove the joint predicate.
+It also refuses cycles through finite answers, overlapping symbolic roles, conflicting producers and attempts to grant choice rights.
+
+Use `set meter.x %span 0 7` for an interval of whole quanta, or `sample` to read again.
+Use `step 1:1 1 0` for an affine command and reading followed by two unsigned drive coefficients.
+Omit the corresponding arguments if a component is absent. Only an accepted step advances time.
+The combined reader supports one append-only finite lane. Its policy selects the word evaluator. The finite part always retains the joint state.
+Use the separate authority API for commitments and corrections.
+
+With `qx_request`, submit input replacements in one array. A request can also name a physical model switch.
+The session stages the inputs and switch privately, samples predicates, advances each component and publishes one revision.
+The frame carries the joint tuple masks and differences, affine belief, requested word view and signed `QoFrame`.
+Use `qo_apply` with subscription 1. The observation values include marginal truths. Use the tuple mask when correlations matter.
+Call `qx_sample` for retained step evidence within the declared population history. A refused request changes no public state.
+A hash of `qx_world` covers physical state. Compare symbolic beliefs, tuple masks and word results separately.

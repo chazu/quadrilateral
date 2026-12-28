@@ -23,6 +23,7 @@ const char qi_query_prelude[] =
     "#Representation: {keep:text,cost:%count,owner:text,model:text,when:text}\n"
     "#ScheduleCheck: {command:text,keep:text,modes:%count,dwell:%count,recorded:bool,map0:text,map1:text}\n"
     "#Invariant: {field:text}\n"
+    "#EvidencePort: {from:text,to:text,kind:text,timing:text,rights:text}\n"
     "#WordPlan: {law:text,sites:%count,history:%count,seed:%count}\n"
     "#Word32: {next:%count,drive:%count}\n"
     "#Tap: {offset:%count,value:%count}\n"
@@ -356,6 +357,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
     if (ok) ok = qi_compile_relation(f,ir,order);
     if (ok) ok = qi_compile_authority(f, ir, order) && qi_compile_fidelity(f,ir,order);
     if (ok) ok = qi_compile_facts(f, ir, order) && qi_compile_rules(f, ir, order) && qi_feedback(f, ir, order);
+    if (ok) ok = qi_compile_ports(f,ir,order);
     free(order);
     return ok && !f->nerrors;
 }

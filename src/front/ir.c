@@ -281,6 +281,7 @@ char *qi_text(const QIr *ir)
             qf_buf_printf(&b, " %s", ir->cells[v->dependencies[j]].path);
         qf_buf_putc(&b, '\n');
     }
+    qi_ports_text(&b,ir);
     qi_word_text(&b,ir);
     qi_affine_text(&b,ir);
     qi_relation_text(&b, ir);

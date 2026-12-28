@@ -483,8 +483,8 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (ir->word && !plan.trace) {
-        fprintf(stderr,"quad: use --trace for synchronous word commands\n");
+    if ((ir->word || ir->bridge) && !plan.trace && !plan.joint) {
+        fprintf(stderr,"quad: use --trace for synchronous boundary commands\n");
         qi_free(ir);
         return 2;
     }
@@ -505,7 +505,7 @@ int main(int argc, char **argv)
         if (bad) usage();
         int result;
         if (bad) result = 2;
-        else if (plan.trace && (ir->affine || ir->word)) result=symbolic_trace(ir,&plan);
+        else if (plan.trace && (ir->affine || ir->word || ir->bridge)) result=symbolic_trace(ir,&plan);
         else if (plan.trace && ir->ntimelines && !ir->relation) {
             QWorld *world = NULL;
             result = qi_instantiate(ir,seed,&options,&world,NULL) ? 1 : time_trace(ir,world,&plan);

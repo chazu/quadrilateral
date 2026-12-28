@@ -29,4 +29,6 @@ bool qi_compile_affine(Front *f, QIr *ir, const InstInfo **order);
 void qi_affine_text(Buf *out, const QIr *ir);
 bool qi_compile_word(Front *f, QIr *ir, const InstInfo **order);
 void qi_word_text(Buf *out, const QIr *ir);
+bool qi_compile_ports(Front *f, QIr *ir, const InstInfo **order);
+void qi_ports_text(Buf *out, const QIr *ir);
 #endif

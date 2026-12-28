@@ -2,6 +2,7 @@
 #include "quad/word.h"
 #include "observe/symbolic.h"
 #include <inttypes.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,22 +51,64 @@ typedef struct {
     size_t peak, scratch;
 } WordCost;
 
-static bool word_request(QxSession *s, const QiWord *l, WordCost *cost, bool quiet, unsigned n, char **args)
+static bool signed64(const char *s, int64_t *out)
+{
+    char *end=NULL;
+    errno=0;
+    intmax_t n=strtoimax(s,&end,10);
+    if (!*s || *end || errno || n<=INT64_MIN || n>=INT64_MAX) return false;
+    *out=(int64_t)n;
+    return true;
+}
+
+static bool mixed_input(const QIr *ir, QxRequest *q, QxPacket *packet, QxInput *input, unsigned n, char **args)
+{
+    if (!strcmp(args[0],"set") && n==5) {
+        input->path=args[1];
+        input->kind=args[2];
+        if (!signed64(args[3],&input->value.lo) || !signed64(args[4],&input->value.hi)) return false;
+        q->inputs=input;
+        q->count=1;
+    } else if (!strcmp(args[0],"switch") && n==3) {
+        q->owner=args[1];
+        q->model=args[2];
+    } else if (!strcmp(args[0],"read") && n==2 && ir->affine && strlen(args[1])==1) {
+        *packet=(QxPacket){QX_UNKNOWN,token(args[1][0])};
+        q->affine=packet;
+    } else if (strcmp(args[0],"sample") || n!=1) return false;
+    return true;
+}
+
+static bool session_request(QxSession *s, const QIr *ir, WordCost *cost, bool quiet, unsigned n, char **args)
 {
     QxRequest q={0};
+    QxPacket packet;
+    QxInput input;
+    const QiWord *l=ir->word;
     if (!strcmp(args[0],"step")) {
-        if (n!=3 || !number32(args[1],&q.drive.a) || !number32(args[2],&q.drive.b)) return false;
+        unsigned j=1;
+        if (ir->affine) {
+            if (n<=j || strlen(args[j])!=3 || args[j][1]!=':') return false;
+            packet=(QxPacket){token(args[j][0]),token(args[j][2])};
+            q.affine=&packet;
+            j++;
+        }
+        if (l) {
+            if (n<j+2 || !number32(args[j],&q.drive.a) || !number32(args[j+1],&q.drive.b)) return false;
+            j+=2;
+        }
+        if (n!=j) return false;
         q.advance=true;
-    } else if (!strcmp(args[0],"watch") && n==2) {
+    } else if (!strcmp(args[0],"watch") && n==2 && l) {
         if (!strcmp(args[1],"total")) q.watch=QX_TOTAL;
         else if (!strcmp(args[1],"none")) q.watch=QX_NONE;
         else if (!strcmp(args[1],"all")) q.watch=QX_ALL;
         else if (number32(args[1],&q.site)) q.watch=QX_POINT;
         else return false;
-    } else return false;
+    } else if (!ir->bridge || !mixed_input(ir,&q,&packet,&input,n,args)) return false;
     const QxFrame *f;
     QwStatus st=qx_request(s,&q,&f);
-    if (st) { fprintf(stderr,"quad: word request: %s\n",qw_status_str(st)); return false; }
+    if (st) { fprintf(stderr,"quad: boundary refused: %s\n",qw_status_str(st)); return false; }
     cost->revision=f->revision;
     cost->step=f->step;
     cost->work+=f->work;
@@ -78,6 +121,17 @@ static bool word_request(QxSession *s, const QiWord *l, WordCost *cost, bool qui
         if (f->watch==QX_POINT) printf(" site=%u value=%u",f->site,f->value);
         else if (f->watch==QX_TOTAL) printf(" total=%u",f->value);
         else if (f->watch==QX_ALL) for (unsigned i=0; i<l->sites; i++) printf(" %u",f->all[i]);
+        if (ir->bridge) {
+            if (ir->affine) printf(" free=%u target=%s",f->belief->diff.n,
+                f->target==QX_UNKNOWN ? "unknown" : f->target ? "1" : "0");
+            if (ir->relation) printf(" commands=%x tuples=%" PRIx64 " -%" PRIx64 " +%" PRIx64,
+                f->sample.commands,f->tuples,f->removed,f->added);
+            for (unsigned i=0; i<ir->nobservations; i++) {
+                char value[256];
+                qo_format(f->values[i],value,sizeof value);
+                printf(" %s=%s",ir->observations[i].name,value);
+            }
+        }
         putchar('\n');
     }
     return true;
@@ -89,7 +143,7 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
     WordCost cost={0};
     QxBelief belief={0};
     QxDual check={0};
-    if (ir->word) {
+    if (ir->word || ir->bridge) {
         QpOptions opt={.seed=args->seed,.world_options=args->options,.promotion_limit=args->promotion_limit};
         if (args->policy) {
             unsigned i=0;
@@ -98,7 +152,7 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
             opt.policy=i;
         }
         QwStatus st=qx_open(ir,&opt,args->verify,&session);
-        if (st) { fprintf(stderr,"quad: word plan refused: %s\n",qw_status_str(st)); return 1; }
+        if (st) { fprintf(stderr,"quad: session refused: %s\n",qw_status_str(st)); return 1; }
     } else if (args->promotion_limit || (args->policy && strcmp(args->policy,"auto") && strcmp(args->policy,"continuous")) ||
         qx_begin(ir->affine,&belief)) {
         fprintf(stderr,"quad: unsupported affine policy\n");
@@ -122,7 +176,7 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
         }
         if (rc) break;
         if (!n) continue;
-        bool ok=session ? word_request(session,ir->word,&cost,args->quiet,n,words) :
+        bool ok=session ? session_request(session,ir,&cost,args->quiet,n,words) :
             affine_request(ir->affine,&belief,args->verify ? &check : NULL,args->quiet,n,words);
         if (!ok) {
             rc=1;

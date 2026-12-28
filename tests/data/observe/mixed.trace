@@ -1,0 +1,11 @@
+set meter.x %span 0 7
+read 0
+watch total
+step 1:1 1 0
+set meter.x %span 2 3
+watch 0
+step 1:0 0 1
+set meter.x %span 4 8
+step 0:? 0 2
+set meter.x %span 0 1
+step 0:0 0 3

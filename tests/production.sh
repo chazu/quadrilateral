@@ -261,3 +261,23 @@ if "$quad" run "$d/short.quad" --trace - --policy deferred </dev/null 2>/dev/nul
 awk 'BEGIN {for(i=0;i<130;i++) print "step 0 " (i%2); print "watch 0\nwatch all"}' |
     "$quad" run "$dir/alternating.quad" --trace - --policy deferred --verify --quiet |
     grep -q 'max_restore=1071 .*verified=yes'
+"$quad" explain "$dir/mixed.quad" | grep -q 'evidence sample2 high(%span) -> second timing=before rights=observe'
+"$quad" run "$dir/mixed.quad" --trace "$dir/mixed.trace" --policy auto --verify >"$d/mixed"
+grep -q '^@4 tick=1 .* total=7952 free=0 target=1 commands=b tuples=b -0 +a .*high=unknown left=unknown low=unknown right=unknown' "$d/mixed"
+grep -q '^@7 tick=2 .* site=0 value=4294967057 .*commands=2 tuples=2' "$d/mixed"
+grep -q '^@9 tick=3 .*commands=8 tuples=8 .*high=true left=true low=true right=true' "$d/mixed"
+grep -q 'revisions=11 tick=4 .*verified=yes' "$d/mixed"
+bad_port() {
+    sed "$1" "$dir/mixed.quad" >"$d/port.quad"
+    if "$quad" check "$d/port.quad" >"$d/error" 2>&1; then exit 1; fi
+    grep -q "$2" "$d/error"
+}
+bad_port 's/%span",timing/%time",timing/' 'incompatible quantity kind'
+bad_port 's/timing:"before"/timing:"after"/' 'expected timing before'
+bad_port 's/rights:"observe"/rights:"choose"/' 'cannot grant choice rights'
+bad_port 's/from:"low"/from:"left"/' 'coupled cycle'
+bad_port 's/to:"second"/to:"first"/' 'multiple producers'
+bad_port 's/from:"low"/from:"whole"/' 'stable at_least predicate'
+sed '/^#Toggle:/,$d' "$dir/mixed.quad" >"$d/ports.quad"
+printf 'set meter.x %%span 0 7\nstep\n' | "$quad" run "$d/ports.quad" --trace - --verify |
+    grep -q 'commands=b tuples=b'
