@@ -1,4 +1,5 @@
 #include "reference.h"
+#include "bench.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
@@ -6,6 +7,7 @@ static int usage(FILE *out)
     fprintf(out,"usage: quad-plan explain PROGRAM.quad\n"
                 "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
                 "                     [--policy auto|continuous|incremental|deferred]\n"
+                "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
                 "       step INPUT [LANE=INPUT ...]\n"
                 "INPUT is a decimal command, followed by :0 or :1 when a reading is declared.\n"
@@ -99,6 +101,48 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes)
     }
 }
 
+/* Parse both streaming runs and benchmark traces through one grammar.
+ * Only benchmarking retains an entire input trace. */
+static int read_action(FILE *file,const Model *m,char **line,size_t *capacity,Action *a)
+{
+    ssize_t n;
+    a->request=(Request){0};
+    while ((n=getline(line,capacity,file))>=0) {
+        a->line++;
+        if (memchr(*line,0,(size_t)n)) { fprintf(stderr,"line %u: unexpected NUL\n",a->line); return -1; }
+        (*line)[strcspn(*line,"#")]=0;
+        char *op=strtok(*line," \t\r\n");
+        if (!op) continue;
+        if (parse(op,m,&a->request)) return 1;
+        fprintf(stderr,"line %u refused: invalid command, reading or lane\n",a->line);
+        free(a->request.patch);
+        return -1;
+    }
+    if (ferror(file)) { perror("trace"); return -1; }
+    return 0;
+}
+
+static bool compare(const Model *m,const Proof *p,FILE *file)
+{
+    Action *trace=NULL, action={0};
+    size_t count=0, room=0, cap=0;
+    char *line=NULL;
+    int status;
+    while ((status=read_action(file,m,&line,&cap,&action))>0) {
+        if (count==room) {
+            room=room ? 2*room:128;
+            trace=realloc(trace,room*sizeof *trace);
+            CHECK(trace);
+        }
+        trace[count++]=action;
+    }
+    bool ok=status==0 && benchmark(m,p,trace,count);
+    for (size_t i=0;i<count;i++) free(trace[i].request.patch);
+    free(trace);
+    free(line);
+    return ok;
+}
+
 static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify,bool quiet)
 {
     Engine *e=start_engine(m,p,mode);
@@ -107,35 +151,29 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
     if (verify && !oracle) { stop_engine(e); return false; }
     size_t cap=0,peak=retained(e);
     char *line=NULL;
-    ssize_t n;
-    unsigned lineno=0;
-    bool ok=true;
+    int status;
+    Action action={0};
     uint64_t steps[POLICIES]={0}, changes=0, transitions=0, revisions=0, validation=0;
-    while ((n=getline(&line,&cap,file))>=0) {
-        lineno++;
-        if (memchr(line,0,(size_t)n)) { fprintf(stderr,"line %u: unexpected NUL\n",lineno); ok=false; break; }
-        line[strcspn(line,"#")]=0;
-        char *op=strtok(line," \t\r\n");
-        if (!op) continue;
-        Request in={0};
+    while ((status=read_action(file,m,&line,&cap,&action))>0) {
         Frame frame;
-        char why[128]="invalid command, reading or lane";
-        ok=parse(op,m,&in) && execute(e,&in,&frame,why,sizeof why);
-        if (!ok) fprintf(stderr,"line %u refused: %s\n",lineno,why);
-        else {
-            if (oracle) compare_reference(oracle,&in,e,&frame);
-            if (!quiet) print_frame(m,&frame,retained(e));
-            if (in.step) steps[frame.policy]++;
-            transitions+=frame.transitions;
-            validation+=frame.validations+frame.guard_work;
-            changes+=frame.count;
-            revisions++;
-            if (retained(e)>peak) peak=retained(e);
+        char why[128];
+        if (!execute(e,&action.request,&frame,why,sizeof why)) {
+            fprintf(stderr,"line %u refused: %s\n",action.line,why);
+            free(action.request.patch);
+            status=-1;
+            break;
         }
-        free(in.patch);
-        if (!ok) break;
+        if (oracle) compare_reference(oracle,&action.request,e,&frame);
+        if (!quiet) print_frame(m,&frame,retained(e));
+        if (action.request.step) steps[frame.policy]++;
+        transitions+=frame.transitions;
+        validation+=frame.validations+frame.guard_work;
+        changes+=frame.count;
+        revisions++;
+        if (retained(e)>peak) peak=retained(e);
+        free(action.request.patch);
     }
-    if (ferror(file)) { perror("trace"); ok=false; }
+    bool ok=status==0;
     if (ok) printf("revisions=%" PRIu64 " continuous=%" PRIu64 " incremental=%" PRIu64
                    " deferred=%" PRIu64 " transitions=%" PRIu64 " changed_lanes=%" PRIu64
                    " validation_work=%" PRIu64 " peak_bytes=%zu verified=%s\n",revisions,steps[CONTINUOUS],
@@ -150,14 +188,14 @@ int main(int argc,char **argv)
 {
     if (argc==2 && !strcmp(argv[1],"--help")) return usage(stdout);
     if (argc<3) return usage(stderr);
-    bool show=!strcmp(argv[1],"explain"),verify=false,quiet=false;
-    if (show ? argc!=3:strcmp(argv[1],"run")!=0) return usage(stderr);
+    bool show=!strcmp(argv[1],"explain"),bench=!strcmp(argv[1],"bench"),verify=false,quiet=false;
+    if (show ? argc!=3:!bench && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
     for (int i=3;i<argc;i++) {
-        if (!strcmp(argv[i],"--verify")) verify=true;
-        else if (!strcmp(argv[i],"--quiet")) quiet=true;
-        else if (!strcmp(argv[i],"--policy") && i+1<argc) {
+        if (!bench && !strcmp(argv[i],"--verify")) verify=true;
+        else if (!bench && !strcmp(argv[i],"--quiet")) quiet=true;
+        else if (!bench && !strcmp(argv[i],"--policy") && i+1<argc) {
             i++;
             mode=0;
             while (mode<POLICIES && strcmp(argv[i],policy_name[mode])) mode++;
@@ -174,7 +212,7 @@ int main(int argc,char **argv)
         FILE *file=trace && strcmp(trace,"-") ? fopen(trace,"rb"):stdin;
         if (!file) { perror(trace); ok=false; }
         else {
-            ok=run(&m,&p,file,mode,verify,quiet);
+            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet);
             if (file!=stdin) fclose(file);
         }
     }

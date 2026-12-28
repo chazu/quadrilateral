@@ -27,5 +27,6 @@ void stop_engine(Engine *e);
  * revision changes. The next accepted request replaces the frame. */
 bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length);
 size_t retained(const Engine *e);
+size_t allocated(const Engine *e);
 const Row *current_view(const Engine *e,unsigned *count);
 #endif

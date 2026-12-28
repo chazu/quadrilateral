@@ -94,3 +94,16 @@ The [proof oracle](tests/proofs.c) checks all 65,536 deterministic two-bit updat
 Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. With sufficient capacity, every finite case now runs through two complete windows plus four steps. The test tries a contradictory packet before each valid step when possible. It observed 277,104 refusals with a successful retry and no extra revision.
 
 The [execution test](tests/accept.c) checks 47,616 revisions in eight programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.
+
+## Comparing methods
+
+```sh
+make plan-bench
+build/quad-plan bench proto/plan/examples/shift.quad proto/plan/examples/switch.trace
+```
+
+The benchmark consumes the same trace as `run`. It verifies each admitted method against the independent continuous reference before timing. It rotates method order over seven trials and reports median microseconds per revision. Timed work includes validation, planning, evaluation, replay, changes of demand and a checksum over the published differences. It excludes parsing, initial compilation and engine setup, observation production outside the program, the independent check and printing. Short traces can fall near clock resolution.
+
+`steps` gives the numbers of continuous, incremental and deferred advances. `work` adds class transitions, evidence checks and validation replay lookups. `max_work` is the largest such total in one revision. These counts exclude scheduling, indexing and emission. `peak_state` covers the strategy payload. `peak_engine` additionally includes the engine record, cached view and reserved delivery capacity. Both measure allocations retained at revision boundaries. Neither counts temporary buffers, compiled tables, external input storage or the allocator.
+
+The [first workloads](bench.sh) exercise local edits, changing inputs, sparse reads and changes of demand. On the first automatic policy the alternating trace cost 2,097,661 units of work. Continuous evaluation cost 1,048,576. Each short period of sparse demand discarded the vector before a broad read needed it again. This falsifies the claim that choosing the cheapest estimated current step suffices.

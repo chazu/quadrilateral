@@ -84,6 +84,11 @@ size_t retained(const Engine *e)
         +e->length*sizeof *e->log+e->patches*sizeof(Patch);
 }
 
+size_t allocated(const Engine *e)
+{
+    return sizeof *e+retained(e)+e->demand*sizeof(Row)+e->room*sizeof(Delta);
+}
+
 const Row *current_view(const Engine *e,unsigned *count)
 {
     *count=e->demand;

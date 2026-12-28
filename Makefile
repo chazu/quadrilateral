@@ -169,3 +169,7 @@ $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/test.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
+
+.PHONY: plan-bench
+plan-bench: $(BUILD)/quad-plan
+	sh proto/plan/bench.sh ./$(BUILD)/quad-plan
