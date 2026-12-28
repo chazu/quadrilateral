@@ -199,3 +199,8 @@ sed 's/history:3/history:2/' "$dir/fidelity.quad" >"$d/tiny"
 sed 's/field:"identity"/field:"cycle"/' "$dir/fidelity.quad" >"$d/false-invariant"
 if "$quad" check "$d/false-invariant" >"$d/log" 2>&1; then exit 1; fi
 grep -q 'preserving every invariant' "$d/log"
+"$quad" explain "$dir/regimes.quad" >"$d/schedules"
+grep -q '^schedule onlyA .*depth=2' "$d/schedules"
+grep -q '^schedule onlyB .*depth=2' "$d/schedules"
+grep -q '^schedule any .*depth=persistent' "$d/schedules"
+grep -q '^schedule stable .*depth=3' "$d/schedules"

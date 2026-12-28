@@ -109,13 +109,49 @@ static unsigned output(const QIr *ir, const char *key)
     return QI_NONE;
 }
 
+static bool map_values(const char *s, unsigned n, uint8_t *out)
+{
+    if (!s) { for (unsigned i=0; i<n; i++) out[i]=i; return true; }
+    for (unsigned i=0; i<n; i++) {
+        if (*s<'0' || *s>'9') return false;
+        unsigned x=0;
+        while (*s>='0' && *s<='9') {
+            x=x*10+(*s++-'0');
+            if (x>=n) return false;
+        }
+        out[i]=x;
+        if (i<n-1 && *s!=' ') return false;
+        s+=strspn(s," ");
+    }
+    return !*s;
+}
+
+static bool check_schedule(Front *f, QIr *ir, const InstInfo *in, QpSchedule *s)
+{
+    const QiRelation *r=ir->relation;
+    const QfNode *node=in->node, *v=qi_field(f,node,"recorded");
+    const char *name=qi_string(f,ir,node,"command");
+    if (!name || !v || !qi_structural(f,in)) return false;
+    s->name=qi_keep_string(ir,in->name);
+    const char *value=f->types.v[v->type].name;
+    if (strcmp(value,"true") && strcmp(value,"false")) return false;
+    s->recorded=!strcmp(value,"true");
+    while (s->command<r->commands && strcmp(name,r->command[s->command].name)) s->command++;
+    if (s->command==r->commands || !mask(r,qi_string(f,ir,node,"keep"),&s->keep) ||
+        !qi_count(f,node,"dwell",1,8,1,&s->dwell) || !qi_count(f,node,"modes",1,3,3,&s->allowed) ||
+        !map_values(qi_string(f,ir,node,"map0"),1u<<r->registers,s->map[0]) ||
+        !map_values(qi_string(f,ir,node,"map1"),1u<<r->registers,s->map[1])) return false;
+    return qp_schedule_bound(r,s,&s->depth)==QW_OK;
+}
+
 bool qi_compile_fidelity(Front *f, QIr *ir, const InstInfo **order)
 {
     QiRelation *r=ir->relation;
-    unsigned n=0, invariants=0;
+    unsigned n=0, invariants=0, checks=0;
     for (size_t i=0; i<f->insts.n; i++) {
         const InstInfo *in=order[i];
         n+=qi_has_role(f,in,"quad.#Representation");
+        checks+=qi_has_role(f,in,"quad.#ScheduleCheck");
         if (qi_has_role(f,in,"quad.#Invariant")) {
             uint32_t k=r ? output(ir,qi_string(f,ir,in->node,"field")) : QI_NONE;
             if (!qi_structural(f,in) || k==QI_NONE) {
@@ -125,8 +161,8 @@ bool qi_compile_fidelity(Front *f, QIr *ir, const InstInfo **order)
             invariants|=1u<<k;
         }
     }
-    if (!n && !invariants) return true;
-    if (!r || !n || n>64 || r->authority) {
+    if (!n && !invariants && !checks) return true;
+    if (!r || !n || n>64 || checks>64 || r->authority) {
         qf_diag(f,true,order[0]->decls.v[0]->loc,"representations require one observation law and at most 64 models");
         return false;
     }
@@ -167,6 +203,13 @@ bool qi_compile_fidelity(Front *f, QIr *ir, const InstInfo **order)
         qf_diag(f,true,order[0]->decls.v[0]->loc,"declare one unconditional complete representation");
         return false;
     }
+    if (checks) plan->schedule=qf_alloc(ir->mem,checks*sizeof *plan->schedule);
+    for (size_t j=0; j<f->insts.n; j++) if (qi_has_role(f,order[j],"quad.#ScheduleCheck")) {
+        if (!check_schedule(f,ir,order[j],plan->schedule+plan->checks++)) {
+            qf_diag(f,true,order[j]->decls.v[0]->loc,"%s: invalid mode, dwell or map",order[j]->name);
+            return false;
+        }
+    }
     r->fidelity=plan;
     return true;
 }
@@ -193,5 +236,12 @@ void qi_fidelity_text(Buf *b, const QIr *ir)
                 qf_buf_printf(b," %s",ir->observations[r->field[j]].name);
         }
         qf_buf_putc(b,'\n');
+    }
+    for (unsigned i=0; i<s->checks; i++) {
+        const QpSchedule *p=s->schedule+i;
+        qf_buf_printf(b,"schedule %s mode=%s recorded=%s dwell=%u depth=",p->name,
+                      r->command[p->command].name,p->recorded?"yes":"no",p->dwell);
+        if (p->depth<QP_UNKNOWN) qf_buf_printf(b,"%u\n",p->depth);
+        else qf_buf_puts(b,p->depth==QP_UNKNOWN ? "unknown\n":"persistent\n");
     }
 }

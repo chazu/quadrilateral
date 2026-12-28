@@ -19,9 +19,25 @@ typedef struct {
     uint32_t cells[QP_REGISTERS];
 } QiRepresentation;
 
+/* The command bit selects one of two laws. A map runs on entering
+ * another mode, before its transition and without consuming a tick.
+ * A clipped window may start at any legal dwell phase. */
+typedef struct {
+    const char *name;
+    unsigned command, keep, allowed, dwell;
+    bool recorded;
+    uint8_t map[2][QP_STATES];
+    uint32_t depth;
+} QpSchedule;
+QwStatus qp_schedule_bound(const QiRelation *r, const QpSchedule *s, uint32_t *depth);
+QwStatus qp_schedule_image(const QiRelation *r, const QpSchedule *s, QpBits endpoint,
+                           const QpBits *commands, size_t count, uint64_t *states);
+
 typedef struct QiFidelity {
     uint32_t count, full, required, owner;
     QiRepresentation *items;
+    uint32_t checks;
+    QpSchedule *schedule;
     const char *fallback;
 } QiFidelity;
 

@@ -295,3 +295,9 @@ A session privately stages the actual state, command history, observations, fore
 Declare an explicit `#Representation` for each storage choice. The `keep` list names registers separated by spaces. Use `*` for the required full representation and `-` for no registers. A positive `cost` ranks choices. A `when` guard names a truth field available in that representation. Use `#Invariant` to name an observation that must remain constant on every admitted step.
 
 The [example](../tests/data/observe/fidelity.quad) includes a hidden input to the proposed reduced transition, a missing invariant and a persistent ambiguity. Inspect the reasons with `quad explain`. A valid projection has one projected successor per code and command. Recovery of the original state also requires that no two distinct endpoints have the same code after a common suffix. Test a projection through `qp_certify` in `quad/fidelity.h`. This certificate concerns representations of a single physical law.
+
+### Changes of law
+
+`#ScheduleCheck` asks a separate question. One named command bit selects between two physical laws. `modes` is a bit mask of allowed modes. `recorded` states whether the reader knows the mode. The other command bits are known. A minimum `dwell` of one to eight counts physical steps. `map0` and `map1` optionally list the new state of each old state on entry. A map takes no time. A clipped history can start at any phase of a permitted run.
+
+In [the routing example](../tests/data/observe/regimes.quad), either mode alone erases the initial state in two steps. Alternation preserves a difference forever. A dwell of two raises the clipped-window bound to three. A bit swap on entry can also change the bound. `qp_schedule_image` checks an actual window and returns the entire feasible set. Only a singleton permits exact reconstruction. The default selector uses the unrestricted proof. A hypothetical schedule check alone never authorizes eviction.

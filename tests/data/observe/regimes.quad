@@ -12,3 +12,11 @@ mode: #Command & {path:"unit.u"}
 signal: #Observe & {path:"unit.a"}
 fine: #Representation & {keep:"*", cost:2}
 absent: #Representation & {keep:"-", cost:1}
+#Contract:#ScheduleCheck & {keep:"-",command:"mode",recorded:true}
+onlyA:#Contract & {modes:1}
+onlyB:#Contract & {modes:2}
+any:#Contract
+stable:#Contract & {dwell:2}
+swapping:#Contract & {dwell:2,map1:"0 2 1 3"}
+hidden:#ScheduleCheck & {keep:"-",command:"mode",recorded:false,dwell:2}
+swapOnEntry:#Contract & {map1:"0 2 1 3"}

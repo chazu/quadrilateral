@@ -21,6 +21,7 @@ const char qi_query_prelude[] =
     "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text,ahead:%count}\n"
     "#Crossing: {timeline:text,level:%count}\n"
     "#Representation: {keep:text,cost:%count,owner:text,model:text,when:text}\n"
+    "#ScheduleCheck: {command:text,keep:text,modes:%count,dwell:%count,recorded:bool,map0:text,map1:text}\n"
     "#Invariant: {field:text}\n"
     "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count,corrections:%count}\n";
 
