@@ -1,5 +1,6 @@
 #include "compose.h"
 #include "relate.h"
+#include "fidelity.h"
 
 const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred","composed"};
 
@@ -8,6 +9,9 @@ const char *const policy_name[POLICIES]={"auto","continuous","incremental","defe
 typedef struct { unsigned base,count; void *data; } Entry;
 struct Engine {
     const Proof *proof;
+    const Model *model;
+    const Representation *rep;
+    unsigned input_width;
     Network *net;
     RelationState *derived;
     unsigned n;
@@ -48,6 +52,48 @@ static void discard(Engine *e)
     e->active=0;
 }
 
+/* A pad byte permits the last packed value to cross a byte boundary. */
+static size_t live_bytes(const Representation *r,unsigned n)
+{
+    return (n*r->width+7)/8+1;
+}
+
+static unsigned unpack(const uint8_t *v,unsigned lane,unsigned width)
+{
+    if (!width) return 0;
+    unsigned i=lane*width;
+    return ((v[i/8]|(v[i/8+1]<<8))>>(i%8))&((1u<<width)-1);
+}
+
+static void put(uint8_t *v,unsigned lane,unsigned width,unsigned x)
+{
+    if (!width) return;
+    unsigned i=lane*width,k=i/8,shift=i%8;
+    unsigned mask=((1u<<width)-1)<<shift;
+    unsigned pair=((v[k]|(v[k+1]<<8))&~mask)|(x<<shift);
+    v[k]=pair;
+    v[k+1]=pair>>8;
+}
+
+static void start_representation(Engine *e,const Model *m)
+{
+    const Fidelity *f=m->fidelity;
+    e->model=m;
+    e->rep=select_representation(f,0);
+    e->state=calloc(live_bytes(e->rep,e->n),1);
+    CHECK(e->state);
+    unsigned initial=e->rep->encode[__builtin_ctzll(m->initial)];
+    for (unsigned i=0;i<e->n;i++) put(e->state,i,e->rep->width,initial);
+    e->input_width=m->controls<=1 ? 1:m->controls==2 ? 2:4;
+    e->packed_bytes=(m->lanes*e->input_width+7)/8;
+    e->length=f->history;
+    if (e->length) {
+        e->log=calloc(e->length,sizeof *e->log);
+        CHECK(e->log);
+    }
+    e->mode=e->frame.policy=CONTINUOUS;
+}
+
 Engine *start_engine(const Model *m,const Proof *p,Policy mode)
 {
     if (mode>=POLICIES || (mode==DEFERRED && p->blocked)) return NULL;
@@ -57,8 +103,13 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
     e->words=(e->n+63)/64;
     e->proof=p;
     e->derived=new_relations(m);
+    e->input_width=p->code_bits;
     e->packed_bytes=(m->lanes*p->code_bits+7)/8;
     e->fields=p->fields;
+    if (mode==AUTO && m->fidelity && !m->fidelity->fallback) {
+        start_representation(e,m);
+        return e;
+    }
     if (mode==COMPOSED) {
         e->net=network_new(m,p);
         if (!e->net) mode=AUTO;
@@ -98,7 +149,8 @@ void stop_engine(Engine *e)
 size_t retained(const Engine *e)
 {
     if (e->net) return network_bytes(e->net);
-    return (e->state ? e->n:0)+(e->again ? e->words*sizeof *e->again:0)
+    size_t live=e->rep ? live_bytes(e->rep,e->n):e->state ? e->n:0;
+    return live+(e->again ? e->words*sizeof *e->again:0)
         +e->length*sizeof *e->log+e->log_bytes;
 }
 
@@ -126,11 +178,11 @@ static size_t payload(const Engine *e,unsigned count)
 static void pack(const Engine *e,uint8_t *bytes,const Request *in)
 {
     const Proof *p=e->proof;
-    unsigned mask=(1u<<p->code_bits)-1;
-    memset(bytes,p->encode[in->base]*(255/mask),e->packed_bytes);
+    unsigned mask=(1u<<e->input_width)-1;
+    memset(bytes,(e->rep ? in->base:p->encode[in->base])*(255/mask),e->packed_bytes);
     for (unsigned i=0;i<in->count;i++) {
-        unsigned pos=in->patch[i].lane*p->code_bits, shift=pos%8;
-        unsigned value=p->encode[in->patch[i].symbol];
+        unsigned pos=in->patch[i].lane*e->input_width, shift=pos%8;
+        unsigned value=e->rep ? in->patch[i].symbol:p->encode[in->patch[i].symbol];
         bytes[pos/8]=(bytes[pos/8]&~(mask<<shift))|(value<<shift);
     }
 }
@@ -163,10 +215,10 @@ static unsigned lookup(const Engine *e,const Entry *slot,unsigned lane)
 {
     if (!slot->count) return slot->base;
     if (packed(e,slot->count)) {
-        unsigned bits=e->proof->code_bits, pos=bits*lane;
+        unsigned bits=e->input_width, pos=bits*lane;
         const uint8_t *bytes=slot->data;
         unsigned code=(bytes[pos/8]>>(pos%8))&((1u<<bits)-1);
-        return e->proof->decode[code];
+        return e->rep ? code:e->proof->decode[code];
     }
     const Patch *patch=slot->data;
     unsigned low=0,high=slot->count;
@@ -177,6 +229,72 @@ static unsigned lookup(const Engine *e,const Entry *slot,unsigned lane)
     }
     if (low<slot->count && patch[low].lane==lane) return patch[low].symbol;
     return slot->base;
+}
+
+static unsigned detailed(const Engine *e,unsigned lane,uint64_t *work)
+{
+    unsigned n=e->rep->depth<e->used ? e->rep->depth:e->used;
+    CHECK(n==e->rep->depth || n==e->frame.tick);
+    uint8_t inputs[MAX_HISTORY];
+    unsigned j=e->head>=n ? e->head-n:e->head+e->length-n;
+    for (unsigned i=0;i<n;i++) {
+        inputs[i]=lookup(e,&e->log[j],lane);
+        if (++j==e->length) j=0;
+    }
+    unsigned code=unpack(e->state,lane,e->rep->width);
+    return reconstruct(e->model,e->rep,code,inputs,n,work);
+}
+
+void check_representation(const Engine *e,unsigned lane,uint64_t actual)
+{
+    uint64_t work=0;
+    CHECK(e->rep && bit(detailed(e,lane,&work))==actual);
+}
+
+/* A change of representation takes no simulation time. When the
+ * target factors through the old projection, every preimage agrees. */
+static void choose(Engine *e,const Request *in)
+{
+    unsigned count=(in->step || in->fields) ? e->demand:in->all ? e->n:in->count;
+    unsigned fields=in->fields ? in->fields:e->fields;
+    const Representation *old=e->rep, *next=select_representation(e->model->fidelity,count ? fields:0);
+    e->frame.previous_model=old->name;
+    e->frame.representation=next->name;
+    if (old==next) return;
+    size_t bytes=live_bytes(next,e->n);
+    e->frame.switch_bytes=retained(e)+bytes;
+    uint8_t *state=calloc(bytes,1);
+    CHECK(state);
+    for (unsigned i=0;i<e->n;i++) {
+        unsigned x;
+        if (next->keep&~old->keep) {
+            x=detailed(e,i,&e->frame.map_work);
+            e->frame.restored++;
+        } else {
+            unsigned a=unpack(e->state,i,old->width);
+            x=__builtin_ctzll(old->fiber[a]);
+        }
+        put(state,i,next->width,next->encode[x]);
+        e->frame.map_work++;
+    }
+    free(e->state);
+    e->state=state;
+    e->rep=next;
+}
+
+static void evolve(Engine *e,const Request *in)
+{
+    remember(e,in);
+    const Representation *r=e->rep;
+    unsigned j=0;
+    for (unsigned i=0;i<e->n;i++) {
+        unsigned u=j<in->count && in->patch[j].lane==i ? in->patch[j++].symbol:in->base;
+        unsigned a=unpack(e->state,i,r->width);
+        put(e->state,i,r->width,r->next[a][u]);
+    }
+    e->frame.transitions+=e->n;
+    e->frame.tick++;
+    e->frame.reason="representation";
 }
 
 /* A short log still begins at the real prior. Otherwise at least one
@@ -244,6 +362,10 @@ static void forget_log(Engine *e)
 static uint64_t result(Engine *e,unsigned lane)
 {
     const Proof *p=e->proof;
+    if (e->rep) {
+        CHECK(!(e->fields&~e->rep->fields));
+        return bit(e->rep->value[unpack(e->state,lane,e->rep->width)]&e->fields);
+    }
     if (e->net) return network_read(e->net,lane,&e->frame);
     unsigned i=e->state ? e->state[lane]:replay(e,lane,p->window[e->fields]);
     return e->fields==p->fields ? p->result[i]:project_tuples(p->result[i],e->fields);
@@ -528,7 +650,11 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
              .policy=e->frame.policy,.reason="demand"};
     if (!validate(e,in,&f,why,length)) return false;
     e->frame=f;
-    if (in->step && e->net) {
+    if (e->rep) choose(e,in);
+    if (in->step && e->rep) {
+        evolve(e,in);
+        for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
+    } else if (in->step && e->net) {
         e->frame.reason="components";
         network_step(e->net,in,e->demand,&e->frame);
         for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);

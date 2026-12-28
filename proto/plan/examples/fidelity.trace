@@ -1,0 +1,15 @@
+fields cycle
+watch 0 31 900
+step 1 31=0
+fields *
+fields latest
+step 0 900=1
+step 1
+fields cycle
+step 0
+step 1 0=0
+fields latest identity
+fields *
+watch none
+step 1
+watch 0 31 900

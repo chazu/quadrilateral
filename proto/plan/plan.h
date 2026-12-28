@@ -16,6 +16,7 @@ typedef struct {
 
 typedef struct {
     struct Rules *rules;
+    struct Fidelity *fidelity;
     Front *front;
     QIr *ir;
     unsigned lanes, capacity, bits, controls, outputs, readings;
@@ -58,6 +59,7 @@ static inline uint64_t project_tuples(uint64_t tuples,unsigned fields)
     return result;
 }
 
+const char *plan_text(Front *f,const QfNode *n,const char *name);
 Front *open_program(const char *file);
 bool compile_boolean(Model *m,Front *f);
 bool compile_model(Model *m,const char *file);

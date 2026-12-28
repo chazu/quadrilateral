@@ -112,6 +112,7 @@ void compare_reference(Reference *r,const Request *in,const Engine *e,const Fram
             r->states[i]=after&r->filter[a>>m->controls];
             CHECK(r->states[i]);
         } else if (!in->fields) r->enabled[i]=in->all || listed;
+        if (frame->representation) check_representation(e,i,r->states[i]);
         if (listed) j++;
         uint64_t answer=0;
         if (r->enabled[i]) {

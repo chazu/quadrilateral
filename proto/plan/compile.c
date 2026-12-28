@@ -1,4 +1,5 @@
 #include "relate.h"
+#include "fidelity.h"
 
 static const char profile[] =
 #include "plan_schema.h"
@@ -43,6 +44,17 @@ static const QfNode *field(Front *f,const QfNode *node,const char *label)
 {
     unsigned k=feat_lookup(f,qf_sym(f,label));
     return k==QF_BOTTOM ? NULL:node_arc(node,k);
+}
+
+const char *plan_text(Front *f,const QfNode *n,const char *name)
+{
+    const QfNode *v=field(f,n,name);
+    if (!v || !(v->flags&NF_VALUE) || v->lo!=v->hi || f->types.v[v->type].kind!=TK_TEXT) return "";
+    Buf b={0};
+    qf_string_decode((Sym)(intptr_t)v->lo,&b);
+    const char *s=b.len && !memchr(b.s,0,b.len) ? qf_intern(f,b.s,b.len):"";
+    qf_buf_free(&b);
+    return s;
 }
 
 static bool number(Front *f,const QfNode *node,const char *name,unsigned high,unsigned *out)
@@ -92,8 +104,8 @@ static int compare(const void *a,const void *b)
 
 static bool roles(Model *m,const InstInfo **order)
 {
-    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, FACT, RULE, N };
-    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon","#Fact","#Rule"};
+    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, FACT, RULE, REP, INV, N };
+    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon","#Fact","#Rule","#Representation","#Invariant"};
     Front *f=m->front;
     unsigned type[N];
     for (unsigned i=0;i<N;i++) {
@@ -116,7 +128,7 @@ static bool roles(Model *m,const InstInfo **order)
         if (role==N) return refuse(in->name,"unrecognized instance in this profile");
         if (!structural_only(f,in))
             return refuse(in->name,"put equations on the phenomenon, not on role declarations");
-        if (role==RULE || role==FACT) continue;
+        if (role==RULE || role==FACT || role==REP || role==INV) continue;
         Field *axis=NULL;
         switch (role) {
         case SIZE:
@@ -259,7 +271,7 @@ bool compile_boolean(Model *m,Front *f)
     }
     const InstInfo **order=calloc(m->front->insts.n+1,sizeof *order);
     CHECK(order);
-    bool ok=m->ir && roles(m,order) && project_law(m) && compile_rules(m,order);
+    bool ok=m->ir && roles(m,order) && project_law(m) && compile_rules(m,order) && compile_fidelity(m,order);
     free(order);
     if (ok) return true;
     free_model(m);
@@ -269,6 +281,7 @@ bool compile_boolean(Model *m,Front *f)
 void free_model(Model *m)
 {
     free(m->rules);
+    free(m->fidelity);
     qi_free(m->ir);
     qf_free(m->front);
 }

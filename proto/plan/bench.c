@@ -46,9 +46,14 @@ static bool trial(const Model *m,const Proof *p,const Action *actions,size_t cou
         if (in->step && f.policy!=COMPOSED) sample->steps[f.policy]++;
         for (unsigned i=CONTINUOUS;i<=DEFERRED;i++) sample->steps[i]+=f.parts[i];
         sample->changes+=f.count;
-        uint64_t work=f.transitions+f.validations+f.guard_work;
+        uint64_t work=f.transitions+f.map_work+f.validations+f.guard_work;
         sample->work+=work;
         if (work>sample->burst) sample->burst=work;
+        if (f.switch_bytes>sample->state) sample->state=f.switch_bytes;
+        if (f.switch_bytes) {
+            size_t peak=allocated(e)-retained(e)+f.switch_bytes;
+            if (peak>sample->allocated) sample->allocated=peak;
+        }
         if (retained(e)>sample->state) sample->state=retained(e);
         if (allocated(e)>sample->allocated) sample->allocated=allocated(e);
         sample->digest=sample->digest*31+f.tick+f.count+f.fields;

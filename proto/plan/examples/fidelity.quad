@@ -1,0 +1,28 @@
+// A conserved tag and a persistent phase accompany three positions.
+#Transport: #Phenomenon & {
+    a:bool, b:bool, c:bool, input:bool
+    first:bool, second:bool, third:bool
+    phase:bool, mark:bool, tag:bool, carry:bool
+    laws:[.first == .b, .second == .c, .third == .input,
+          .mark == !.phase, .carry == .tag]
+}
+unit: #Transport
+population: #Population & {lanes:1024, history:3}
+a: #Register & {before:"unit.a", after:"unit.first", initial:false}
+b: #Register & {before:"unit.b", after:"unit.second", initial:false}
+c: #Register & {before:"unit.c", after:"unit.third", initial:false}
+phase: #Register & {before:"unit.phase", after:"unit.mark", initial:true}
+tag: #Register & {before:"unit.tag", after:"unit.carry", initial:true}
+drive: #Command & {path:"unit.input"}
+oldest: #Observe & {path:"unit.a"}
+latest: #Observe & {path:"unit.c"}
+cycle: #Observe & {path:"unit.phase"}
+identity: #Observe & {path:"unit.tag"}
+preserve: #Invariant & {field:"identity"}
+
+fine: #Representation & {keep:"*", cost:5}
+recent: #Representation & {keep:"phase tag c", cost:3}
+coarse: #Representation & {keep:"phase tag", cost:2}
+unstable: #Representation & {keep:"tag phase a", cost:1}
+forgetful: #Representation & {keep:"tag", cost:1}
+missing: #Representation & {keep:"phase", cost:1}

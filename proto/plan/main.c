@@ -2,6 +2,7 @@
 #include "profile.h"
 #include "bench.h"
 #include "compose.h"
+#include "fidelity.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
@@ -111,6 +112,9 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes,bool decision
            " bytes=%zu watching=%u history=%u packed=%u changed=%u\n",f->revision,f->tick,
            policy_name[f->policy],f->reason,f->transitions,f->restored,
            f->validations,f->guard_work,bytes,f->demand,f->history,f->packed,f->count);
+    if (f->representation)
+        printf("  representation=%s from=%s map_work=%" PRIu64 " switch_bytes=%zu\n",
+               f->representation,f->previous_model,f->map_work,f->switch_bytes);
     if (f->policy==COMPOSED)
         printf("  groups continuous=%u incremental=%u deferred=%u\n",
                f->parts[CONTINUOUS],f->parts[INCREMENTAL],f->parts[DEFERRED]);
@@ -191,10 +195,11 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
         if (oracle) compare_reference(oracle,&action.request,e,&frame);
         if (!quiet) print_frame(m,&frame,retained(e),decisions);
         if (action.request.step) steps[frame.policy]++;
-        transitions+=frame.transitions;
+        transitions+=frame.transitions+frame.map_work;
         validation+=frame.validations+frame.guard_work;
         changes+=frame.count;
         revisions++;
+        if (frame.switch_bytes>peak) peak=frame.switch_bytes;
         if (retained(e)>peak) peak=retained(e);
         free(action.request.patch);
     }
@@ -241,7 +246,7 @@ int main(int argc,char **argv)
     if (special>=0) { qf_free(front); return special; }
     if (!compile_boolean(&m,front)) return 1;
     bool ok=analyze(&m,&p);
-    if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); }
+    if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); explain_fidelity(&m,stdout); }
     else if (ok && counter) witness(&m,&p,stdout);
     else if (ok) {
         bool opened=trace && strcmp(trace,"-");

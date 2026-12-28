@@ -162,3 +162,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.
 
 [Temporal observations](TIME.md) derive first-hit windows and revocable advance permissions from a declared speed bound.
+
+[Automatic fidelity](FIDELITY.md) selects packed register projections and verifies restoration of the detailed state.

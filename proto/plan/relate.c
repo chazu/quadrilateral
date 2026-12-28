@@ -28,17 +28,6 @@ static const QfNode *at(Front *f,const QfNode *n,const char *name)
     return node_arc(n,feat_lookup(f,qf_sym(f,name)));
 }
 
-static const char *text(Front *f,const QfNode *n,const char *name)
-{
-    const QfNode *v=at(f,n,name);
-    if (!v || !(v->flags&NF_VALUE) || v->lo!=v->hi || f->types.v[v->type].kind!=TK_TEXT) return "";
-    Buf b={0};
-    qf_string_decode((Sym)(intptr_t)v->lo,&b);
-    const char *s=b.len && !memchr(b.s,0,b.len) ? qf_intern(f,b.s,b.len):"";
-    qf_buf_free(&b);
-    return s;
-}
-
 static QfNode *arc(Front *f,QfStore *out,unsigned i)
 {
     char a[]={(char)('a'+i/3),0}, b[]={(char)('a'+i%3),0};
@@ -49,7 +38,7 @@ static QfNode *arc(Front *f,QfStore *out,unsigned i)
 
 static bool lower(Front *f,const InstInfo *in,Compiled *c)
 {
-    const char *timing=text(f,in->node,"timing"), *support=text(f,in->node,"support");
+    const char *timing=plan_text(f,in->node,"timing"), *support=plan_text(f,in->node,"support");
     if (!strcmp(timing,"once") && !strcmp(support,"count")) c->rule.mode=COUNTED;
     else if (strcmp(support,"presence")) return false;
     else if (!strcmp(timing,"once")) c->rule.mode=DISTINCT;
@@ -59,7 +48,7 @@ static bool lower(Front *f,const InstInfo *in,Compiled *c)
     c->name=in->name;
     c->parent=RULE_LIMIT;
     if (is_subtype(f,in->node->type,type_lookup(f,qf_sym(f,"#Pipe")))) {
-        c->from=text(f,in->node,"from");
+        c->from=plan_text(f,in->node,"from");
         if (!*c->from) return false;
     }
     const QfNode *body=at(f,in->node,"body");
@@ -85,7 +74,7 @@ static bool lower(Front *f,const InstInfo *in,Compiled *c)
 static bool fact(const Model *m,const InstInfo *in,Fact *v)
 {
     Front *f=m->front;
-    const char *name=text(f,in->node,"field");
+    const char *name=plan_text(f,in->node,"field");
     unsigned i=0;
     while (i<m->outputs && strcmp(m->observe[i].name,name)) i++;
     if (i==m->outputs) return false;

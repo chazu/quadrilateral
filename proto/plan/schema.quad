@@ -27,3 +27,8 @@
 
 #Timeline: { low: %count, high: %count, rate: %count }
 #Crossing: { level: %count }
+
+// A representation keeps a projection of the register vector.
+// An invariant names an observation that must remain constant.
+#Representation: { keep: text, cost: %count }
+#Invariant: { field: text }

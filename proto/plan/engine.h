@@ -20,6 +20,9 @@ typedef struct {
     Policy policy;
     unsigned parts[POLICIES];
     const char *reason;
+    const char *representation, *previous_model;
+    uint64_t map_work;
+    size_t switch_bytes;
     unsigned count, previous_fields, fields, demand, history, packed;
     const Delta *changes;
 } Frame;
@@ -30,6 +33,7 @@ void stop_engine(Engine *e);
 /* The caller supplies sorted, distinct lanes. On refusal no state or
  * revision changes. The next accepted request replaces the frame. */
 bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length);
+void check_representation(const Engine *e,unsigned lane,uint64_t actual);
 size_t retained(const Engine *e);
 size_t allocated(const Engine *e);
 const Row *current_view(const Engine *e,unsigned *count);
