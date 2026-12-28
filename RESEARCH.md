@@ -166,3 +166,7 @@ Finish with a project decision for each question. Distinguish mathematical resul
 [End-to-end observation costs](proto/interfaces/DELIVERY.md#is-invalidation-worth-its-cost) include world updates and replica application. Binding identifiers once removes much of the apparent gain from skipping name lookups. Sparse invalidation still helped when one of 32 outputs changed. Run `make cost-bench`.
 
 [Evaluator dispatch](proto/interfaces/MODES.md) depends on the requested direction and whether type identity remains visible. Unification alone cannot certify input coverage or guarantee all answers. Run `make modes`.
+
+## Unified executable milestone
+
+[Observation-driven execution](proto/plan/README.md) brings declared relations, first-class requests, derived recovery and physical evaluation choices into a single prototype.
