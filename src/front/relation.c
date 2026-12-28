@@ -116,6 +116,7 @@ bad:
     ir->relation = r;
     if (!qi_ground_relation(f,ir,first)) return false;
     qi_recovery(ir);
+    qi_compose(ir);
     return true;
 }
 
@@ -142,4 +143,5 @@ void qi_relation_text(Buf *b, const QIr *ir)
                   r->total ? "total" : "partial", r->deterministic ? "functional" : "branching",
                   (unsigned long long)r->search_nodes);
     qi_recovery_text(b,ir);
+    qi_composition_text(b,ir);
 }

@@ -150,3 +150,9 @@ A missing packet can break the suffix guarantee. The evaluator restores live sta
 Use `mark` and `restore` on a trace. A checkpoint belongs to one immutable program and subscription. It stores the selection, retained packets and any necessary validation state. A restore replaces the published view against its current revision, advances the lineage and can move valid time backward. Reapply the returned frame to update a replica. The checkpoint remains reusable. These are in-memory checkpoints.
 
 `qp_retention` reports the predictive horizon and editable window. With complete packets, a suffix needs both the replay depth and the editable window to reconstruct the state before the earliest edit. Omissions may require a longer prefix. For editable histories the implementation always keeps a validation checkpoint immediately before the retained log. The saved copy reconstructs the current vector from that checkpoint. An append-only deferred checkpoint needs no live vector. Use `qp_checkpoint_bytes` to measure both cases.
+
+## Connected finite components
+
+The compiler tests the effect of each register and command in every context. For each requested field, `qp_required` follows the dependency closure through the old register paths. It keeps simultaneous feedback together. Each producer groups states that lead to the same consumer update in every context. `qp_distinguish` returns the command and other register values that defeat a proposed merge. `quad ir` reports unused registers, group members, dependencies and message counts.
+
+The proof belongs to one immutable IR and one port graph. A runtime-dependent model binding cannot enter this static cut. The scalar subscription follows its active binding and invalidates the old observation. Changing a finite law or static connection requires recompilation. A shared branch, uncertain initial domain, partial law or external reading keeps joint evaluation.

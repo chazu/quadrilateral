@@ -70,3 +70,8 @@ grep -q 'reason=incomplete-suffix' "$d/log"
 printf 'watch 1\nstep 0\nstep 1\nstep 1\nstep 0\nmark\nstep 1\nwatch 0\nrestore\nfields latest\n' | \
     "$quad" run "$dir/shift.quad" --trace - --verify >"$d/restart"
 grep -q 'reason=restart lineage=2' "$d/restart"
+"$quad" ir "$dir/coupled.quad" >"$d/net"
+test "$(grep -c 'supplies 2 messages' "$d/net")" = 2
+"$quad" ir "$dir/shift.quad" | grep -q '^unused register phase'
+"$quad" ir "$dir/feedback.quad" | grep -q '^group 0 a.old b.old'
+"$quad" ir "$dir/joint.quad" | grep -q '^composition joint: shared branch'

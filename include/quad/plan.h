@@ -32,6 +32,20 @@ typedef struct {
     const struct QpWitness *witness;
 } QpRecovery;
 
+typedef struct {
+    unsigned registers, commands, parents;
+    uint32_t depth;
+    uint8_t classes[QP_REGISTERS]; /* distinct messages by consumer */
+    uint8_t representative[QP_REGISTERS][QP_STATES];
+} QiPart;
+typedef struct {
+    const char *joint_reason;
+    unsigned count, retained;
+    unsigned uses[QP_FIELDS];       /* old registers affecting a field */
+    unsigned depends[QP_REGISTERS], drives[QP_REGISTERS];
+    QiPart parts[QP_REGISTERS];
+} QiComposition;
+
 typedef struct QiRelation {
     uint32_t lanes, history, edits, proof_budget;
     unsigned registers, commands, readings, outputs;
@@ -44,6 +58,7 @@ typedef struct QiRelation {
     uint64_t rows, search_nodes;
     bool total, deterministic;
     QpRecovery recovery;
+    const QiComposition *composition;
 } QiRelation;
 
 /* Unknown bits must have zero payload. A missing reading, a supplied
@@ -76,6 +91,11 @@ typedef struct {
     uint64_t before, after, commands, answers;
     uint32_t count;                  /* distinct state-command-successor triples */
 } QpProjection;
+/* For two values in the sender's original bit positions, return an
+ * assignment to all other registers and a command that separates them. */
+bool qp_distinguish(const QiRelation *r, unsigned sender, unsigned consumer,
+                    unsigned left, unsigned right, unsigned *context, unsigned *command);
+unsigned qp_required(const QiRelation *r, unsigned fields);
 uint64_t qp_universe(const QiRelation *law);
 uint64_t qp_answers(const QiRelation *law, uint64_t states, unsigned fields);
 QwStatus qp_project(const QiRelation *law, uint64_t before, QpEvidence evidence,

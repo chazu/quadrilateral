@@ -15,4 +15,6 @@ void qi_relation_text(Buf *b, const QIr *ir);
 bool qi_ground_relation(Front *f, QIr *ir, const InstInfo *first);
 void qi_recovery(QIr *ir);
 void qi_recovery_text(Buf *out, const QIr *ir);
+void qi_compose(QIr *ir);
+void qi_composition_text(Buf *out, const QIr *ir);
 #endif
