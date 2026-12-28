@@ -1,0 +1,17 @@
+#Inputs:#Phenomenon & {x:bool,y:bool,z:bool}
+input:#Inputs
+x:#Observe & {path:"input.x"}
+y:#Observe & {path:"input.y"}
+z:#Observe & {path:"input.z"}
+a:#Fact & {field:"x",row:{source:"north",target:"center"}}
+b:#Fact & {field:"y",row:{source:"center",target:"south"}}
+c:#Fact & {field:"z",row:{source:"west",target:"south"}}
+#Peer:#Join & {
+    right:{target:.left.target}
+    result:{source:.left.source,target:.right.source}
+}
+#Limited:#Follow & {lower:%count,upper:%count,law:.lower <= .upper}
+#Once:#Rule & {timing:"once",support:"presence"}
+paths:#Once & {body:#Follow}
+peers:#Once & {body:#Peer}
+reject:#Once & {body:#Limited & {lower:2,upper:1}}

@@ -10,10 +10,20 @@ typedef struct {
     uint32_t observation, key;
     uint32_t field; /* finite projection bit or QI_NONE for a world read */
 } QiFact;
+typedef struct { uint32_t left, right, result; } QiMatch;
+typedef enum { QREL_COUNT, QREL_PRESENT, QREL_CLOSURE, QREL_NEXT } QiRuleMode;
+typedef struct {
+    const char *name;
+    QiRuleMode mode;
+    uint32_t input, length;
+    QiMatch *terms;
+} QiRule;
+
 typedef struct QiRelations {
     uint32_t size, keys, nfacts, tables;
     const char **names;
     QiFact *facts;
+    QiRule *rules; /* table 1 is rules[0] */
 } QiRelations;
 
 typedef struct {
@@ -28,5 +38,6 @@ typedef struct {
 } QrelFrame;
 
 uint32_t qrel_key(const QiRelations *schema, const char *source, const char *target);
+uint32_t qrel_find(const QiRelations *schema, const char *name);
 const char *qrel_table(const QiRelations *schema, uint32_t table);
 #endif

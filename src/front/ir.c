@@ -274,6 +274,7 @@ char *qi_text(const QIr *ir)
         qf_buf_putc(&b, '\n');
     }
     qi_relation_text(&b, ir);
+    qi_facts_text(&b, ir);
     qf_buf_puts(&b, "dependencies\n");
     for (uint32_t i = 0; i < ir->ndeps; i++) {
         const QiDep *d = &ir->deps[i];

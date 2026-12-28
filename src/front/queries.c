@@ -11,7 +11,10 @@ const char qi_query_prelude[] =
     "#Command: {path:text, source:text}\n"
     "#Reading: {path:text, source:text}\n"
     "#Arc: {source:text, target:text}\n"
-    "#Fact: {field:text, row:#Arc}\n";
+    "#Fact: {field:text, row:#Arc}\n"
+    "#Join: {left:#Arc, right:#Arc, result:#Arc}\n"
+    "#Follow: #Join & {right:{source:.left.target}, result:{source:.left.source, target:.right.target}}\n"
+    "#Rule: {body:#Join, timing:text, support:text}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -290,7 +293,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
         }
     }
     bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
-    if (ok) ok = qi_compile_facts(f, ir, order);
+    if (ok) ok = qi_compile_facts(f, ir, order) && qi_compile_rules(f, ir, order);
     free(order);
     return ok && !f->nerrors;
 }

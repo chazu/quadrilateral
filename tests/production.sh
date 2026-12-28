@@ -104,3 +104,15 @@ cmp "$d/refplan" "$d/plan"
     --set unit.x=true@0 --set unit.y=true@1 --set unit.x=false@2 >"$d/facts"
 test "$(grep -c 'relation=facts source=north target=center delta=+1' "$d/facts")" = 2
 grep -q 'relation=facts source=north target=center delta=-1' "$d/facts"
+"$quad" ir "$dir/joins.quad" >"$d/matches"
+grep -q '^relation paths presence input=facts matches=64$' "$d/matches"
+grep -q '^relation reject presence input=facts matches=0$' "$d/matches"
+"$quad" run "$dir/joins.quad" --changes --until 1 \
+    --set input.x=true@0 --set input.y=true@0 --set input.z=true@0 >"$d/join"
+grep -q '^relation=paths source=north target=south delta=+1' "$d/join"
+grep -q '^relation=peers source=west target=center delta=+1' "$d/join"
+if grep -q '^relation=reject ' "$d/join"; then exit 1; fi
+sed 's/lower:2,upper:1/upper:1/' "$dir/joins.quad" >"$d/residual"
+if "$quad" check "$d/residual" >"$d/errors" 2>&1; then exit 1; fi
+grep -q 'unsupported relation' "$d/errors"
+echo 'Relations: typed joins and residual obligations passed'

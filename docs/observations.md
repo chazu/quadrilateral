@@ -185,3 +185,9 @@ Proofs depend on the declared relation and allowed evidence. Pricing depends on 
 The [fact declarations](../tests/data/observe/facts.quad) map named truth observations to rows with two text fields. Use `#Fact` with a `field` and a `row` of type `#Arc`. Participant names sort lexically. Repeated names have the same key, including through inherited types. Only an observed true value contributes support. An absent, false or unknown field cannot assert a fact.
 
 Read the base table with `qo_support(replica, QREL_BASE, qrel_key(ir->relations, source, target))`. The frame reports signed changes under `relations`. The CLI prints these with `--changes`. Support counts belong to the subscriber. The compiled feature structures stay immutable.
+
+### Typed joins
+
+In [the join example](../tests/data/observe/joins.quad), the same facts answer two questions. A path shares the endpoint of the left row with the start of the right. Peers share an endpoint. The output fields select the projected result. `#Follow` supplies the path pattern. A different subtype of `#Join` can express other identifications.
+
+The compiler unifies ground triples against the declared pattern. It evaluates inherited guards over fixed counts, integer constants and checked sums, differences and products. A false guard leaves zero matches. An unresolved expression or unsupported operator fails compilation. Use `qrel_find` to look up a result table and `qrel_key` to look up a row. The base table has the name `facts`.

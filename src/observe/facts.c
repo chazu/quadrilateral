@@ -24,7 +24,15 @@ uint32_t qrel_key(const QiRelations *s, const char *a, const char *b)
 
 const char *qrel_table(const QiRelations *s, uint32_t t)
 {
-    return s && !t ? "facts" : NULL;
+    if (!s || t>=s->tables) return NULL;
+    return t ? s->rules[t-1].name : "facts";
+}
+
+uint32_t qrel_find(const QiRelations *s, const char *name)
+{
+    if (s && name) for (uint32_t t=0; t<s->tables; t++)
+        if (!strcmp(name,qrel_table(s,t))) return t;
+    return QI_NONE;
 }
 
 static uint32_t cells(const QiRelations *s) { return s->tables*s->keys; }
@@ -123,6 +131,14 @@ QwStatus qrel_sample(const QrelStore *s, const QoValue *old, const QoFrame *fram
         for (uint32_t j=0; j<frame->count; j++)
             if (frame->changes[j].field==fact->observation) v=frame->changes[j].add;
         if (v.kind==QO_TRUTH && v.truth==QO_TRUE) fresh[fact->key]++;
+    }
+    for (unsigned j=1; j<schema->tables; j++) {
+        const QiRule *rule=&schema->rules[j-1];
+        for (unsigned k=0; k<rule->length; k++) {
+            QiMatch term=rule->terms[k];
+            if (fresh[term.left] && fresh[term.right]) fresh[j*schema->keys+term.result]=1;
+            out->probes++;
+        }
     }
     QwStatus st=changes(schema,fresh,frame->snapshot ? NULL : s->counts,out);
     free(fresh);

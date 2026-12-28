@@ -67,4 +67,10 @@ void qi_facts_text(Buf *b, const QIr *ir)
         qf_buf_printf(b,"fact %s from %s: %s -> %s\n",q->name,ir->observations[q->observation].name,
                       s->names[q->key/s->size],s->names[q->key%s->size]);
     }
+    static const char *const mode[]={"count","presence","closure","previous-boundary"};
+    for (uint32_t i=1; i<s->tables; i++) {
+        const QiRule *r=s->rules+i-1;
+        qf_buf_printf(b,"relation %s %s input=%s matches=%u\n",r->name,mode[r->mode],
+                      qrel_table(s,r->input),r->length);
+    }
 }
