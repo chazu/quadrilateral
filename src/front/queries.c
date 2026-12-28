@@ -164,6 +164,13 @@ static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObserva
     if (limit && limit->type != f->top && q->mode != QI_AT_LEAST) return false;
     if (kind && q->mode == QI_TRUTH) return false;
     if (!q->path || (q->lifetime && phenomenon(ir, q->lifetime) == QI_NONE)) return false;
+    if (mode && !strcmp(mode,"forecast")) {
+        q->owner=phenomenon(ir,q->path);
+        q->mode=QI_FORECAST;
+        q->refresh=true;
+        for (unsigned i=0; i<ir->nkernels; i++) if (ir->kernels[i].phen==q->owner) return true;
+        return false;
+    }
     if (mode && (!strcmp(mode, "model") || !strcmp(mode, "alive"))) {
         q->owner = phenomenon(ir, q->path);
         q->mode = !strcmp(mode, "model") ? QI_MODEL_NAME : QI_ALIVE;

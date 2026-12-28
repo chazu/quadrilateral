@@ -314,6 +314,27 @@ QwStatus qw_run(QWorld *w, int64_t until);
 QwStatus qw_input(QWorld *w, const char *path, QInterval v);
 QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask);
 
+/* A tentative prediction belongs to its issuing boundary and lineage.
+ * Read it only after settlement. Preview never advances the clock. */
+typedef struct {
+    QwPhen producer;
+    unsigned attachment; /* 0 base, 1 active model */
+    uint64_t lineage, revision;
+    int64_t issued;
+    QkPrediction window;
+    size_t assumptions;
+} QwForecast;
+typedef struct {
+    QnCell cell;
+    uint32_t slot;
+    QInterval range; /* a set mask in lo for an enumeration */
+    bool explicit_range;
+} QwAssumption;
+
+QwStatus qw_preview(QWorld *w, QwPhen producer, bool renew);
+QwStatus qw_forecast(const QWorld *w, QwPhen producer, QwForecast *out);
+bool qw_forecast_valid(const QWorld *w, const QwForecast *forecast);
+QwStatus qw_assumption(const QWorld *w, const QwForecast *forecast, size_t index, QwAssumption *out);
 int64_t   qw_now(const QWorld *w);
 uint64_t  qw_lineage(const QWorld *w); /* local delivery identity, changes after restore */
 uint64_t  qw_boundaries(const QWorld *w);

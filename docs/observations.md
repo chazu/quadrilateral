@@ -223,3 +223,9 @@ A pure equality join over N names with a two-field projection has exactly N³ ma
 `qrel_method` selects automatic, scan or indexed updates. The automatic policy compares the number of affected terms with a full traversal. `qrel_point` evaluates one immediate output from a supplied input bag. `qrel_index_bytes` measures the three indexes. The current compiler admits up to 64 names in a join and checks at most 1,048,576 candidate triples per rule.
 
 Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check. The first M3 run compiled the program and built its 405,516 bytes of indexes in 18.68 ms. Over 128 updates the sparse automatic method averaged 6.28 µs against 37.48 µs for scanning. Dense replacement took 33.86 µs with scanning and 128.57 µs with forced indexing. A single requested row took 0.53 to 0.64 µs. These times exclude generating the edits, verification and external delivery. The sparse trace includes a dense initial load.
+
+## Forecasts
+
+Declare `mode:"forecast"` with the path of an evolving producer. The [example](../tests/data/observe/prediction.quad) adds a reader to `examples/tank.quad`. The CLI previews a selected forecast at each settled sample. From C call `qw_preview` explicitly. It does not move the clock. `qw_forecast` returns the earliest active attachment's tentative prediction, issue time, revision, lineage and assumption count. `qw_assumption` resolves the cell and allowed range.
+
+A renewal at the same tick retracts the old identity. Before relying on a prediction, check `qw_forecast_valid`. A horizon or event alone cannot identify a revision. An invalidated prediction is absent until the next preview.

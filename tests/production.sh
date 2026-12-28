@@ -141,3 +141,6 @@ grep -q '^relation=paths source=a target=d delta=-1' "$d/reverse"
 sed 's/timing:"closure"/timing:"next"/' "$dir/feedback-rule.quad" >"$d/future"
 if "$quad" check "$d/future" >"$d/err" 2>&1; then exit 1; fi
 grep -q 'positive current rule' "$d/err"
+"$quad" ir examples/tank.quad "$dir/prediction.quad" | grep -q 'forecast tank tentative, tick 10^-6 s'
+"$quad" run examples/tank.quad "$dir/prediction.quad" --changes >"$d/forecast"
+grep -q '^+ forecast tentative revision=1 issued=0 horizon=' "$d/forecast"

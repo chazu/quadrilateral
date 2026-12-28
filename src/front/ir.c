@@ -245,13 +245,14 @@ char *qi_text(const QIr *ir)
                       ir->lifetimes[i].when ? ir->lifetimes[i].when : "external");
     for (uint32_t i = 0; i < ir->nobservations; i++) {
         const QiObservation *v = &ir->observations[i];
-        static const char *const modes[] = {"bool", "model", "binding", "alive", "quanta", "decimal", "at_least"};
+        static const char *const modes[] = {"bool", "model", "binding", "alive", "quanta", "decimal", "at_least", "forecast"};
         qf_buf_printf(&b, "observe %s: %s %s", v->name, modes[v->mode], v->path);
         if (v->by_model) {
             const QiPhen *p = &ir->phens[v->owner];
             for (uint32_t m = 0; m < p->nmodels; m++)
                 qf_buf_printf(&b, " %s -> %s", p->models[m], ir->cells[v->by_model[m]].path);
         } else if (v->cell != QI_NONE) qf_buf_printf(&b, " -> %s", ir->cells[v->cell].path);
+        if (v->mode == QI_FORECAST) qf_buf_printf(&b, " tentative, tick 10^%d s", ir->tick_scale);
         if (v->quantity != QI_NONE) {
             const QiKind *k = &ir->kinds[v->quantity];
             qf_buf_printf(&b, " kind %s scale %d", k->name, k->scale);

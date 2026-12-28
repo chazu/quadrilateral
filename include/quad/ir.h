@@ -319,7 +319,7 @@ typedef struct {
 
 /* Observations are ordered by their public names. An alias retains its
  * source path but resolves to the same cell as its canonical path. */
-typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE, QI_QUANTA, QI_DECIMAL, QI_AT_LEAST } QiObservationMode;
+typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE, QI_QUANTA, QI_DECIMAL, QI_AT_LEAST, QI_FORECAST } QiObservationMode;
 typedef struct { const char *name, *when; } QiLifetime;
 typedef struct {
     const char *name, *path;

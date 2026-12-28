@@ -277,8 +277,23 @@ static bool switches_to(const QIr *ir, QWorld *w, Switch *sw, size_t nsw, int64_
     }
 }
 
-static bool observations(const QIr *ir, const QWorld *w, const bool *selected, bool table)
+static bool preview(const QIr *ir, QWorld *w, const bool *selected)
 {
+    for (uint32_t i=0; i<ir->nobservations; i++) {
+        const QiObservation *q=ir->observations+i;
+        if (!selected[i] || q->mode!=QI_FORECAST) continue;
+        QwStatus st=qw_preview(w,q->owner,false);
+        if (st && st!=QW_EINAPPLICABLE) {
+            fprintf(stderr,"quad: forecast %s: %s\n",q->name,qw_error(w));
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool observations(const QIr *ir, QWorld *w, const bool *selected, bool table)
+{
+    if (!preview(ir,w,selected)) return false;
     for (uint32_t i = 0; i < ir->nobservations; i++) if (selected[i]) {
         QoValue v;
         if (qo_read(ir, w, i, &v) != QW_OK) {
@@ -295,6 +310,7 @@ static bool observations(const QIr *ir, const QWorld *w, const bool *selected, b
 
 static bool changes_at(const QIr *ir, QWorld *w, const bool *selected, QoStream *stream)
 {
+    if (!preview(ir,w,selected)) return false;
     const QoFrame *f;
     QwStatus status = qo_sample(stream, w, selected, &f);
     if (status != QW_OK) {

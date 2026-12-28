@@ -40,6 +40,8 @@ typedef struct {
     QConv          *to_cell;    /* slot scale to cell scale */
     bool            via_model;  /* a slot resolves through a port that depends on a model */
     bool            predicted;
+    uint64_t        revision;
+    int64_t         issued;
     QkPrediction    pred;
     Assume         *as;
     size_t          nas, capas;
@@ -167,7 +169,7 @@ struct QWorld {
 
     int64_t    now;
     uint64_t   boundaries, advances, switches, starts, ends;
-    uint64_t   lineage, storage_generation;
+    uint64_t   lineage, storage_generation, predictions;
 
     QwKind     boolean;     /* the built-in kind */
     QnGroup    build_group; /* the group of new propagators outside a model: 0, or an instance's */
@@ -1652,8 +1654,70 @@ static QwStatus predict(QWorld *w, QwPhen id, Att *a)
         return fail(w, QW_EKERNEL, "%s: kernel '%s' predicted a horizon that is not after now", p->name, a->k->name);
     if (pr.event_lo != QK_NO_TIME && (pr.event_lo <= w->now || pr.event_hi < pr.event_lo))
         return fail(w, QW_EKERNEL, "%s: kernel '%s' predicted an invalid event time", p->name, a->k->name);
+    if (w->predictions == UINT64_MAX) return QW_ETIME;
+    a->revision = ++w->predictions;
+    a->issued = w->now;
     a->pred = pr;
     a->predicted = true;
+    return QW_OK;
+}
+
+static int64_t first_limit(QkPrediction p)
+{
+    return p.horizon < p.event_lo ? p.horizon : p.event_lo;
+}
+
+QwStatus qw_preview(QWorld *w, QwPhen id, bool renew)
+{
+    if (!w || id >= w->nphens) return QW_ENAME;
+    if (!qn_settled(w->net)) return QW_EINAPPLICABLE;
+    bool found=false;
+    for (int i=0; i<2; i++) {
+        Att *a=running(w,id,i);
+        if (!a) continue;
+        found=true;
+        if (a->predicted && !renew) continue;
+        a->predicted=false;
+        QwStatus st=predict(w,id,a);
+        if (st) return st;
+    }
+    return found ? QW_OK : QW_EINAPPLICABLE;
+}
+
+QwStatus qw_forecast(const QWorld *w, QwPhen id, QwForecast *out)
+{
+    if (!w || !out || id>=w->nphens) return QW_ENAME;
+    const Phen *p=w->phens+id;
+    if (!p->alive) return QW_EINAPPLICABLE;
+    const Att *best=NULL;
+    unsigned slot=0;
+    for (unsigned i=0; i<2; i++) {
+        const Att *a=i ? (p->active==NO_MODEL ? NULL : &p->models[p->active].att) : &p->base;
+        if (a && a->predicted && (!best || first_limit(a->pred)<first_limit(best->pred))) {
+            best=a; slot=i;
+        }
+    }
+    if (!best) return QW_EINAPPLICABLE;
+    *out=(QwForecast){id,slot,w->lineage,best->revision,best->issued,best->pred,best->nas};
+    return QW_OK;
+}
+
+bool qw_forecast_valid(const QWorld *w, const QwForecast *v)
+{
+    QwForecast f;
+    return v && !qw_forecast(w,v->producer,&f) && f.attachment==v->attachment &&
+        f.lineage==v->lineage && f.revision==v->revision && f.issued==v->issued &&
+        f.assumptions==v->assumptions && f.window.horizon==v->window.horizon &&
+        f.window.event_lo==v->window.event_lo && f.window.event_hi==v->window.event_hi;
+}
+
+QwStatus qw_assumption(const QWorld *w, const QwForecast *v, size_t index, QwAssumption *out)
+{
+    if (!out || !qw_forecast_valid(w,v) || index>=v->assumptions) return QW_EINAPPLICABLE;
+    const Phen *p=&w->phens[v->producer];
+    const Att *a=v->attachment ? &p->models[p->active].att : &p->base;
+    const Assume *s=&a->as[index];
+    *out=(QwAssumption){s->cell,s->slot,s->range,s->explicit_};
     return QW_OK;
 }
 
@@ -3608,6 +3672,11 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
             Att *a = att_of(w, (QwPhen) i, m);
             if (!a->k) continue;
             a->predicted = get(&in) != 0;
+            if (a->predicted) {
+                if (w->predictions == UINT64_MAX) return QW_ETIME;
+                a->revision = ++w->predictions;
+                a->issued = w->now;
+            }
             a->pred.horizon = (int64_t) get(&in);
             a->pred.event_lo = (int64_t) get(&in);
             a->pred.event_hi = (int64_t) get(&in);
@@ -3755,6 +3824,7 @@ QwStatus qw_stage_world(QWorld *w, QWorld *b)
     size_t size;
     QwStatus st = qw_snapshot(w, &bytes, &size);
     if (st) return st;
+    b->predictions = w->predictions;
     st = qw_restore(b, bytes, size);
     free(bytes);
     if (st) return fail(w, st, "cannot restore private world: %s", qw_error(b));

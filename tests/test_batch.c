@@ -1,5 +1,6 @@
 #include "test.h"
 #include "quad/world.h"
+#include "quad/observe.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -177,4 +178,58 @@ void test_batch_kernel(void)
     }
     qw_free(w);
     qw_free(ref);
+}
+
+void test_kernel_forecast(void)
+{
+    static const QkSlot slots[] = {
+        {"input", QK_IN, "", 0, {Q_NINF, Q_INF}},
+        {"output", QK_STATE, "", 0, {Q_NINF, Q_INF}}
+    };
+    const QkKernel k = {
+        .abi_version=QK_ABI_VERSION, .size=sizeof k, .qr_version=QR_VERSION,
+        .flags=QK_EVOLVE | QK_ISOLATED, .name="counter", .slots=slots, .nslots=2,
+        .create=open_counter, .destroy=close_counter, .predict=predict_counter, .advance=step_counter,
+        .save=save_counter, .restore=restore_counter
+    };
+    QWorld *w=counter(&k);
+    CHECK(!qw_run(w,0));
+    uint64_t h=qw_hash(w);
+    QwForecast first,second;
+    CHECK(!qw_preview(w,0,false) && !qw_forecast(w,0,&first));
+    CHECK(first.issued==0 && first.window.horizon==2 && first.window.event_lo==2 && first.assumptions==1);
+    QwAssumption a;
+    CHECK(!qw_assumption(w,&first,0,&a) && a.explicit_range && a.range.lo==1 && a.range.hi==1);
+    CHECK(!qw_preview(w,0,true) && !qw_forecast(w,0,&second));
+    CHECK(first.revision!=second.revision && qw_now(w)==0 && qw_hash(w)==h);
+    CHECK(!qw_forecast_valid(w,&first) && qw_forecast_valid(w,&second));
+    CHECK(!qw_input(w,"counter.input",qi_point(4)));
+    CHECK(!qw_forecast_valid(w,&second) && qw_assumption(w,&second,0,&a)==QW_EINAPPLICABLE);
+    CHECK(!qw_preview(w,0,false) && !qw_forecast(w,0,&first) && !qw_assumption(w,&first,0,&a));
+    CHECK(a.range.lo==4);
+    CHECK(!qw_run(w,1) && qw_forecast_valid(w,&first));
+    CHECK(!qw_run(w,2) && !qw_forecast_valid(w,&first));
+    qw_free(w);
+
+    const char *name="predict.quad";
+    const char *src="#Counter:#Phenomenon & {input:%count,output:%count,evaluator:\"counter\"}\n"
+                    "p:#Counter & {input:1,output:0}\nnext:#Observe & {path:\"p\",mode:\"forecast\"}\n";
+    const QkKernel *kernels[]={&k};
+    QiOptions options={.kernels=kernels,.nkernels=1};
+    char *diag=NULL;
+    QIr *ir=qi_compile(&name,&src,1,&options,&diag);
+    CHECK(ir && !qi_instantiate(ir,1,&options,&w,NULL));
+    if (!ir) fprintf(stderr,"%s",diag);
+    free(diag);
+    if (!ir) return;
+    QoStream *stream=qo_subscribe(ir,1,2);
+    const QoFrame *f=NULL;
+    CHECK(!qw_run(w,0) && !qw_preview(w,0,false) && !qo_sample(stream,w,NULL,&f));
+    CHECK(f && f->count==1 && f->changes[0].add.kind==QO_FORECAST);
+    CHECK(!qw_preview(w,0,true) && !qo_sample(stream,w,NULL,&f));
+    CHECK(f && f->count==1 && f->changes[0].remove.forecast.revision==1 &&
+          f->changes[0].add.forecast.revision==2 && f->time==0);
+    qo_unsubscribe(stream);
+    qi_free(ir);
+    qw_free(w);
 }

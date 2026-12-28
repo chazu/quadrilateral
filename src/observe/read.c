@@ -37,6 +37,12 @@ QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out)
         if (!qw_alive(w, id)) return QW_OK;
         out->lifetime = qw_lifetime(w, id);
     }
+    if (v->mode == QI_FORECAST) {
+        QwStatus st = qw_forecast(w, v->owner, &out->forecast);
+        if (st == QW_EINAPPLICABLE) { *out = (QoValue){0}; return QW_OK; }
+        out->kind = QO_FORECAST;
+        return st;
+    }
     if (v->mode == QI_ALIVE) {
         out->kind = QO_TRUTH;
         out->truth = qw_alive(w, v->owner) ? QO_TRUE : QO_FALSE;
@@ -97,7 +103,16 @@ void qo_format(QoValue value, char *out, size_t size)
         value.kind == QO_NAME ? value.name :
         value.truth == QO_FALSE ? "false" : value.truth == QO_TRUE ? "true" : "unknown";
     char formatted[256];
-    if (value.kind == QO_QUANTA) {
+    if (value.kind == QO_FORECAST) {
+        QwForecast f=value.forecast;
+        char event[64]="none";
+        if (f.window.event_lo != QK_NO_TIME)
+            snprintf(event,sizeof event,"[%" PRId64 ",%" PRId64 "]",f.window.event_lo,f.window.event_hi);
+        snprintf(formatted,sizeof formatted,"tentative revision=%" PRIu64 " issued=%" PRId64
+                 " horizon=%" PRId64 " event=%s assumptions=%zu",
+                 f.revision,f.issued,f.window.horizon,event,f.assumptions);
+        text=formatted;
+    } else if (value.kind == QO_QUANTA) {
         snprintf(formatted, sizeof formatted, "[%" PRId64 ",%" PRId64 "] %s", value.quanta.lo, value.quanta.hi, value.unit->name);
         text = formatted;
     } else if (value.kind == QO_DECIMAL) {
