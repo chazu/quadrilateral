@@ -1,0 +1,56 @@
+// A successor with ready=false gives the next command a veto.
+// The evaluator can always choose ready=true instead.
+#Choice: #Phenomenon & {
+    data:bool, ready:bool, input:bool, valid:bool
+    next:bool, keep:bool
+    accept: .valid == (.ready || (.data && .input) || (!.data && !.input))
+    flip: .next == ((.data && !.input) || (!.data && .input))
+}
+law: #Choice & {valid:true}
+population: #Population & {lanes:1, history:64}
+data: #Register & {before:"law.data", after:"law.next", initial:false}
+ready: #Register & {before:"law.ready", after:"law.keep", initial:true}
+toggle: #Command & {path:"law.input"}
+answer: #Observe & {path:"law.data"}
+owner: #Authority & {inputs:"all", reads:"state", choose:"successor", publish:"batch"}
+open:#Observe & {path:"law.ready"}
+ab:#Fact & {field:"answer",row:{source:"a",target:"b"}}
+bc:#Fact & {field:"open",row:{source:"b",target:"c"}}
+reach:#Rule & {body:#Follow,timing:"closure",support:"presence"}
+previous:#Rule & {body:#Follow,timing:"next",support:"presence"}
+timeline:#Timeline & {low:0,high:0,rate:1,history:2,ahead:8,watch:"answer"}
+contact:#Crossing & {level:80}
+
+// Physical inputs and bindings share the journal's clock.
+%span:{dimension:"m",scale:-3}
+#Meter:#Phenomenon & {x:%span,y:%span @derived,law:.y == .x/2}
+meter:#Meter & {x:0mm}
+#Measure:#Observe & {path:"meter.y",kind:"%span"}
+precise:#Measure & {mode:"decimal"}
+enclosed:#Measure & {mode:"quanta"}
+threshold:#Measure & {mode:"at_least",threshold:%span & 2mm}
+cd:#Fact & {field:"threshold",row:{source:"c",target:"d"}}
+
+%units:{dimension:"1",scale:0,conserved:true}
+#Terminal:#Port & {flag:bool}
+#Wide:#Model & {amount:%units,flag:bool,view:#Terminal & {flag:.flag}}
+#Small:#Model & {amount:%units,flag:bool,view:#Terminal & {flag:.flag}}
+#Store:#Phenomenon & {
+    model:"wide"
+    wide:#Wide
+    small:#Small
+    view:#Terminal
+    shrink:#Map & {from:"wide",to:"small",evaluator:"native.transfer"}
+    expand:#Map & {from:"small",to:"wide",evaluator:"native.transfer"}
+}
+store:#Store & {wide:{amount:17,flag:true},small:{flag:false}}
+active:#Observe & {path:"store",mode:"model"}
+port:#Observe & {path:"store.view",mode:"binding"}
+bound:#Observe & {path:"store.view.flag"}
+
+first:#CommitInput & {at:1,path:"meter.x",value:%span & 3mm}
+narrow:#CommitSwitch & {at:2,owner:"store",model:"small"}
+span:#CommitInput & {at:2,path:"meter.x",value:%span & >=3mm & <=5mm}
+raise:#CommitInput & {at:4,path:"meter.x",value:%span & 6mm}
+widen:#CommitSwitch & {at:5,owner:"store",model:"wide"}
+last:#CommitInput & {at:7,path:"meter.x",value:%span & 1mm}

@@ -146,6 +146,50 @@ static QwStatus assign(const QIr *ir, QWorld *w, bool active, unsigned x, int u,
     return qw_stage_sets(w,a.cell,a.value,a.n);
 }
 
+static unsigned after(const QiAuthority *a, int64_t tick)
+{
+    unsigned lo=0, hi=a->scheduled;
+    while (lo<hi) {
+        unsigned mid=lo+(hi-lo)/2;
+        if (a->schedule[mid].at<=tick) lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
+
+/* The accepted journal supplies the clock. A correction replays the
+ * same declared world inputs before evaluating the new observations. */
+static QwStatus scheduled(const QIr *ir, QWorld *w)
+{
+    const QiAuthority *a=ir->relation->authority;
+    int64_t tick=qw_now(w);
+    unsigned first=after(a,tick-1), end=after(a,tick);
+    if (first==end) return QW_OK;
+    unsigned mid=first;
+    while (mid<end && a->schedule[mid].cell!=QI_NONE) mid++;
+    unsigned count=mid-first;
+    if (count) {
+        QnCell *cells=malloc(count*sizeof *cells);
+        QInterval *values=malloc(count*sizeof *values);
+        if (!cells || !values) { free(cells); free(values); return QW_ENOMEM; }
+        for (unsigned j=0; j<count; j++) {
+            cells[j]=a->schedule[first+j].cell;
+            values[j]=a->schedule[first+j].value;
+        }
+        QwStatus st=qw_stage_intervals(w,cells,values,count);
+        free(cells);
+        free(values);
+        if (st) return st;
+    }
+    for (unsigned i=mid; i<end; i++) {
+        const QiScheduled *e=a->schedule+i;
+        const QiPhen *p=ir->phens+e->owner;
+        QwStatus st=qi_switch(ir,w,p->name,p->models[e->model]);
+        if (st) return st;
+    }
+    return qw_run(w,tick);
+}
+
 /* Stage derived rows inside the same private branch as the choice.
  * Advancing the rule clock is an explicit consequence of a step.
  * A same-time selection, restore or rebranch only rebinds the view. */
@@ -163,7 +207,11 @@ static QwStatus derive(const QaSession *s, Branch *b, bool advance, bool forecas
             QtPermit permit;
             int64_t t=qw_now(b->w);
             if (t>INT64_MAX-ir->timelines[j].ahead) return QW_ETIME;
-            st=qt_predict(b->w,j,t+ir->timelines[j].ahead,NULL,&permit);
+            const QiAuthority *a=ir->relation->authority;
+            unsigned next=after(a,t);
+            int64_t end=t+ir->timelines[j].ahead;
+            if (next<a->scheduled && a->schedule[next].at<end) end=a->schedule[next].at;
+            st=qt_predict(b->w,j,end,NULL,&permit);
             if (st) return st;
         }
     }
@@ -226,6 +274,7 @@ static QwStatus perform(const QaSession *s, Branch *b, QaCommand cmd, uint64_t i
             if (!st) st=assign(s->ir,b->w,true,prior.state,cmd.input,result.state);
             if (!st) st=qw_run(b->w,qw_now(b->w)+1);
             if (!st) st=assign(s->ir,b->w,true,result.state,-1,-1);
+            if (!st && r->authority->scheduled) st=scheduled(s->ir,b->w);
         }
     }
     if (st) return st;
@@ -308,6 +357,15 @@ QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *cmd, size_t n
     if (!st) st=publish(s,&b,out);
     discard(&b);
     return st;
+}
+
+QwStatus qa_commit_if(QaSession *s, uint64_t parent, const QtPermit *permit,
+                      QaCommand step, const QaFrame **out)
+{
+    if (!s || !permit || !out || step.action!=QA_STEP) return QW_ETYPE;
+    if (parent!=s->frame.revision) return QW_ETIME;
+    if (!qt_valid(s->current.w,permit) || permit->safe<=qw_now(s->current.w)) return QW_EINAPPLICABLE;
+    return qa_commit(s,parent,&step,1,out);
 }
 
 bool qa_verify(const QaSession *s)

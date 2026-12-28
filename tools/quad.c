@@ -531,6 +531,7 @@ int main(int argc, char **argv)
     int64_t every = every_text ? parse_time(every_text, ir->tick_scale) : until;
     if (until < 0 || every < 0 || (until_text && every == 0)) {
         fprintf(stderr, "quad: a time is a number and a unit, for example 1000s or 20min\n");
+        qi_free(ir);
         return 2;
     }
 
@@ -539,6 +540,7 @@ int main(int argc, char **argv)
         if (sw[i].at < 0 || !until_text || sw[i].at > until) {
             fprintf(stderr, "quad: %s %s=%s@%s: the time must be a time of the run, so --until must give a later time\n",
                     sw[i].set ? "--set" : "--switch", sw[i].phen, sw[i].model, sw[i].when);
+            qi_free(ir);
             return 2;
         }
     }
@@ -565,14 +567,22 @@ int main(int argc, char **argv)
     }
 
     /* the cells to print: the ones that --show names, or every field */
-    const QiCell **cols = calloc(ir->ncells + 1, sizeof *cols);
+    size_t capacity = show ? 1 : (size_t)ir->ncells+1;
+    if (show) for (const char *s=show; *s; s++) capacity+=*s==',';
+    const QiCell **cols = calloc(capacity, sizeof *cols);
+    if (!cols) { free(selected); qi_free(ir); return 1; }
     size_t ncols = 0;
     if (show) {
         char *list = strdup(show);
+        if (!list) { free(cols); free(selected); qi_free(ir); return 1; }
         for (char *p = strtok(list, ","); p; p = strtok(NULL, ",")) {
             const QiCell *c = find_cell(ir, p);
             if (!c) {
                 fprintf(stderr, "quad: no cell %s. `quad ir` lists the cells\n", p);
+                free(list);
+                free(cols);
+                free(selected);
+                qi_free(ir);
                 return 2;
             }
             cols[ncols++] = c;
@@ -588,6 +598,9 @@ int main(int argc, char **argv)
     if (qi_instantiate_group(ir, seed, &options, group, &w, &error) != QW_OK) {
         fprintf(stderr, "quad: %s\n", error ? error : "cannot build the world");
         free(error);
+        free(cols);
+        free(selected);
+        qi_free(ir);
         return 1;
     }
     int status = 0;
@@ -635,7 +648,7 @@ int main(int argc, char **argv)
         for (uint32_t i = 0; i < ir->nobservations; i++)
             if (selected[i]) printf("  %14s", ir->observations[i].name);
         putchar('\n');
-        for (int64_t t = 0; !status; t = t + every > until ? until : t + every) {
+        for (int64_t t = 0; !status; t += every < until-t ? every : until-t) {
             if (!switches_to(ir, w, sw, nsw, t)) {
                 status = 1;
                 break;

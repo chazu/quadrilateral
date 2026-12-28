@@ -1,0 +1,73 @@
+ok: 3 phenomena, 12 cells, 6 laws and kernels
+heater.current     2 A
+heater.power       100 W
+heater.resistance  25 ohm
+heater.voltage     50 V
+lamp.current       0.12 A
+lamp.power         1.44 W
+lamp.resistance    100 ohm
+lamp.voltage       12 V
+sensor.current     0.01 .. 0.02 A
+sensor.power       0.009 .. 0.042 W
+sensor.resistance  95 .. 105 ohm
+sensor.voltage     0.95 .. 2.1 V
+quadrilateral ir 1
+tick 10^-6 s
+base deg
+kind %current: A, scale -3
+kind %power: m^2 kg s^-3, scale -3
+kind %resistance: m^2 kg s^-3 A^-2, scale -3
+kind %voltage: m^2 kg s^-3 A^-1, scale -3
+phenomenon heater: #Resistor
+  cell heater.current: %current = 2
+  cell heater.power: %power = any
+  cell heater.resistance: %resistance = 25
+  cell heater.voltage: %voltage = any
+  propagator P0, in an epoch: heater.power = heater.voltage * heater.current
+    law heater.heat: .power == (.voltage * .current)
+  propagator P1, in an epoch: heater.voltage = heater.current * heater.resistance
+    law heater.ohm: .voltage == (.current * .resistance)
+phenomenon lamp: #Resistor
+  cell lamp.current: %current = any
+  cell lamp.power: %power = any
+  cell lamp.resistance: %resistance = 100
+  cell lamp.voltage: %voltage = 12
+  propagator P2, in an epoch: lamp.power = lamp.voltage * lamp.current
+    law lamp.heat: .power == (.voltage * .current)
+  propagator P3, in an epoch: lamp.voltage = lamp.current * lamp.resistance
+    law lamp.ohm: .voltage == (.current * .resistance)
+phenomenon sensor: #Resistor
+  cell sensor.current: %current = 0.01 .. 0.02
+  cell sensor.power: %power = any
+  cell sensor.resistance: %resistance = 95 .. 105
+  cell sensor.voltage: %voltage = any
+  propagator P4, in an epoch: sensor.power = sensor.voltage * sensor.current
+    law sensor.heat: .power == (.voltage * .current)
+  propagator P5, in an epoch: sensor.voltage = sensor.current * sensor.resistance
+    law sensor.ohm: .voltage == (.current * .resistance)
+dependencies
+  heater.current: narrowed by P0, P1
+  heater.power: narrowed by P0
+  heater.resistance: narrowed by P1
+  heater.voltage: narrowed by P0, P1
+  lamp.current: narrowed by P2, P3
+  lamp.power: narrowed by P2
+  lamp.resistance: narrowed by P3
+  lamp.voltage: narrowed by P2, P3
+  sensor.current: narrowed by P4, P5
+  sensor.power: narrowed by P4
+  sensor.resistance: narrowed by P5
+  sensor.voltage: narrowed by P4, P5
+kernel             transfer  from         to           conserved  stated by
+tank: native.rate  leak      tank.volume  outside      no         tank.leak
+tank: native.rate  tap       outside      tank.volume  no         tank.tap
+time [s]    tank.volume [m^3]  tank.outflow [m^3 s^-1]
+0                           0                        0
+100               0.126682804            0.00126682804
+200               0.173496501            0.00173496501
+time [s]    hall.temperature [K]  study.coarse.temperature [K]  study.fine.c0.temperature [K]  study.fine.c3.temperature [K]  door.power [W]
+0                         303.15                        293.15                        unknown                        unknown             100
+300                  ~300.885782                       unknown                    ~295.414216                     295.414218         ~54.715
+600                  ~299.852832                       unknown                    ~297.502956                    ~295.724492         ~23.498
+900                  ~299.294988                   ~297.005011                        unknown                        unknown         ~22.899
+1200                 ~298.776488                   ~297.523511                        unknown                        unknown         ~12.529

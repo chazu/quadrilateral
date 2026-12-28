@@ -28,6 +28,8 @@ const char qi_query_prelude[] =
     "#Word32: {next:%count,drive:%count}\n"
     "#Tap: {offset:%count,value:%count}\n"
     "#AffinePlan: {law:text}\n"
+    "#CommitInput: {at:%count,path:text,value:_}\n"
+    "#CommitSwitch: {at:%count,owner:text,model:text}\n"
     "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count,corrections:%count}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)

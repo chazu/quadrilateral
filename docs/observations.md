@@ -541,3 +541,26 @@ Explicit representation changes must also respect their own recovery reserve.
 
 See [the production results](reports/production-performance.md) for the fixed controls, measured losses, worker costs and reproduction commands.
 The [symbolic and temporal measurements](reports/production-profiles.csv) use separate contracts.
+
+## Scheduled authoritative inputs
+
+```sh
+p=tests/data/observe/acceptance
+build/quad run "$p.quad" --commit "$p.trace" --verify
+```
+
+The [acceptance program](../tests/data/observe/acceptance.quad) includes physical quantity observations, two model bindings, explicit commitments and a compacting timeline.
+Use `#CommitInput` to replace a nonconserved base quantity in the declared kind at a positive successor tick.
+Use `#CommitSwitch` to name an owner and its next model. Both declarations require a finite authority and a reachable tick within its journal.
+A duplicate target at one tick is an error. These schedules belong to authoritative execution.
+
+At that successor, the session applies all quantity inputs together. It then calls the model maps in owner order and settles the boundary.
+A broken map or failed postcondition cancels the entire batch.
+A correction replays the same immutable schedule. A checkpoint restores the active binding, stocks, compacted history and rule state.
+The authority clips its timeline forecast at the next scheduled input or switch.
+Use `qa_commit_if` to require a current timeline permit for one step. A stale permit refuses the command without publishing it.
+
+The integrated C test compares a laws-only world, an observed native operation and strict operation checking.
+It injects a late operation fault and retries against the unmodified branch.
+It also compares selected and complete streams after corrections, checkpoint restores, signed withdrawals and missed revisions.
+The two-record timeline compacts during the test. The immutable command journal remains bounded by the population's history capacity.

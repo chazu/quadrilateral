@@ -2,10 +2,19 @@
 #define QUAD_AUTHORITY_H
 #include "quad/plan.h"
 
+/* A scheduled world input or switch belongs to a successor boundary.
+ * The immutable program owns all indices and strings used in replay. */
+typedef struct {
+    const char *name;
+    uint32_t at, cell, owner, model;
+    QInterval value;
+} QiScheduled;
 typedef struct QiAuthority {
     const char *name;
     uint32_t allowed;         /* mask of permitted commands */
     uint32_t corrections;
+    uint32_t scheduled;
+    QiScheduled *schedule;
     uint64_t winning;
     uint8_t removed[QP_STATES], defeating[QP_STATES];
     uint8_t choice[QP_STATES][QP_INPUTS];
@@ -54,6 +63,11 @@ const QaRecord *qa_history(const QaSession *s, uint32_t *size);
 uint64_t qa_revision(const QaSession *s);
 QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *commands,
                    size_t count, const QaFrame **out);
+/* Require a current timeline prediction before committing a step.
+ * Its certified range must cover the successor. The normal world
+ * scheduler and all postconditions still run on the private branch. */
+QwStatus qa_commit_if(QaSession *s, uint64_t parent, const QtPermit *permit,
+                      QaCommand step, const QaFrame **out);
 /* Each session has one reusable in-memory checkpoint. A mark is not a
  * publication. A restore emits signed changes from the current revision. */
 QwStatus qa_correct(QaSession *s, uint64_t parent, uint32_t position,

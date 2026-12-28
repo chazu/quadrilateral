@@ -38,16 +38,21 @@ $(BUILD)/libquadkernels.a: $(KOBJ)
 $(BUILD)/test: $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
+$(BUILD)/legacy-client: tests/clients/legacy.c $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) tests/clients/legacy.c $(BUILD)/libquad.a -lm -o $@
+
 # The command-line tool: quad check, quad ir, quad run.
 $(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c tools/symbolic_cli.c tools/plan_cli.h $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
 	$(CC) $(CFLAGS) tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c tools/symbolic_cli.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: production-test
-production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory $(BUILD)/profile-bench
+production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/legacy-client $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory $(BUILD)/profile-bench
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
 	sh tests/workers.sh ./$(BUILD)/quad
 	sh tests/combined.sh ./$(BUILD)/quad
+	sh tests/integration.sh ./$(BUILD)/quad
+	sh tests/compat.sh ./$(BUILD)/quad ./$(BUILD)/legacy-client
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench ./$(BUILD)/profile-bench
 
