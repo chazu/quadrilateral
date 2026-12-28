@@ -1,0 +1,15 @@
+// After two readings the entire current state is known. Later readings
+// must be consistent with the earlier ones.
+#Exchange: #Phenomenon & {
+    a: bool, b: bool, u: bool, first: bool, second: bool
+    rotate: .first == .b
+    inject: .second == ((.a && !.u) || (!.a && .u))
+}
+pair: #Exchange
+population: #Population & {lanes: 16, history: 4}
+a: #Register & {before: "pair.a", after: "pair.first"}
+b: #Register & {before: "pair.b", after: "pair.second"}
+toggle: #Command & {path: "pair.u"}
+high: #Reading & {path: "pair.a"}
+hidden: #Observe & {path: "pair.b"}
+visible: #Observe & {path: "pair.a"}

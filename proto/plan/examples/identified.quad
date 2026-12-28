@@ -1,0 +1,17 @@
+// The producer chooses a new bit each step. A reading identifies its
+// choice. The next boundary carries the old choice and the new command.
+#Link: #Phenomenon & {
+    p: bool, q: bool, r: bool, u: bool
+    fresh: bool, saved: bool, last: bool
+    store: .saved == .p
+    set: .last == .u
+}
+link: #Link
+population: #Population & {lanes: 256, history: 2}
+p: #Register & {before: "link.p", after: "link.fresh"}
+q: #Register & {before: "link.q", after: "link.saved"}
+r: #Register & {before: "link.r", after: "link.last"}
+command: #Command & {path: "link.u"}
+observed: #Reading & {path: "link.p"}
+previous: #Observe & {path: "link.q"}
+incoming: #Observe & {path: "link.r"}

@@ -1,0 +1,14 @@
+// Either both outputs agree or they differ. Neither marginal tells
+// the reader which joint tuples are feasible.
+#Gate: #Phenomenon & {
+    left: bool, right: bool, u: bool
+    a: bool, b: bool
+    choose: .b == ((.a && !.u) || (!.a && .u))
+}
+gate: #Gate
+population: #Population & {lanes: 64, history: 1}
+x: #Register & {before: "gate.left", after: "gate.a"}
+y: #Register & {before: "gate.right", after: "gate.b"}
+mode: #Command & {path: "gate.u"}
+left: #Observe & {path: "gate.left"}
+right: #Observe & {path: "gate.right"}

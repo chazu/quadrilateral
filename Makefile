@@ -150,3 +150,16 @@ INTERFACE_BENCH := shape-bench indexed-bench interior-bench cost-bench
 .PHONY: $(INTERFACE_BENCH)
 $(INTERFACE_BENCH): $(BUILD)/interfaces
 	QUAD_INTERFACE_BENCH=1 ./$(BUILD)/interfaces $(patsubst %-bench,%,$@)
+
+# Source-driven observation planner. The production CLI is independent.
+PLANNER := $(wildcard proto/plan/*.c) proto/interfaces/projection.c proto/observations/source.c
+PLAN_HEADERS := $(wildcard proto/plan/*.h) proto/interfaces/projection.h proto/interfaces/lab.h proto/observations/check.h
+$(BUILD)/quad-plan: $(PLANNER) $(PLAN_HEADERS) $(BUILD)/libquad.a
+	$(CC) $(CFLAGS) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
+
+.PHONY: plan
+plan: $(BUILD)/quad-plan
+
+.PHONY: plan-test
+plan-test: $(BUILD)/quad-plan
+	sh proto/plan/test.sh ./$(BUILD)/quad-plan

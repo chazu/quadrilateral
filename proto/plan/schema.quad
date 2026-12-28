@@ -1,0 +1,8 @@
+// These declarations describe how to query a relation. The equations
+// of the program remain ordinary Boolean laws on phenomena and ports.
+#Population: { lanes: %count, history: %count }
+#Register: { before: text, after: text, initial: bool }
+#Field: { path: text }
+#Command: #Field
+#Reading: #Field
+#Observe: #Field

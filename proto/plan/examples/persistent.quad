@@ -1,0 +1,10 @@
+// A command can flip a persistent bit. Distinct seeds never converge.
+#Toggle: #Phenomenon & {
+    bit: bool, input: bool, changed: bool
+    law: .changed == ((.bit && !.input) || (!.bit && .input))
+}
+unit: #Toggle
+population: #Population & {lanes: 128, history: 8}
+value: #Register & {before: "unit.bit", after: "unit.changed", initial: false}
+flip: #Command & {path: "unit.input"}
+current: #Observe & {path: "unit.bit"}

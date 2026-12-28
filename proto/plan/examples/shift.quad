@@ -1,0 +1,16 @@
+// Transfer the last three commands. The private phase persists forever.
+// A request for the public fields never needs that phase.
+#Shift: #Phenomenon & {
+    a: bool, b: bool, c: bool, phase: bool, input: bool
+    first: bool, second: bool, third: bool, mark: bool
+    laws: [.first == .b, .second == .c, .third == .input, .mark == !.phase]
+}
+unit: #Shift
+population: #Population & {lanes: 1024, history: 3}
+a: #Register & {before: "unit.a", after: "unit.first", initial: false}
+b: #Register & {before: "unit.b", after: "unit.second", initial: false}
+c: #Register & {before: "unit.c", after: "unit.third", initial: false}
+phase: #Register & {before: "unit.phase", after: "unit.mark", initial: true}
+drive: #Command & {path: "unit.input"}
+oldest: #Observe & {path: "unit.a"}
+latest: #Observe & {path: "unit.c"}

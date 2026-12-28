@@ -1,0 +1,25 @@
+// The sender and receiver share a typed port. The ignored input is
+// deliberately irrelevant to the reader, even in future steps.
+#Signal: #Port & { bit: bool }
+#Sender: #Phenomenon & {
+    current: bool, next: bool, input: bool
+    output: #Signal & {bit: .current}
+    load: .next == .input
+}
+#Receiver: #Phenomenon & {
+    input: #Signal
+    current: bool, next: bool, private: bool, other: bool, spare: bool
+    transfer: .next == .input.bit
+    scratch: .other == .spare
+    seen: bool
+    both: .seen == (.current && .input.bit)
+}
+sender: #Sender
+receiver: #Receiver & {input: sender.output}
+group: #Population & {lanes: 512, history: 2}
+tx: #Register & {before: "sender.output.bit", after: "sender.next", initial: false}
+rx: #Register & {before: "receiver.current", after: "receiver.next", initial: false}
+scratch: #Register & {before: "receiver.private", after: "receiver.other"}
+data: #Command & {path: "sender.input"}
+ignored: #Command & {path: "receiver.spare"}
+report: #Observe & {path: "receiver.seen"}
