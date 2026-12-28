@@ -34,4 +34,5 @@ for u in true false; do
     sed "s/unit: #Route/unit: #Route \& {u:$u}/; /^mode:/d" "$dir/regimes.quad" >"$d/fixed"
     "$exe" explain "$d/fixed" | grep -q 'absent .*eligible depth=2'
 done
+printf 'step 0\nstep 1\nstep 0\nwatch all\n' | "$exe" run "$src" --decisions --verify | grep -q 'map_work=1080 '
 echo 'Fidelity: field changes, budget, invariant, joint fallback and unsafe schedules passed'

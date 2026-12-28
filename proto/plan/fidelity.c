@@ -170,8 +170,8 @@ const Representation *select_representation(const Fidelity *f,unsigned demand)
     return best;
 }
 
-unsigned reconstruct(const Model *m,const Representation *r,unsigned code,
-                     const uint8_t *inputs,unsigned count,uint64_t *work)
+uint64_t suffix_image(const Model *m,const Representation *r,const uint8_t *inputs,
+                      unsigned count,uint64_t *work)
 {
     CHECK(count<=r->depth);
     uint64_t states=count<r->depth ? m->initial:m->filter[0];
@@ -183,9 +183,7 @@ unsigned reconstruct(const Model *m,const Representation *r,unsigned code,
         }
         states=after;
     }
-    states&=r->fiber[code];
-    CHECK(states && !(states&(states-1)));
-    return take_bit(&states);
+    return states;
 }
 
 void explain_fidelity(const Model *m,FILE *out)

@@ -231,7 +231,11 @@ static unsigned lookup(const Engine *e,const Entry *slot,unsigned lane)
     return slot->base;
 }
 
-static unsigned detailed(const Engine *e,unsigned lane,uint64_t *work)
+/* The start set and depth stay fixed for one switch. Adjacent lanes
+ * with identical inputs have the same image even if their codes differ. */
+typedef struct { uint64_t image; uint8_t inputs[MAX_HISTORY]; } Image;
+
+static unsigned detailed(const Engine *e,unsigned lane,uint64_t *work,Image *last)
 {
     unsigned n=e->rep->depth<e->used ? e->rep->depth:e->used;
     CHECK(n==e->rep->depth || n==e->frame.tick);
@@ -242,13 +246,24 @@ static unsigned detailed(const Engine *e,unsigned lane,uint64_t *work)
         if (++j==e->length) j=0;
     }
     unsigned code=unpack(e->state,lane,e->rep->width);
-    return reconstruct(e->model,e->rep,code,inputs,n,work);
+    uint64_t states;
+    if (last && last->image && !memcmp(last->inputs,inputs,n)) states=last->image;
+    else {
+        states=suffix_image(e->model,e->rep,inputs,n,work);
+        if (last) {
+            last->image=states;
+            memcpy(last->inputs,inputs,n);
+        }
+    }
+    states&=e->rep->fiber[code];
+    CHECK(states && !(states&(states-1)));
+    return take_bit(&states);
 }
 
 void check_representation(const Engine *e,unsigned lane,uint64_t actual)
 {
     uint64_t work=0;
-    CHECK(e->rep && bit(detailed(e,lane,&work))==actual);
+    CHECK(e->rep && bit(detailed(e,lane,&work,NULL))==actual);
 }
 
 /* A change of representation takes no simulation time. When the
@@ -265,10 +280,11 @@ static void choose(Engine *e,const Request *in)
     e->frame.switch_bytes=retained(e)+bytes;
     uint8_t *state=calloc(bytes,1);
     CHECK(state);
+    Image last={0};
     for (unsigned i=0;i<e->n;i++) {
         unsigned x;
         if (next->keep&~old->keep) {
-            x=detailed(e,i,&e->frame.map_work);
+            x=detailed(e,i,&e->frame.map_work,&last);
             e->frame.restored++;
         } else {
             unsigned a=unpack(e->state,i,old->width);

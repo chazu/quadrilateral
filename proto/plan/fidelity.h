@@ -20,6 +20,6 @@ bool compile_fidelity(Model *m,const InstInfo **order);
 bool prove_fidelity(const Model *m,Fidelity *f);
 void explain_fidelity(const Model *m,FILE *out);
 const Representation *select_representation(const Fidelity *f,unsigned demand);
-unsigned reconstruct(const Model *m,const Representation *r,unsigned code,
-                     const uint8_t *inputs,unsigned count,uint64_t *work);
+uint64_t suffix_image(const Model *m,const Representation *r,const uint8_t *inputs,
+                      unsigned count,uint64_t *work);
 #endif

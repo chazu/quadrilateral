@@ -45,3 +45,16 @@ The original promotion evaluated 32, 16 and 8 candidates per lane, then encoded 
 ## Limits
 
 This certificate covers known seeds and total deterministic Boolean laws without external readings. The joint observer handles unsupported evidence profiles. The invariant test concerns Boolean fields. The result does not establish numerical stock conservation, a bound on approximation error, or safe changes between unrelated kernels. The planner does not replace the runtime's [map kernel](../../docs/adr/0010-models-and-switching.md).
+
+## Sharing recovery work
+
+During a single switch, the start set and replay depth stay fixed. Equal command suffixes have equal images. The evaluator reuses the previous lane's image when the raw suffixes match. It applies the current lane's fiber separately. This needs one image and a 256-byte key on the stack. The verifier still reconstructs every lane independently.
+
+Run `sh proto/plan/fidelity-bench.sh` to compare two edit patterns. The baseline used the same script with the executable from `ac24440`. Each trace has 288 revisions and 1,024 lanes. Times give median microseconds per revision across seven trials on arm64 with Clang at `-O2`.
+
+| Exceptions per step | Original | Shared | Continuous | Peak map operations before and after | Peak shared payload |
+|---|---:|---:|---:|---:|---:|
+| One | 8.024 | 3.608 | 0.674 | 58,368 to 1,192 | 1,098 B |
+| Every other lane | 8.976 | 9.153 | 1.274 | 58,368 to 58,368 | 1,458 B |
+
+Per-step variation limits the precision of the small timing differences. Sharing removes repeated work on contiguous runs. Alternation defeats it. A compact steady state can justify the choice under a storage constraint. These results give no general speed advantage over a byte per lane. Keep representation selection opt-in through the source declarations.
