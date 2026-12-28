@@ -78,3 +78,13 @@ Run `make serial-bench`. The [generator](../tools/observer_bench.c) creates ordi
 Each workload has 128 revisions. Two untimed passes check world hashes and every replica against an independent truth function. Five trials alternate method order. The [first measurements](reports/production-serial.csv) report the median trial with compilation and world setup separate. Stepping includes input validation and propagation. Sampling includes dependency checks and frame creation. Delivery includes validating a signed replica and consuming the ordered changes. The latency percentiles span all five trials. Stream bytes include the stream, its cached view and two retained frames. They exclude the world, compiler, second replica and allocator.
 
 On the Apple M3 with Clang 21 and `-O2`, changing one of 512 independent fields reduced reads from 65,536 to 639. The mean fell from 10.43 to 9.49 microseconds per revision. For 64 clustered edits on 512 connected pairs, the scan took 279.66 microseconds and incremental evaluation took 284.43. The extra checks can outweigh the saved reads. A clean build without research sources reproduced all 24 combinations on work, reads, output counts and storage.
+
+## Finite evidence
+
+[The history example](../tests/data/observe/history.quad) pairs each register's current and successor paths. The initial truth domain gives a prior over complete states. Each command belongs to the previous boundary. Each reading reports the successor's current field. An observation asks for an answer. It cannot provide evidence for itself.
+
+Use `quad ir` to inspect signal positions and sources. The compiler assigns bits in name order within each role. The finite profile admits six registers, three command bits and three readings. A population sets its independent lane count and its history and edit capacities in steps.
+
+In C, `qp_history_new` creates a bounded log for the compiled relation. `qp_append` accepts a simultaneous input with sorted, distinct lane overrides. Each signal has a value and a mask of known bits. Bits outside the mask must be zero. A zero mask means absent evidence. The log preserves gaps in valid time and raw evidence through sparse or packed storage. It checks shape and ordering. Admissibility requires evaluating the relation.
+
+Use `qp_event` for a retained step or `qp_between` for a valid-time range. Step numbers start at one. A query that crosses an expired prefix returns `QW_ETIME`. Free the log before the program.

@@ -33,3 +33,7 @@ grep -q '^+ fine -0.001 m' "$d/quantity"
 sed 's/kind:"%span"/kind:"%count"/' "$dir/quantity.quad" >"$d/bad"
 if "$quad" check "$d/bad" >"$d/error" 2>&1; then exit 1; fi
 grep -q 'quantity kind %count does not match' "$d/error"
+"$quad" ir "$dir/history.quad" >"$d/history"
+grep -q '^register\[0\] state before=unit.x after=unit.y initial=false$' "$d/history"
+grep -q '^command\[0\] drive before=unit.u source=controller$' "$d/history"
+grep -q '^reading\[0\] sensor after=unit.x source=meter$' "$d/history"

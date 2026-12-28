@@ -1,6 +1,6 @@
 #include <stdio.h>
 
-#include "front/front.h"
+#include "front/queries.h"
 #include "observe/guard.h"
 
 /* The IR as text, and the entry point of the front end (ADR 0016). */
@@ -273,6 +273,7 @@ char *qi_text(const QIr *ir)
             qf_buf_printf(&b, " %s", ir->cells[v->dependencies[j]].path);
         qf_buf_putc(&b, '\n');
     }
+    qi_relation_text(&b, ir);
     qf_buf_puts(&b, "dependencies\n");
     for (uint32_t i = 0; i < ir->ndeps; i++) {
         const QiDep *d = &ir->deps[i];

@@ -7,4 +7,9 @@ const char *qi_string(Front *f, QIr *ir, const QfNode *node, const char *name);
 uint32_t qi_cell_index(const QIr *ir, const char *path);
 bool qi_has_role(Front *f, const InstInfo *in, const char *type);
 bool qi_structural(Front *f, const InstInfo *in);
+const char *qi_keep_string(QIr *ir, const char *text);
+bool qi_count(Front *f, const QfNode *node, const char *key, unsigned low, unsigned high,
+              unsigned fallback, uint32_t *out);
+bool qi_compile_relation(Front *f, QIr *ir, const InstInfo **order);
+void qi_relation_text(Buf *b, const QIr *ir);
 #endif

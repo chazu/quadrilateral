@@ -5,7 +5,11 @@
 const char qi_query_prelude[] =
     "package quad\n"
     "#Observe: {path:text, mode:text, lifetime:text, kind:text, threshold:_}\n"
-    "#Lifetime: {when:text}\n";
+    "#Lifetime: {when:text}\n"
+    "#Population: {lanes:%count, history:%count, edits:%count, proof:%count}\n"
+    "#Register: {before:text, after:text, initial:bool}\n"
+    "#Command: {path:text, source:text}\n"
+    "#Reading: {path:text, source:text}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -59,13 +63,6 @@ static int compare_name(const void *a, const void *b)
 {
     const InstInfo *const *x = a, *const *y = b;
     return strcmp((*x)->name, (*y)->name);
-}
-
-static const char *copy(QIr *ir, const char *s)
-{
-    char *p = qf_alloc_raw(ir->mem, strlen(s) + 1);
-    strcpy(p, s);
-    return p;
 }
 
 static uint32_t phenomenon(const QIr *ir, const char *name)
@@ -148,7 +145,7 @@ static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObserva
 {
     const QfNode *node = in->node;
     const char *mode = qi_string(f, ir, node, "mode");
-    *q = (QiObservation){ .name = copy(ir, in->name), .path = qi_string(f, ir, node, "path"),
+    *q = (QiObservation){ .name = qi_keep_string(ir, in->name), .path = qi_string(f, ir, node, "path"),
                            .lifetime = qi_string(f, ir, node, "lifetime"),
                            .cell = QI_NONE, .owner = QI_NONE, .port = QI_NONE, .quantity = QI_NONE };
     Loc loc = in->decls.v[0]->loc;
@@ -265,7 +262,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
             qf_diag(f, true, in->decls.v[0]->loc, "%s: invalid lifetime or guard", in->name);
             continue;
         }
-        ir->lifetimes[ir->nlifetimes++] = (QiLifetime){copy(ir, in->name), when};
+        ir->lifetimes[ir->nlifetimes++] = (QiLifetime){qi_keep_string(ir, in->name), when};
     }
     for (size_t i = 0; i < f->insts.n; i++) {
         const InstInfo *in = order[i];
@@ -290,6 +287,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
                     op->observed = true;
         }
     }
+    bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
     free(order);
-    return !f->nerrors;
+    return ok && !f->nerrors;
 }

@@ -1,0 +1,10 @@
+#Switch: #Phenomenon & {
+    x:bool, u:bool, y:bool
+    toggle: .y == ((.x && !.u) || (!.x && .u))
+}
+unit:#Switch
+population:#Population & {lanes:131, history:5, edits:3}
+state:#Register & {before:"unit.x",after:"unit.y",initial:false}
+drive:#Command & {path:"unit.u",source:"controller"}
+sensor:#Reading & {path:"unit.x",source:"meter"}
+seen:#Observe & {path:"unit.x"}
