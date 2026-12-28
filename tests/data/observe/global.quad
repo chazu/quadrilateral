@@ -1,0 +1,16 @@
+#Store:#Phenomenon & {x:bool,y:bool,u:bool,v:bool}
+store:#Store
+population:#Population & {lanes:64,history:3}
+first:#Register & {before:"store.x",after:"store.u",initial:true}
+second:#Register & {before:"store.y",after:"store.v",initial:false}
+loadX:#Command & {path:"store.u"}
+loadY:#Command & {path:"store.v"}
+checkX:#Reading & {path:"store.x"}
+x:#Observe & {path:"store.x"}
+y:#Observe & {path:"store.y"}
+ab:#Fact & {field:"x",row:{source:"a",target:"b"}}
+ba:#Fact & {field:"y",row:{source:"b",target:"a"}}
+bc:#Fact & {field:"y",row:{source:"b",target:"c"}}
+paths:#Rule & {body:#Follow,timing:"once",support:"count"}
+reach:#Rule & {body:#Follow,timing:"closure",support:"presence"}
+prior:#Pipe & {from:"reach",body:#Follow,timing:"next",support:"presence"}

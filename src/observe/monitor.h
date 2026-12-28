@@ -26,6 +26,7 @@ struct QpMonitor {
     QpDelta *delta;
 };
 typedef QwStatus (*QpRange)(void *ctx, unsigned rank, uint32_t begin, uint32_t end, QpFrame *cost);
+uint64_t qp_now_ns(void);
 QpTeam *qp_team_new(unsigned workers);
 void qp_team_free(QpTeam *team);
 size_t qp_team_bytes(const QpTeam *team);

@@ -31,3 +31,20 @@ echo 'Workers: serial results, order, model fallback and refusal matched across 
     grep -q 'workers=1 partitions=1 mode=one mixed boundary'
 "$quad" run "$dir/transaction.quad" --commit "$dir/transaction.trace" --verify --workers 3 --quiet |
     grep -q 'workers=1 partitions=1 mode=authoritative journal'
+for mode in continuous incremental deferred auto composed; do
+    for n in 1 2 3 4; do
+        "$quad" run "$dir/global.quad" --trace "$dir/global.trace" --policy "$mode" --workers "$n" --verify >"$d/log"
+        grep -E '^(@|[+-] lane=|relation=|refused)' "$d/log" | sed 's/ work=.*//' >"$d/actual"
+        if [ "$mode" = continuous ] && [ "$n" = 1 ]; then cp "$d/actual" "$d/reference"; fi
+        cmp "$d/reference" "$d/actual"
+    done
+done
+awk '/^@/ {id=$1} /^relation=.* source=a target=c/ {print id,$0}' "$d/reference" >"$d/support"
+grep -qx '@2 relation=paths source=a target=c delta=+1' "$d/support"
+grep -qx '@3 relation=prior source=a target=c delta=+1' "$d/support"
+grep -qx '@6 relation=reach source=a target=c delta=-1' "$d/support"
+grep -qx '@7 relation=prior source=a target=c delta=-1' "$d/support"
+grep -qx '@8 relation=paths source=a target=c delta=+4096' "$d/support"
+if grep -Eq '^@(4|5|6) relation=prior' "$d/support"; then exit 1; fi
+grep -q '^refused line=6 revision=5' "$d/reference"
+echo 'Global joins: one pair, 4096 supports, cyclic deletion and one delayed step passed'

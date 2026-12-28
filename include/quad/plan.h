@@ -129,6 +129,7 @@ typedef struct {
     uint64_t seed;
     const QiOptions *world_options; /* borrowed with the kernel registry */
     uint64_t promotion_limit; /* maximum recommended replay work, zero for no limit */
+    bool measure; /* optional wall times for publication and worker waits */
 } QpOptions;
 typedef struct {
     size_t live, evidence, validation, view, delivery, workers;
@@ -151,6 +152,9 @@ typedef struct {
     const QpDelta *changes;
     uint64_t work, restored, validations, promoted;
     QpPolicy policy;
+    uint64_t wait_ns, delivery_ns, rules_ns;
+    uint64_t contributions; /* signed base changes before consolidation */
+    size_t partial_bytes;
     unsigned partitions; /* maximum disjoint ranges processed at once */
     unsigned groups[3]; /* continuous, incremental and deferred groups */
     const char *reason;

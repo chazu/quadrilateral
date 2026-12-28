@@ -1,4 +1,5 @@
 #include "observe/facts.h"
+#include "observe/monitor.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -360,4 +361,87 @@ QwStatus qrel_difference(const QrelStore *s, const QrelStore *old, QrelFrame *ou
     if (!s || !old || s->schema!=old->schema) return QW_ETYPE;
     out->step=s->step;
     return changes(s->schema,s->counts,old->counts,out);
+}
+
+typedef struct {
+    const QpMonitor *m;
+    const QpFrame *frame;
+    const QpRow *after;
+    uint32_t count;
+    int64_t *partials;
+} Contributions;
+
+static uint32_t first_lane(const QpRow *rows, uint32_t count, uint32_t lane)
+{
+    uint32_t lo=0;
+    while (lo<count) {
+        uint32_t mid=lo+(count-lo)/2;
+        if (rows[mid].lane<lane) lo=mid+1;
+        else count=mid;
+    }
+    return lo;
+}
+
+static uint64_t at(const QpRow *rows, uint32_t n, uint32_t *pos, uint32_t lane)
+{
+    while (*pos<n && rows[*pos].lane<lane) (*pos)++;
+    return *pos<n && rows[*pos].lane==lane ? rows[*pos].tuples : 0;
+}
+
+/* A partial tuple removal can turn an unknown field into a fact.
+ * Compare entailment on both entire rows at each changed lane. */
+static QwStatus contribute(void *ctx, unsigned rank, unsigned begin, unsigned end, QpFrame *cost)
+{
+    const Contributions *c=ctx;
+    const QpFrame *f=c->frame;
+    const QpMonitor *m=c->m;
+    const QiRelations *s=m->relations->schema;
+    int64_t *part=c->partials+(size_t)rank*s->nfacts;
+    unsigned first=f->changes[begin].lane;
+    unsigned a=first_lane(m->view,m->count,first), b=first_lane(c->after,c->count,first);
+    for (unsigned i=begin; i<end; i++) {
+        const QpDelta *d=f->changes+i;
+        uint64_t before=at(m->view,m->count,&a,d->lane);
+        uint64_t after=at(c->after,c->count,&b,d->lane);
+        for (unsigned j=0; j<s->nfacts; j++) {
+            const QiFact *fact=s->facts+j;
+            if (fact->field==QI_NONE) continue;
+            unsigned mask=1u<<fact->field;
+            bool old=(f->old_fields&mask) && entailed(before,fact->field);
+            bool now=(f->fields&mask) && entailed(after,fact->field);
+            if (old!=now) {
+                part[j]+=(int)now-(int)old;
+                cost->contributions++;
+            }
+        }
+    }
+    return QW_OK;
+}
+
+/* Each program fact contributes at most one support per lane. Sum all
+ * partitions before running one copy of each global or delayed rule. */
+QwStatus qrel_parallel(const QpMonitor *m, const QpRow *rows, uint32_t count, bool advance, QpFrame *f)
+{
+    const QrelStore *store=m->relations;
+    const QiRelations *s=store->schema;
+    unsigned n=f->count<qp_workers(m) ? f->count : qp_workers(m);
+    f->partial_bytes=(size_t)s->nfacts*n*sizeof(int64_t);
+    int64_t *part=n ? calloc(1,f->partial_bytes) : NULL;
+    if (n && !part) return QW_ENOMEM;
+    Contributions c={m,f,rows,count,part};
+    QwStatus st=qp_parallel(m,f->count,1,contribute,&c,f);
+    if (st) { free(part); return st; }
+    uint64_t start=m->opt.measure ? qp_now_ns() : 0;
+    int64_t *fresh=calloc(cells(s),sizeof *fresh);
+    if (!fresh) { free(part); return QW_ENOMEM; }
+    memcpy(fresh,store->counts,s->keys*sizeof *fresh);
+    /* At most 2^20 lanes times fewer than 2^32 declarations. */
+    for (unsigned i=0; i<n; i++) for (unsigned j=0; j<s->nfacts; j++)
+        fresh[s->facts[j].key]+=part[(size_t)i*s->nfacts+j];
+    free(part);
+    for (unsigned i=0; i<s->keys; i++) if (fresh[i]<0) { st=QW_ECONTRADICTION; break; }
+    if (!st) st=evaluate(store,fresh,false,advance,&f->relations);
+    free(fresh);
+    if (start) f->rules_ns=qp_now_ns()-start;
+    return st;
 }

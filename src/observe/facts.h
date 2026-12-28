@@ -9,6 +9,7 @@ struct QrelStore {
     QrelMethod method;
     QrelFrame last;
 };
+QwStatus qrel_parallel(const QpMonitor *m, const QpRow *rows, uint32_t count, bool advance, QpFrame *f);
 QwStatus qrel_project(const QrelStore *s, const QpRow *view, uint32_t count, unsigned fields,
                       bool advance, QrelFrame *out);
 QwStatus qrel_validate(const QrelStore *s, const QrelFrame *frame, bool snapshot);

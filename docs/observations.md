@@ -476,3 +476,18 @@ The pool stays live until `qp_close`. The API exposes its size through `qp_worke
 Use `quad explain` or `qp_serial_reason` to inspect eligibility. Shared physical owners, authoritative sessions and mixed programs use one worker.
 If thread creation fails, the monitor keeps the serial path. This contract covers refusals reported by workers, excluding process crashes.
 The tests compare one through four workers on uneven ranges and exercise 1,280 late contradictions followed by successful retries.
+
+### Global support and worker costs
+
+Each worker compares old and new whole tuples for its changed lanes. A partial removal can make a previously uncertain field true.
+Workers count signed support by declared fact. The coordinator combines these changes by key and evaluates the global rules once.
+A field change at the same time can update a join or a closure. Only an accepted physical step advances a delayed rule.
+
+Run `QUAD_MEASURE_WORKERS=1 build/test test_worker_global` to separate the costs on [64 lanes](../tests/data/observe/global.quad).
+With `QpOptions.measure`, the frame reports time waiting after the caller finished its own ranges, serial consolidation and rule evaluation, and ordered delta construction.
+These are `wait_ns`, `rules_ns` and `delivery_ns`. The last excludes formatting and client transport.
+`partial_bytes` counts temporary fact counters. `contributions` counts changes before cancellation.
+
+One local run of 256 steps gave the same 1,980 signed contributions with two, three and four workers.
+Four workers averaged 9.57 µs of waiting, 0.45 µs of global evaluation and 0.16 µs of ordered delta construction per step.
+Small requests can cost less than the wait. The serial control recomputes base support from the complete view.

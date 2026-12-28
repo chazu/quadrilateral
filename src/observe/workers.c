@@ -2,6 +2,14 @@
 #include "quad/fidelity.h"
 #include <pthread.h>
 #include <stdlib.h>
+#include <time.h>
+
+uint64_t qp_now_ns(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC,&t)) return 0;
+    return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
+}
 
 typedef struct {
     QpTeam *team;
@@ -136,9 +144,11 @@ QwStatus qp_parallel(const QpMonitor *m, uint32_t count, unsigned grain, QpRange
     pthread_cond_broadcast(&t->start);
     pthread_mutex_unlock(&t->lock);
     execute(t->task);
+    uint64_t start=m->opt.measure ? qp_now_ns() : 0;
     pthread_mutex_lock(&t->lock);
     while (t->pending) pthread_cond_wait(&t->done,&t->lock);
     pthread_mutex_unlock(&t->lock);
+    if (start) f->wait_ns+=qp_now_ns()-start;
     if (n>f->partitions) f->partitions=n;
     for (unsigned i=0; i<n; i++) {
         const Worker *w=t->task+i;
@@ -147,6 +157,7 @@ QwStatus qp_parallel(const QpMonitor *m, uint32_t count, unsigned grain, QpRange
         f->restored+=w->cost.restored;
         f->validations+=w->cost.validations;
         f->map_work+=w->cost.map_work;
+        f->contributions+=w->cost.contributions;
     }
     return QW_OK;
 }

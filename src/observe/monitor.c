@@ -243,6 +243,7 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
 {
     if (!f.revision) return QW_ETIME;
     if (!f.partitions) f.partitions=1;
+    uint64_t start=m->opt.measure ? qp_now_ns() : 0;
     uint32_t cap=m->count+n;
     if (cap>m->law->lanes) cap=m->law->lanes;
     QpDelta *delta = cap ? malloc(cap*sizeof *delta) : NULL;
@@ -254,8 +255,18 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
         if (!replace && old==now) continue;
         delta[f.count++] = (QpDelta){a<b ? a:b, replace ? old : old&~now, replace ? now : now&~old};
     }
-    QwStatus st=m->restart ? qrel_difference(m->restart,m->relations,&f.relations) :
-        qrel_project(m->relations,view,n,f.fields,!f.restart && f.step>m->frame.step,&f.relations);
+    f.changes=delta;
+    if (start) f.delivery_ns=qp_now_ns()-start;
+    bool advance=!f.restart && f.step>m->frame.step;
+    QwStatus st;
+    if (m->relations && m->team && !m->restart)
+        st=qrel_parallel(m,view,n,advance,&f);
+    else {
+        start=m->opt.measure && m->relations ? qp_now_ns() : 0;
+        st=m->restart ? qrel_difference(m->restart,m->relations,&f.relations) :
+            qrel_project(m->relations,view,n,f.fields,advance,&f.relations);
+        if (start) f.rules_ns=qp_now_ns()-start;
+    }
     if (st) { free(delta); return st; }
     qrel_accept(m->relations,&f.relations,false);
     qrel_dispose(&m->frame.relations);
@@ -268,7 +279,6 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
     m->view=view;
     m->count=n;
     m->delta=delta;
-    f.changes=delta;
     m->frame=f;
     *out=&m->frame;
     return QW_OK;
