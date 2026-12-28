@@ -72,6 +72,9 @@ void qi_facts_text(Buf *b, const QIr *ir)
         const QiRule *r=s->rules+i-1;
         qf_buf_printf(b,"relation %s %s input=%s matches=%u\n",r->name,mode[r->mode],
                       qrel_table(s,r->input),r->length);
+        if (r->indexed) qf_buf_printf(b,"  index equality %u=%u project %u,%u\n",
+            r->equal_left,r->equal_right,r->project_source,r->project_target);
+        else qf_buf_puts(b,"  full typed matcher\n");
     }
     for (unsigned i=0; i<s->entails; i++) {
         const QiEntailment *q=s->tells+i;

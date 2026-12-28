@@ -63,45 +63,96 @@ static bool guards(Front *f, const InstInfo *in, bool *accept)
 
 typedef VEC(QiMatch) Matches;
 
+/* Reentrancy of two feature paths entails equality. For large
+ * dictionaries this eliminates impossible triples before unification.
+ * All remaining triples still pass through the real typed matcher. */
 static bool ground(Front *f, QIr *ir, const QfNode *body, QiRule *rule)
 {
     const QiRelations *s=ir->relations;
-    uint32_t n=s->keys;
-    if ((uint64_t)n*n*n>1048576) return false;
+    uint32_t n=s->keys, size=s->size;
+    if (size>64) return false;
     uint32_t arc=type_lookup(f,qf_sym(f,"quad.#Arc"));
     uint32_t join=type_lookup(f,qf_sym(f,"quad.#Join"));
     uint32_t ends[]={feat_lookup(f,qf_sym(f,"quad.source")),feat_lookup(f,qf_sym(f,"quad.target"))};
     uint32_t keys[]={feat_lookup(f,qf_sym(f,"quad.left")),feat_lookup(f,qf_sym(f,"quad.right")),
                      feat_lookup(f,qf_sym(f,"quad.result"))};
+    const QfNode *slot[6]={0};
+    int same[6];
+    for (unsigned i=0; i<6; i++) {
+        const QfNode *v=node_arc(body,keys[i/2]);
+        if (!v || !(slot[i]=node_arc(v,ends[i%2]))) return false;
+        same[i]=-1;
+        if (size>10) for (unsigned j=0; j<i; j++)
+            if (slot[i]==slot[j]) { same[i]=(int)j; break; }
+    }
     QfStore *pool=qf_store_new();
     QfNode **rows=qf_xcalloc(3*n,sizeof *rows);
     for (unsigned i=0; i<3*n; i++) {
-        QfNode *values[]={qf_build_text(f->op,pool,s->names[(i%n)/s->size]),
-                          qf_build_text(f->op,pool,s->names[i%s->size])};
+        QfNode *values[]={qf_build_text(f->op,pool,s->names[(i%n)/size]),
+                          qf_build_text(f->op,pool,s->names[i%size])};
         rows[i]=qf_build_struct(f->op,pool,arc,ends,values,2);
     }
     Matches matches={0};
-    for (uint32_t x=0; x<n; x++) for (uint32_t y=0; y<n; y++) {
-        QfStore *out=qf_store_new();
-        for (uint32_t z=0; z<n; z++) {
-            QfNode *parts[]={rows[x],rows[n+y],rows[2*n+z]};
-            const QfNode *candidate=qf_build_struct(f->op,out,join,keys,parts,3);
-            if (candidate && qf_unify(f->op,body,candidate,out,NULL)) {
-                QiMatch t={x,y,z};
-                VEC_PUSH(matches,t);
+    bool ok=true;
+    uint32_t tested=0;
+    QfStore *out=NULL;
+    for (uint32_t x=0; ok && x<n; x++) for (uint32_t y=0; ok && y<n; y++) {
+        unsigned data[6]={x/size,x%size,y/size,y%size,0,0};
+        bool possible=true;
+        for (unsigned j=1; j<4; j++)
+            if (same[j]>=0 && data[same[j]]!=data[j]) possible=false;
+        if (!possible) continue;
+        unsigned lo=same[4]<0 ? 0 : data[same[4]], hi=same[4]<0 ? size : lo+1;
+        for (unsigned a=lo; ok && a<hi; a++) {
+            data[4]=a;
+            unsigned start=same[5]<0 ? 0 : data[same[5]], stop=same[5]<0 ? size : start+1;
+            for (unsigned b=start; b<stop; b++) {
+                if (tested==1048576) { ok=false; break; }
+                if (!(tested++%256)) { qf_store_free(out); out=qf_store_new(); }
+                unsigned z=a*size+b;
+                QfNode *parts[]={rows[x],rows[n+y],rows[2*n+z]};
+                const QfNode *candidate=qf_build_struct(f->op,out,join,keys,parts,3);
+                if (!candidate) { ok=false; break; }
+                if (qf_unify(f->op,body,candidate,out,NULL)) {
+                    QiMatch t={x,y,z};
+                    VEC_PUSH(matches,t);
+                }
             }
         }
-        qf_store_free(out);
     }
+    qf_store_free(out);
     free(rows);
     qf_store_free(pool);
-    rule->length=(uint32_t)matches.n;
-    if (matches.n) {
+    if (ok && matches.n) {
+        rule->length=(uint32_t)matches.n;
         rule->terms=qf_alloc_raw(ir->mem,matches.n*sizeof *matches.v);
         memcpy(rule->terms,matches.v,matches.n*sizeof *matches.v);
     }
     VEC_FREE(matches);
-    return true;
+    return ok;
+}
+
+/* A pure equality join on n names with two projected fields has
+ * exactly n^3 distinct matching triples. Inclusion plus equal cardinality
+ * proves that the index covers the complete finite relation. */
+static void recognize(QiRule *r, unsigned n)
+{
+    if (r->length!=n*n*n) return;
+    for (unsigned a=0; a<2; a++) for (unsigned b=2; b<4; b++)
+        for (unsigned u=0; u<4; u++) for (unsigned v=0; v<4; v++) {
+            bool match=true;
+            for (unsigned i=0; match && i<r->length; i++) {
+                QiMatch t=r->terms[i];
+                unsigned x[]={t.left/n,t.left%n,t.right/n,t.right%n};
+                match=x[a]==x[b] && x[u]*n+x[v]==t.result;
+            }
+            if (match) {
+                r->indexed=true;
+                r->equal_left=a; r->equal_right=b;
+                r->project_source=u; r->project_target=v;
+                return;
+            }
+        }
 }
 
 static uint32_t key(QiMatch m, unsigned axis)
@@ -162,6 +213,7 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
             qf_diag(f,true,in->decls.v[0]->loc,"%s: join exceeds the finite match budget",in->name);
             return false;
         }
+        recognize(rule,s->size);
         rule->left=build_index(ir,rule,0);
         rule->right=build_index(ir,rule,1);
         rule->result=build_index(ir,rule,2);

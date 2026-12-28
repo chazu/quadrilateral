@@ -215,3 +215,11 @@ The name `quad.#Pipe` always denotes the built-in declaration. A file that defin
 Use `#Entail` to let a base or positive membership row narrow a world Boolean to true. [The feedback program](../tests/data/observe/feedback-rule.quad) derives a path, narrows a cell and supplies another path through a law. A retraction starts a new epoch and removes the unsupported cycle. The rule reads every entailed input independent of subscriber demand. The runtime keeps the compiled program alive while the network needs it.
 
 The compiler rejects delayed and counted feedback, unknown targets and feedback into a static finite projection. A propagation budget stop cannot authorize a complete frame.
+
+### Checked join indexes
+
+A pure equality join over N names with a two-field projection has exactly N³ matching triples. The compiler checks inclusion and that cardinality against the typed match table before using the index. A residual guard or extra restriction can invalidate the shape. Such a program still runs through its complete matcher.
+
+`qrel_method` selects automatic, scan or indexed updates. The automatic policy compares the number of affected terms with a full traversal. `qrel_point` evaluates one immediate output from a supplied input bag. `qrel_index_bytes` measures the three indexes. The current compiler admits up to 64 names in a join and checks at most 1,048,576 candidate triples per rule.
+
+Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check. The first M3 run compiled the program and built its 405,516 bytes of indexes in 18.68 ms. Over 128 updates the sparse automatic method averaged 6.28 µs against 37.48 µs for scanning. Dense replacement took 33.86 µs with scanning and 128.57 µs with forced indexing. A single requested row took 0.53 to 0.64 µs. These times exclude generating the edits, verification and external delivery. The sparse trace includes a dense initial load.

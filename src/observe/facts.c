@@ -119,39 +119,121 @@ void qrel_dispose(QrelFrame *out)
     *out=(QrelFrame){0};
 }
 
-/* For old inputs a,b and replacements x,y the difference is
- * (x-a)*b + x*(y-b). The second term includes simultaneous edits.
- * Use wide intermediates so withdrawals can cancel additions. */
-static QwStatus join(const QiRelations *schema, const QiRule *rule, const int64_t *old,
+QwStatus qrel_method(QrelStore *s, QrelMethod method)
+{
+    if (!s || (unsigned)method>QREL_INDEX) return QW_ETYPE;
+    s->method=method;
+    return QW_OK;
+}
+
+size_t qrel_index_bytes(const QiRelations *s)
+{
+    size_t total=0;
+    if (s) for (unsigned i=1; i<s->tables; i++)
+        total+=3*(s->keys+1+s->rules[i-1].length)*sizeof(uint32_t);
+    return total;
+}
+
+static int64_t operand(const QiRule *r, const int64_t *v, unsigned key)
+{
+    return r->input ? !!v[key] : v[key];
+}
+
+static QwStatus point(const QiRule *r, uint32_t key, const int64_t *in, int64_t *out, uint64_t *probes)
+{
+    unsigned start=r->indexed ? r->result.begin[key] : 0;
+    unsigned stop=r->indexed ? r->result.begin[key+1] : r->length;
+    __int128 count=0;
+    for (unsigned i=start; i<stop; i++) {
+        QiMatch t=r->terms[r->indexed ? r->result.terms[i] : i];
+        if (probes) (*probes)++;
+        if (t.result!=key) continue;
+        int64_t a=operand(r,in,t.left), b=operand(r,in,t.right);
+        if (r->mode==QREL_PRESENT) {
+            if (a && b) { count=1; break; }
+        } else {
+            count+=(__int128)a*b;
+            if (count>INT64_MAX) return QW_ETYPE;
+        }
+    }
+    *out=(int64_t)count;
+    return QW_OK;
+}
+
+QwStatus qrel_point(const QiRelations *s, uint32_t table, uint32_t key, const int64_t *in,
+                    int64_t *out, uint64_t *probes)
+{
+    if (!s || !in || !out || table==0 || table>=s->tables || key>=s->keys) return QW_ENAME;
+    const QiRule *r=&s->rules[table-1];
+    if (r->mode!=QREL_COUNT && r->mode!=QREL_PRESENT) return QW_EINAPPLICABLE;
+    for (unsigned i=0; i<s->keys; i++) if (in[i]<0) return QW_ECONTRADICTION;
+    return point(r,key,in,out,probes);
+}
+
+static QwStatus scan(const QiRule *r, const int64_t *in, int64_t *result, QrelFrame *out)
+{
+    out->scans++;
+    for (unsigned j=0; j<r->length; j++) {
+        QiMatch t=r->terms[j];
+        int64_t x=operand(r,in,t.left), y=operand(r,in,t.right);
+        out->probes++;
+        if (!x || !y) continue;
+        if (r->mode==QREL_PRESENT) result[t.result]=1;
+        else {
+            if (y>(INT64_MAX-result[t.result])/x) return QW_ETYPE;
+            result[t.result]+=x*y;
+        }
+    }
+    return QW_OK;
+}
+
+/* Visit the two indexes of changed keys. For new operands x,y and
+ * old a,b the difference is (x-a)*b + x*(y-b). Presence needs only
+ * a fresh probe for affected outputs, even for circular input aliases. */
+static QwStatus join(const QrelStore *s, const QiRule *r, const int64_t *old,
                      int64_t *fresh, uint32_t t, QrelFrame *out)
 {
-    uint32_t n=schema->keys;
-    bool counted=rule->mode==QREL_COUNT;
+    uint32_t n=s->schema->keys;
     int64_t *result=fresh+n*t;
-    unsigned base=rule->input*n;
-    __int128 *sum=counted ? calloc(n,sizeof *sum) : NULL;
-    if (counted && !sum) return QW_ENOMEM;
-    if (counted && old) for (uint32_t i=0; i<n; i++) sum[i]=old[n*t+i];
-    for (uint32_t j=0; j<rule->length; j++) {
-        QiMatch m=rule->terms[j];
-        int64_t x=fresh[base+m.left], y=fresh[base+m.right];
-        if (base) { x=!!x; y=!!y; }
-        out->probes++;
-        if (!counted) {
-            if (x && y) result[m.result]=1;
-            continue;
+    const int64_t *after=fresh+n*r->input;
+    if (!old || !r->indexed || s->method==QREL_SCAN) return scan(r,after,result,out);
+    const int64_t *before=old+n*r->input;
+    unsigned affected=0;
+    for (unsigned i=0; i<n; i++)
+        if (operand(r,before,i)!=operand(r,after,i))
+            affected+=r->left.begin[i+1]-r->left.begin[i]+r->right.begin[i+1]-r->right.begin[i];
+    if (s->method==QREL_AUTO && affected*3>=r->length) return scan(r,after,result,out);
+    out->indexed++;
+    memcpy(result,old+n*t,n*sizeof *result);
+    if (!affected) return QW_OK;
+    __int128 *delta=calloc(n,sizeof *delta);
+    if (!delta) return QW_ENOMEM;
+    for (unsigned i=0; i<n; i++) {
+        if (operand(r,before,i)==operand(r,after,i)) continue;
+        for (unsigned axis=0; axis<2; axis++) {
+            QiMatchIndex index=axis ? r->right : r->left;
+            for (unsigned k=index.begin[i]; k<index.begin[i+1]; k++) {
+                QiMatch m=r->terms[index.terms[k]];
+                out->probes++;
+                if (r->mode==QREL_PRESENT) { delta[m.result]=1; continue; }
+                int64_t x=operand(r,after,m.left), y=operand(r,after,m.right);
+                int64_t a=operand(r,before,m.left), b=operand(r,before,m.right);
+                if (x && y>INT64_MAX/x) { free(delta); return QW_ETYPE; }
+                delta[m.result]+=axis ? (__int128)x*(y-b) : (__int128)(x-a)*b;
+            }
         }
-        if (x && y>INT64_MAX/x) { free(sum); return QW_ETYPE; }
-        int64_t a=old ? old[base+m.left] : 0, b=old ? old[base+m.right] : 0;
-        if (base) { a=!!a; b=!!b; }
-        if (a!=x || b!=y) sum[m.result]+=(__int128)(x-a)*b+(__int128)x*(y-b);
     }
-    if (counted) for (uint32_t i=0; i<n; i++) {
-        if (sum[i]<0 || sum[i]>INT64_MAX) { free(sum); return QW_ETYPE; }
-        result[i]=(int64_t)sum[i];
+    QwStatus st=QW_OK;
+    for (unsigned i=0; i<n && !st; i++) if (delta[i]) {
+        if (r->mode==QREL_PRESENT) st=point(r,i,after,result+i,&out->probes);
+        else {
+            __int128 value=result[i]+delta[i];
+            if (value<0 || value>INT64_MAX) st=QW_ETYPE;
+            else result[i]=(int64_t)value;
+        }
     }
-    free(sum);
-    return QW_OK;
+    free(delta);
+    return st;
 }
 
 static QwStatus evaluate(const QrelStore *s, int64_t *fresh, bool reset, bool advance, QrelFrame *out)
@@ -179,7 +261,7 @@ static QwStatus evaluate(const QrelStore *s, int64_t *fresh, bool reset, bool ad
         }
         QwStatus st=rule->mode==QREL_CLOSURE ?
             qrel_closure(rule,n,old ? old+base : NULL,old ? old+n*t : NULL,fresh+base,fresh+n*t,out) :
-            join(schema,rule,old,fresh,t,out);
+            join(s,rule,old,fresh,t,out);
         if (st) return st;
     }
     return changes(s->schema,fresh,old,out);
@@ -268,6 +350,7 @@ QrelStore *qrel_clone(const QrelStore *s)
     QrelStore *copy=qrel_new(s->schema);
     if (!copy) return NULL;
     memcpy(copy->counts,s->counts,cells(s->schema)*sizeof *s->counts);
+    copy->method=s->method;
     copy->step=s->step;
     return copy;
 }

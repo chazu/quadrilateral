@@ -6,6 +6,7 @@ struct QrelStore {
     const QiRelations *schema;
     int64_t *counts;
     uint64_t step;
+    QrelMethod method;
     QrelFrame last;
 };
 QwStatus qrel_project(const QrelStore *s, const QpRow *view, uint32_t count, unsigned fields,
