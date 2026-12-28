@@ -19,6 +19,11 @@
  * constant of the two lumped capacities: C_h C_c / (G (C_h + C_c)). The
  * arithmetic is integer only, so the kernel is portable. */
 const QkKernel *qk_conduction(void);
+/* Two stock map contracts for declared representations. native.transfer
+ * moves one dimensionless, scale-zero amount. native.project transfers
+ * nothing, so it applies only when all outgoing stocks are zero. */
+const QkKernel *qk_stock_transfer(void);
+const QkKernel *qk_project(void);
 
 /* The kernels of a room with n cells in a row, c0 .. c{n-1}. Each function
  * generates a contract for n and returns NULL for n outside 1..100000. Free

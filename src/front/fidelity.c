@@ -144,6 +144,41 @@ static bool check_schedule(Front *f, QIr *ir, const InstInfo *in, QpSchedule *s)
     return qp_schedule_bound(r,s,&s->depth)==QW_OK;
 }
 
+/* A physical representation realizes each retained register as a
+ * Boolean cell named after the register below one active model. */
+static bool bind_model(const QIr *ir, QiFidelity *s, QiRepresentation *rep,
+                       const char *owner, const char *name)
+{
+    const QiRelation *r=ir->relation;
+    if (!owner && !name) return s->owner==QI_NONE;
+    if (!owner || !name || r->lanes!=1 || (s->count>1 && s->owner==QI_NONE)) return false;
+    unsigned p=0;
+    while (p<ir->nphens && strcmp(owner,ir->phens[p].name)) p++;
+    if (p==ir->nphens || (s->owner!=QI_NONE && s->owner!=p)) return false;
+    s->owner=p;
+    const QiPhen *subject=&ir->phens[p];
+    unsigned m=0;
+    while (m<subject->nmodels && strcmp(subject->models[m],name)) m++;
+    if (m==subject->nmodels || (rep->proof.width==r->registers && m!=subject->start)) return false;
+    for (unsigned j=0; j+1<s->count; j++) if (!strcmp(s->items[j].model,name)) return false;
+    rep->model=subject->models[m];
+    for (unsigned j=0; j<r->registers; j++) {
+        rep->cells[j]=QI_NONE;
+        if (!(rep->proof.keep & (1u<<j))) continue;
+        Buf path={0};
+        qf_buf_printf(&path,"%s.%s.%s",owner,name,r->reg[j].before.name);
+        uint32_t i=qi_cell_index(ir,path.s);
+        qf_buf_free(&path);
+        if (i==QI_NONE) return false;
+        const QiCell *cell=ir->cells+i;
+        if (cell->phen!=p || cell->model!=m || cell->domain!=QI_SET || cell->derived ||
+            cell->mask!=3 || strcmp(ir->enums[cell->kind].name,"bool")) return false;
+        for (unsigned k=0; k<j; k++) if (rep->cells[k]==i) return false;
+        rep->cells[j]=i;
+    }
+    return true;
+}
+
 bool qi_compile_fidelity(Front *f, QIr *ir, const InstInfo **order)
 {
     QiRelation *r=ir->relation;
@@ -194,7 +229,7 @@ bool qi_compile_fidelity(Front *f, QIr *ir, const InstInfo **order)
             plan->full=plan->count-1;
         }
         if (guard && !(rep->proof.fields&(1u<<rep->guard))) rep->proof.refused="unobservable applicability guard";
-        if (qi_string(f,ir,in->node,"owner") || qi_string(f,ir,in->node,"model")) {
+        if (!bind_model(ir,plan,rep,qi_string(f,ir,in->node,"owner"),qi_string(f,ir,in->node,"model"))) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: this representation requires a checked world map",in->name);
             return false;
         }
@@ -224,6 +259,7 @@ void qi_fidelity_text(Buf *b, const QIr *ir)
         const QiRepresentation *v=s->items+i;
         const QpCertificate *p=&v->proof;
         qf_buf_printf(b,"representation %s bits=%u cost=%u",v->name,p->width,v->cost);
+        if (v->model) qf_buf_printf(b," model=%s.%s",ir->phens[s->owner].name,v->model);
         if (p->depth<QP_UNKNOWN) qf_buf_printf(b," depth=%u",p->depth);
         if (v->guard!=QI_NONE) qf_buf_printf(b," when=%s",ir->observations[r->field[v->guard]].name);
         if (p->refused) {

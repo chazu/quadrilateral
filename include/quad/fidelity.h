@@ -43,4 +43,9 @@ typedef struct QiFidelity {
 
 QwStatus qp_certify(const QiRelation *r, unsigned keep, unsigned invariants, QpCertificate *out);
 uint32_t qp_representation(const QiRelation *r, const char *name);
+/* A manual projection change takes no physical time. A refused map
+ * preserves the active model, evidence and published answers. */
+QwStatus qp_switch(QpMonitor *m, const char *name, const QpFrame **out);
+const QWorld *qp_world(const QpMonitor *m);
+const QiRepresentation *qp_active(const QpMonitor *m);
 #endif

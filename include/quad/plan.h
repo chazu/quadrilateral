@@ -122,10 +122,12 @@ QwStatus qp_between(const QpHistory *history, uint32_t lane, int64_t from, int64
 /* A joint subscription. An empty selection withdraws all answers.
  * A field change withdraws the previous schema before inserting the new
  * tuples, even if their integer encodings coincide. */
-typedef enum { QP_CONTINUOUS, QP_INCREMENTAL, QP_DEFERRED, QP_AUTO, QP_COMPOSED } QpPolicy;
+typedef enum { QP_CONTINUOUS, QP_INCREMENTAL, QP_DEFERRED, QP_AUTO, QP_COMPOSED, QP_FIDELITY } QpPolicy;
 typedef struct {
     QpPolicy policy;
     unsigned workers;
+    uint64_t seed;
+    const QiOptions *world_options; /* borrowed with the kernel registry */
     uint64_t promotion_limit; /* maximum recommended replay work, zero for no limit */
 } QpOptions;
 typedef struct {
@@ -150,6 +152,9 @@ typedef struct {
     QpPolicy policy;
     unsigned groups[3]; /* continuous, incremental and deferred groups */
     const char *reason;
+    const char *representation, *from;
+    uint64_t map_work;
+    size_t switch_bytes;
     QrelFrame relations;
     uint32_t corrections;
     const QpRevision *revised;     /* signed changes at their original valid times */

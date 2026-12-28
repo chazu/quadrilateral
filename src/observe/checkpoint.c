@@ -1,4 +1,5 @@
 #include "observe/monitor.h"
+#include "quad/fidelity.h"
 #include "observe/facts.h"
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,7 @@ struct QpCheckpoint {
     uint64_t id;
     QpOptions options;
     QpGroups *groups;
+    QpDetail *detail;
     QrelStore *relations;
     QpHistory *history;
     uint64_t *seed;
@@ -32,6 +34,7 @@ void qp_forget(QpCheckpoint *saved)
     if (!saved) return;
     qp_history_free(saved->history);
     qp_groups_free(saved->groups);
+    qp_detail_close(saved->detail);
     qrel_free(saved->relations);
     free(saved->seed);
     free(saved);
@@ -40,7 +43,7 @@ void qp_forget(QpCheckpoint *saved)
 size_t qp_checkpoint_bytes(const QpCheckpoint *saved)
 {
     if (!saved) return 0;
-    return sizeof *saved + qrel_bytes(saved->relations) + qp_groups_bytes(saved->groups) + saved->selection.count*sizeof *saved->lanes +
+    return sizeof *saved + qp_detail_bytes(saved->detail) + qrel_bytes(saved->relations) + qp_groups_bytes(saved->groups) + saved->selection.count*sizeof *saved->lanes +
            qp_history_bytes(saved->history) + (saved->seed ? saved->ir->relation->lanes*sizeof *saved->seed : 0);
 }
 
@@ -53,6 +56,10 @@ QwStatus qp_checkpoint(const QpMonitor *m, QpCheckpoint **out)
     if (!p) return QW_ENOMEM;
     p->ir=m->ir;
     p->id=m->frame.subscription;
+    if (m->detail) {
+        QwStatus st=qp_detail_copy(m,m->detail,&p->detail);
+        if (st) { qp_forget(p); return st; }
+    }
     if (m->groups && !(p->groups=qp_groups_copy(m->groups))) { qp_forget(p); return QW_ENOMEM; }
     if (m->relations && !(p->relations=qrel_clone(m->relations))) { qp_forget(p); return QW_ENOMEM; }
     p->options=m->opt;
@@ -85,6 +92,11 @@ static QwStatus recover_until(QpMonitor *m, const QpCheckpoint *p, uint64_t *wor
     m->history=h;
     m->complete=p->complete;
     m->projected=p->projected;
+    if (p->detail) {
+        qp_detail_close(m->detail);
+        QwStatus st=qp_detail_copy(m,p->detail,&m->detail);
+        if (st) return st;
+    }
     qp_groups_free(m->groups);
     m->groups=p->groups ? qp_groups_copy(p->groups) : NULL;
     if (p->groups && !m->groups) return QW_ENOMEM;
@@ -120,13 +132,15 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
     if (st) return st;
     uint64_t work=0;
     st=recover_until(m,p,&work);
-    if (!st) st=qp_select(m,&p->selection,out);
+    const QpFrame *intermediate=NULL;
+    if (!st) st=qp_select(m,&p->selection,&intermediate);
+    if (!st) st=qp_detail_lineage(m,old);
     if (st) { qp_close(m); return st; }
     QpFrame f={.subscription=p->id, .previous=old->frame.revision, .revision=old->frame.revision+1,
                .lineage=old->frame.lineage+1, .restart=true, .step=m->history->steps, .time=m->history->now,
                .old_fields=old->frame.fields, .fields=p->selection.fields, .reason="restart",
                .work=work+m->frame.work, .restored=m->frame.restored,
-               .policy=m->groups ? QP_COMPOSED : m->live ? QP_CONTINUOUS : QP_DEFERRED};
+               .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : m->live ? QP_CONTINUOUS : QP_DEFERRED};
     /* The old view stays owned by the public monitor until every
      * allocation and validation of its replacement has succeeded. */
     QpRow *view=m->view;

@@ -301,3 +301,16 @@ The [example](../tests/data/observe/fidelity.quad) includes a hidden input to th
 `#ScheduleCheck` asks a separate question. One named command bit selects between two physical laws. `modes` is a bit mask of allowed modes. `recorded` states whether the reader knows the mode. The other command bits are known. A minimum `dwell` of one to eight counts physical steps. `map0` and `map1` optionally list the new state of each old state on entry. A map takes no time. A clipped history can start at any phase of a permitted run.
 
 In [the routing example](../tests/data/observe/regimes.quad), either mode alone erases the initial state in two steps. Alternation preserves a difference forever. A dwell of two raises the clipped-window bound to three. A bit swap on entry can also change the bound. `qp_schedule_image` checks an actual window and returns the entire feasible set. Only a singleton permits exact reconstruction. The default selector uses the unrestricted proof. A hypothetical schedule check alone never authorizes eviction.
+
+### Real model changes
+
+```sh
+p=tests/data/observe/models
+build/quad run "$p.quad" --trace "$p.trace" --policy fidelity --verify
+```
+
+[This program](../tests/data/observe/models.quad) binds each representation to an owner and a model. Each model realizes the retained registers as unconstrained Boolean cells under their register names. The full representation must be the initial model. One physical owner represents one lane. The law supplies the transition table. The model supplies the active storage and public binding. The packed plan has no dormant copy of discarded register values.
+
+The runtime stages a private world, calls the declared map through the normal model switch, checks totals by stock kind and releases outgoing Boolean bases. After a change, the old cells have the full Boolean domain. `native.transfer` moves one dimensionless scale-zero stock named `amount`. `native.project` moves no stock. Custom maps need the same isolation contract. A refused map cannot release the authoritative state.
+
+Use `qp_switch` at a fixed tick or `switch NAME` on a trace. Inspect `qp_world` and `qp_active` after success. The borrowed world pointer can change. The owner identity and clock stay stable across the switch. Switching requires complete commands and a proof for the requested fields. Counterfactual joint analysis remains available for omitted inputs.

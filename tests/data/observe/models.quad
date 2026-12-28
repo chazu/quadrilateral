@@ -1,0 +1,32 @@
+// Physical models carry exactly one stock and expose the latest bit.
+%units: {dimension:"1",scale:0,conserved:true}
+#Wire:#Port & {latest:bool}
+#Wide:#Model & {amount:%units,a:bool,b:bool,c:bool,output:#Wire & {latest:.c}}
+#Small:#Model & {amount:%units,c:bool,output:#Wire & {latest:.c}}
+#Store:#Phenomenon & {
+    model:"wide"
+    wide:#Wide
+    small:#Small
+    output:#Wire
+    shrink:#Map & {from:"wide",to:"small",evaluator:"native.transfer"}
+    expand:#Map & {from:"small",to:"wide",evaluator:"native.transfer"}
+}
+store:#Store & {wide:{amount:17}}
+#Law:#Phenomenon & {
+    a:bool,b:bool,c:bool,input:bool
+    x:bool,y:bool,z:bool
+    laws:[.x == .b, .y == .c, .z == .input]
+}
+drive:#Law
+population:#Population & {lanes:1,history:3}
+a:#Register & {before:"drive.a",after:"drive.x",initial:false}
+b:#Register & {before:"drive.b",after:"drive.y",initial:false}
+c:#Register & {before:"drive.c",after:"drive.z",initial:true}
+input:#Command & {path:"drive.input"}
+newest:#Observe & {path:"drive.c"}
+oldest:#Observe & {path:"drive.a"}
+active:#Observe & {path:"store",mode:"model"}
+binding:#Observe & {path:"store.output",mode:"binding"}
+port:#Observe & {path:"store.output.latest"}
+thin:#Representation & {keep:"c",cost:1,owner:"store",model:"small"}
+full:#Representation & {keep:"*",cost:3,owner:"store",model:"wide"}

@@ -1,4 +1,5 @@
 #include "plan_cli.h"
+#include "quad/fidelity.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -230,6 +231,10 @@ static bool verify_view(const Run *run, const QpFrame *f)
         if (j<n && rows[j].lane==i) expected=rows[j++].tuples;
         if (expected!=qp_tuples(run->replica,i)) return false;
     }
+    if (qp_active(run->m)) for (uint32_t i=0; i<run->ir->relation->lanes; i++) {
+        uint64_t x,y;
+        if (qp_state(run->control,i,&x) || qp_state(run->m,i,&y) || x!=y) return false;
+    }
     return j==n;
 }
 
@@ -238,6 +243,9 @@ static void output_frame(const QpFrame *f)
     printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
            " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 " policy=%s reason=%s lineage=%" PRIu64 "\n",
            f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored,qp_policy_name(f->policy),f->reason,f->lineage);
+    if (f->representation)
+        printf("model=%s from=%s map_work=%" PRIu64 " peak_switch=%zu\n",
+               f->representation,f->from,f->map_work,f->switch_bytes);
     if (f->policy==QP_COMPOSED)
         printf("groups live=%u incremental=%u deferred=%u promoted=%" PRIu64 "\n",
                f->groups[0],f->groups[1],f->groups[2],f->promoted);
@@ -261,7 +269,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     QpOptions options={.policy=QP_AUTO};
     if (opt->policy) {
         unsigned mode=0;
-        while (mode<=QP_COMPOSED && strcmp(opt->policy,qp_policy_name(mode))) mode++;
+        while (mode<=QP_FIDELITY && strcmp(opt->policy,qp_policy_name(mode))) mode++;
         options.policy=(QpPolicy)mode;
     }
     QwStatus open_status=qp_open_with(ir,1,&options,&run.m);
@@ -287,7 +295,21 @@ static int trace(const QIr *ir, const PlanArgs *opt)
         if (attempt && !(op=strtok(NULL,space))) { rc=2; break; }
         QwStatus st=QW_ETYPE;
         const QpFrame *f=NULL;
-        if (!strcmp(op,"mark") && !strtok(NULL,space)) {
+        if (!strcmp(op,"switch")) {
+            char *name=strtok(NULL,space);
+            if (!name || strtok(NULL,space)) { rc=2; break; }
+            st=qp_switch(run.m,name,&f);
+            if (!st && run.control) {
+                uint32_t count=0;
+                const QpRow *rows=qp_view(run.control,&count);
+                uint32_t *lanes=count ? malloc(count*sizeof *lanes) : NULL;
+                if (count && !lanes) { rc=1; break; }
+                for (uint32_t i=0; i<count; i++) lanes[i]=rows[i].lane;
+                QpSelection same={.fields=run.fields,.count=count,.lanes=lanes};
+                st=qp_select(run.control,&same,&run.expected);
+                free(lanes);
+            }
+        } else if (!strcmp(op,"mark") && !strtok(NULL,space)) {
             qp_forget(run.saved);
             qp_forget(run.reference);
             run.saved=run.reference=NULL;

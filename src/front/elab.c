@@ -1560,7 +1560,7 @@ const QkKernel *qi_find_kernel(const QiOptions *opt, const char *name)
 {
     for (size_t i = 0; opt && i < opt->nkernels; i++)
         if (opt->kernels[i] && !strcmp(opt->kernels[i]->name, name)) return opt->kernels[i];
-    const QkKernel *native[] = { qk_conduction() };
+    const QkKernel *native[] = { qk_conduction(), qk_stock_transfer(), qk_project() };
     for (size_t i = 0; i < sizeof native / sizeof native[0]; i++)
         if (!strcmp(native[i]->name, name)) return native[i];
     return NULL;

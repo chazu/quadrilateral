@@ -139,3 +139,105 @@ void test_fidelity_schedules(void)
     CHECK(!qp_schedule_image(ir->relation,&plan,(QpBits){1,1},inputs,1,&set) && set==2);
     qi_free(ir);
 }
+
+static QIr *variant(const char *old, const char *replacement)
+{
+    FILE *f=fopen("tests/data/observe/models.quad","rb");
+    CHECK(f!=NULL);
+    if (!f) return NULL;
+    char src[4096];
+    size_t n=fread(src,1,sizeof src-1,f);
+    fclose(f);
+    src[n]=0;
+    char *pos=strstr(src,old);
+    if (!pos || n+strlen(replacement)>=sizeof src) { CHECK(false); return NULL; }
+    memmove(pos+strlen(replacement),pos+strlen(old),strlen(pos+strlen(old))+1);
+    memcpy(pos,replacement,strlen(replacement));
+    return t_program(src);
+}
+
+static void check_world(const QIr *ir, const QpMonitor *m, unsigned x, bool reduced, int64_t tick)
+{
+    const QWorld *w=qp_world(m);
+    CHECK(w && qw_now(w)==tick);
+    QwPhen owner=ir->relation->fidelity->owner;
+    CHECK(!strcmp(qw_active_model(w,owner),reduced ? "small":"wide"));
+    CHECK(qw_get(w,"store.wide.amount").lo==(reduced ? 0:17));
+    CHECK(qw_get(w,"store.small.amount").lo==(reduced ? 17:0));
+    CHECK(qw_get_set(w,"store.wide.a")== (reduced ? 3 : 1u<<(x&1)));
+    CHECK(qw_get_set(w,"store.wide.b")== (reduced ? 3 : 1u<<((x>>1)&1)));
+    CHECK(qw_get_set(w,"store.wide.c")== (reduced ? 3 : 1u<<(x>>2)));
+    CHECK(qw_get_set(w,"store.small.c")== (reduced ? 1u<<(x>>2) : 3));
+    QoValue v;
+    CHECK(!qo_read(ir,w,qo_find(ir,"port"),&v) && v.truth==(1u<<(x>>2)));
+    CHECK(!qo_read(ir,w,qo_find(ir,"binding"),&v) &&
+          !strcmp(v.name,reduced ? "store.small.output":"store.wide.output"));
+    uint64_t actual;
+    CHECK(!qp_state(m,0,&actual) && actual==(1u<<x));
+}
+
+void test_fidelity_world(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/models.quad");
+    if (!ir) return;
+    QpOptions opt={.policy=QP_FIDELITY};
+    QpMonitor *m=NULL,*full=NULL;
+    CHECK(!qp_open_with(ir,3,&opt,&m) && !qp_open_with(ir,4,&opt,&full));
+    if (!m || !full) { qp_close(m); qp_close(full); qi_free(ir); return; }
+    QoStream *watch=qo_subscribe(ir,1,2);
+    QoReplica *reader=qo_replica(ir,1);
+    const QoFrame *frame;
+    CHECK(!qo_sample(watch,qp_world(m),NULL,&frame) && !qo_apply(reader,frame));
+    const QpFrame *a,*b;
+    QpSelection sub={.all=true,.fields=1};
+    CHECK(!qp_select(m,&sub,&a) && !qp_select(full,&sub,&b));
+    unsigned x=4;
+    QpCheckpoint *saved=NULL;
+    unsigned initial=0;
+    for (unsigned t=1; t<=100; t++) {
+        CHECK(!qp_switch(m,"thin",&a) && !a->count && a->time==t-1);
+        CHECK(!qo_sample(watch,qp_world(m),NULL,&frame) && !qo_apply(reader,frame));
+        CHECK(!strcmp(qo_at(reader,qo_find(ir,"active"))->name,"small"));
+        check_world(ir,m,x,true,t-1);
+        unsigned cmd=(t*t/3)&1;
+        QpInput in={.time=t,.base.command={cmd,1}};
+        CHECK(!qp_advance(m,&in,&a) && !qp_advance(full,&in,&b));
+        x=(x>>1)|(cmd<<2);
+        check_world(ir,m,x,true,t);
+        check_world(ir,full,x,false,t);
+        CHECK(qp_view(m,NULL)[0].tuples==qp_view(full,NULL)[0].tuples);
+        if (t==7) { CHECK(!qp_checkpoint(m,&saved)); initial=x; }
+        CHECK(!qp_switch(m,"full",&a) && !a->count && a->time==t && a->restored==1);
+        check_world(ir,m,x,false,t);
+        CHECK(!qo_sample(watch,qp_world(m),NULL,&frame) && !qo_apply(reader,frame));
+        CHECK(!strcmp(qo_at(reader,qo_find(ir,"active"))->name,"wide"));
+    }
+    CHECK(!qp_restore(&m,saved,&a));
+    check_world(ir,m,initial,true,7);
+    CHECK(!qo_sample(watch,qp_world(m),NULL,&frame) && frame->snapshot && !qo_apply(reader,frame));
+    CHECK(!qp_switch(m,"full",&a));
+    check_world(ir,m,initial,false,7);
+    CHECK(!qp_switch(m,"thin",&a));
+    check_world(ir,m,initial,true,7);
+    CHECK(!qp_switch(m,"full",&a));
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=3},&a));
+    CHECK(qp_switch(m,"thin",&a)==QW_EINAPPLICABLE);
+    CHECK(qp_advance(m,&(QpInput){.time=8},&a)==QW_EINAPPLICABLE);
+    check_world(ir,m,initial,false,7);
+    qp_forget(saved);
+    qo_release(reader); qo_unsubscribe(watch);
+    qp_close(full); qp_close(m); qi_free(ir);
+
+    for (unsigned fault=0; fault<2; fault++) {
+        ir=fault ? variant("history:3","history:2") : variant("native.transfer","native.project");
+        if (!ir) return;
+        CHECK(!qp_open_with(ir,3,&opt,&m));
+        if (!m) { qi_free(ir); return; }
+        CHECK(!qp_select(m,&sub,&a));
+        uint64_t hash=qw_hash(qp_world(m)), rev=a->revision;
+        CHECK(qp_switch(m,"thin",&a)==(fault ? QW_EINAPPLICABLE : QW_ESTOCK));
+        CHECK(qw_hash(qp_world(m))==hash && a->revision==rev && qp_steps(qp_history(m))==0);
+        check_world(ir,m,4,false,0);
+        qp_close(m); qi_free(ir);
+    }
+}
