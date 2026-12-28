@@ -2,6 +2,7 @@
 
 #include "group.h"
 #include "batch.h"
+#include "observe/guard.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -120,6 +121,9 @@ typedef struct {
     QDecIv           **col;      /* for each slot: its column of the table, nrows values */
     const QDecIv     **in;       /* the columns of the slots with the role QK_IN, for QkTable */
     QDecIv           **out;      /* the columns of the slots with the role QK_OUT */
+    QnCell            *observed;
+    QgProjection      *guards;
+    bool               strict;
     bool               check;    /* the operation tells no cell: the world compares its result with the laws */
 } OpCtx;
 static void free_opctx(OpCtx *o);
@@ -154,6 +158,7 @@ struct QWorld {
     size_t     nnctx, capnctx;
     OpCtx    **opctx;        /* qw_operation */
     size_t     nopctx, capopctx;
+    QwAudit    audit;
     bool       op_failed;    /* an operation gave no range, or its result does not agree with the laws: each
                                 settle fails from then on */
     char       op_msg[400];
@@ -1404,6 +1409,7 @@ static void op_fail(OpCtx *o, QnCell cell, const char *what, QDecIv laws, QDecIv
 static void op_trampoline(QNet *net, void *ctx, const QnCell *cells, size_t n)
 {
     OpCtx *o = ctx;
+    if (o->observed) return; /* compare only after all laws have settled */
     const size_t width = o->nin + o->nout;
     (void) n;
     for (size_t r = 0; r < o->nrows; r++)
@@ -1429,6 +1435,8 @@ static void free_opctx(OpCtx *o)
     free(o->in);
     free(o->out);
     free(o->slot);
+    free(o->observed);
+    free(o->guards);
     free(o);
 }
 
@@ -1515,6 +1523,47 @@ QwStatus qw_operation(QWorld *w, const QkKernel *k, uint32_t op, const QnCell *c
 
 /* --- running ------------------------------------------------------------------------- */
 
+QwAudit qw_observation_audit(const QWorld *w) { return w->audit; }
+
+QwStatus qw_guard_last(QWorld *w, const QIr *ir, const QnCell *rows, bool strict)
+{
+    OpCtx *o = w->opctx[w->nopctx - 1];
+    size_t n = o->nrows * o->op->nslots;
+    o->observed = calloc(n, sizeof *rows);
+    o->guards = calloc(n, sizeof *o->guards);
+    if (!o->observed || !o->guards) return QW_ENOMEM;
+    o->strict = strict;
+    memcpy(o->observed, rows, n * sizeof *rows);
+    for (size_t i = 0; i < n; i++)
+        if (o->op->slots[i % o->op->nslots].role == QK_OUT)
+            o->guards[i] = qo_requirement(ir, rows[i]);
+    return QW_OK;
+}
+
+static QwStatus audit_output(QWorld *w, OpCtx *o)
+{
+    size_t width = o->op->nslots;
+    for (size_t r = 0; r < o->nrows; r++) for (size_t i = 0; i < o->nin; i++) {
+        unsigned s = o->slot[i];
+        o->col[s][r] = qn_get_dec(w->net, o->observed[r*width + s]);
+    }
+    const QkTable table = { (uint32_t)o->nrows, o->in, o->out };
+    o->op->rates(&table);
+    for (size_t r = 0; r < o->nrows; r++) for (size_t i = o->nin; i < width; i++) {
+        unsigned s = o->slot[i];
+        size_t slot = r*width + s;
+        QnCell cell = o->observed[slot];
+        QwAgreement verdict = qo_agreement(o->guards[slot], qn_get_dec(w->net, cell), o->col[s][r]);
+        w->audit.checked++;
+        if (verdict > w->audit.worst) w->audit.worst = verdict;
+        if (o->strict && verdict >= QW_CHANGED_PROJECTION)
+            return fail(w, QW_EKERNEL, "%s.%s %s for %s", o->k->name, o->op->name,
+                        verdict == QW_MISSES_VALUES ? "fails enclosure" : "changes the requested observation",
+                        w->cells[cell].path);
+    }
+    return QW_OK;
+}
+
 static QwStatus settle(QWorld *w)
 {
     QnStatus s = qn_propagate(w->net);
@@ -1527,6 +1576,11 @@ static QwStatus settle(QWorld *w)
         QnCell c = 0;
         qn_contradicted(w->net, &c);
         return fail(w, QW_ECONTRADICTION, "contradiction at '%s'", qw_cell_path(w, c));
+    }
+    w->audit = (QwAudit){0};
+    for (size_t i = 0; i < w->nopctx; i++) if (w->opctx[i]->observed) {
+        QwStatus st = audit_output(w, w->opctx[i]);
+        if (st) return st;
     }
     return QW_OK;
 }

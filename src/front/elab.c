@@ -1621,7 +1621,7 @@ static void operation_use(Elab *e, uint32_t phen, uint32_t model, const QkKernel
     Front *f = e->f;
     const InstInfo *in = &f->insts.v[e->insts.v[phen]];
     const QkOperation *o = &k->ops[op];
-    QiOpUse u = { phen, model, keep(e, k->name), keep(e, o->name), op, NULL, 0, NULL, 0, NULL };
+    QiOpUse u = { phen, model, keep(e, k->name), keep(e, o->name), op, NULL, 0, NULL, 0, NULL, false };
     if (model != QI_NONE) {
         u.why = "the mark is in a model";
         VEC_PUSH(e->ops, u);

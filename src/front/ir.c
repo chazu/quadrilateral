@@ -1,6 +1,7 @@
 #include <stdio.h>
 
 #include "front/front.h"
+#include "observe/guard.h"
 
 /* The IR as text, and the entry point of the front end (ADR 0016). */
 
@@ -98,7 +99,7 @@ char *qi_text(const QIr *ir)
             if (pr->phen != p) continue;
             qf_buf_printf(&b, "  propagator P%u, in an epoch", i);
             /* an operation of a kernel computes its law (ADR 0029): it runs only with no kernel */
-            if (pr->cover) qf_buf_puts(&b, ", with no kernel");
+            if (pr->cover && !ir->ops[pr->cover - 1].observed) qf_buf_puts(&b, ", with no kernel");
             if (pr->model != QI_NONE)
                 qf_buf_printf(&b, ", in the model %s.%s", ir->phens[pr->mphen].name, ir->phens[pr->mphen].models[pr->model]);
             if (pr->oneway) qf_buf_puts(&b, ", one way");     /* it computes the left side only (ADR 0025) */
@@ -198,6 +199,14 @@ char *qi_text(const QIr *ir)
                 qf_buf_puts(&b, ", in an epoch: computes");
                 for (uint32_t l = 0; l < u->nlaws; l++) qf_buf_printf(&b, "%s %s", l ? "," : "", u->laws[l]);
                 qf_buf_putc(&b, '\n');
+            }
+            if (u->observed) {
+                static const char *const need[] = {"unobserved", "exact range", "whole quanta", "threshold"};
+                for (uint32_t j = 0; j < u->nbinds; j++) if (u->binds[j].role == QK_OUT) {
+                    QgProjection g = qo_requirement(ir, u->binds[j].cell);
+                    qf_buf_printf(&b, "    retain laws: %s needs enclosure and %s, audit at settlement\n",
+                                  cell_path(ir, u->binds[j].cell), need[g.mode]);
+                }
             }
             for (uint32_t s = 0; s < u->nbinds; s++)
                 qf_buf_printf(&b, "    %s %s = %s\n", roles[u->binds[s].role], u->binds[s].slot, cell_path(ir, u->binds[s].cell));

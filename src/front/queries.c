@@ -1,4 +1,5 @@
 #include "front/queries.h"
+#include "observe/guard.h"
 #include <stdio.h>
 
 const char qi_query_prelude[] =
@@ -281,6 +282,13 @@ bool qi_compile_queries(Front *f, QIr *ir)
         for (uint32_t i = 0; i < ir->ncells; i++) start[i+1] += start[i];
         for (uint32_t i = 0; i < ir->nobservations; i++) dependencies(ir, &ir->observations[i], start);
         free(start);
+        for (uint32_t i = 0; i < ir->nops; i++) {
+            QiOpUse *op = &ir->ops[i];
+            if (op->why) continue;
+            for (uint32_t j = 0; j < op->nbinds; j++)
+                if (op->binds[j].role == QK_OUT && qo_requirement(ir, op->binds[j].cell).mode != QG_NONE)
+                    op->observed = true;
+        }
     }
     free(order);
     return !f->nerrors;

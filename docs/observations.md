@@ -64,3 +64,9 @@ Use `qo_follow` with the reader’s current replica. Apply its returned frame be
 An observation of a quantity declares its physical `kind` and one of three modes. `quanta` reports inclusive integer bounds at the kind's scale. `decimal` reports a decimal enclosure in coherent units. `at_least` compares with a typed point of that kind and returns true, false or unknown. The reader compares a fixed field with its exact quanta before decimal rounding.
 
 The [quantity example](../tests/data/observe/quantity.quad) asks for all three answers. The CLI accepts a point or an ordered interval in coherent units. For example, `--set meter.x=-0.004..0.005@1s` supplies an interval from minus four to five millimeters. A fraction of a quantum fails the input check. The C API carries the kind and scale with each interval.
+
+### Operations and exact observations
+
+For an operation that supplies an observed answer, the compiler retains the laws. The runtime audits the operation after settlement. It compares enclosure first and then the requested projection. A direct threshold or whole-quantum reader can accept a wider decimal interval that preserves its answer. An indirect reader requires the full range. See `quad ir` for the reason and `qw_observation_audit` for the latest outcome.
+
+Normal execution publishes the law answer, even if the audit fails. `--check-kernels` reports a failed promise. `--laws` bypasses the candidate. These checks establish agreement for this boundary. They do not authorize replacing the law on later inputs. Operations outside the dependency closure keep their existing behavior.

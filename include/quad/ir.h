@@ -272,6 +272,7 @@ typedef struct {
     const char **laws;        /* the path of each law that the operation computes: wall.flow */
     uint32_t     nlaws;
     const char  *why;
+    bool observed;                /* retain the laws and audit the operation at settlement */
 } QiOpUse;
 
 /* The condition of a map (ADR 0022): the value of one cell of the phenomenon

@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "front/front.h"
+#include "observe/guard.h"
 #include "quad/kernels.h"
 
 /* Builds a world from an IR, through the C API of quad/world.h (ADR 0011
@@ -236,7 +237,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
     const bool laws_only = opt && opt->laws_only, check_ops = opt && opt->check_operations && !laws_only;
     for (uint32_t i = 0; i < ir->nprops && !s; i++) {
         const QiProp *p = &ir->props[i];
-        if (p->cover && !laws_only && !check_ops) continue;
+        if (p->cover && !laws_only && !check_ops && !ir->ops[p->cover - 1].observed) continue;
         QnCell z = cells[p->cell[0]], x = cells[p->cell[1]], y = p->cell[2] == QI_NONE ? 0 : cells[p->cell[2]];
         QNet *net = qw_net(w);
         QStatus q = Q_OK;
@@ -260,7 +261,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         uint32_t nrows = 0;
         for (uint32_t j = 0; j < ir->nops; j++) {
             const QiOpUse *v = &ir->ops[j];
-            if (v->why || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
+            if (v->why || v->observed != u->observed || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
             if (j < i) first = false;
             nrows++;
         }
@@ -282,11 +283,12 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         uint32_t r = 0;
         for (uint32_t j = 0; j < ir->nops; j++) {
             const QiOpUse *v = &ir->ops[j];
-            if (v->why || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
+            if (v->why || v->observed != u->observed || v->op != u->op || strcmp(v->kernel, u->kernel)) continue;
             for (uint32_t b = 0; b < v->nbinds; b++) rows[(size_t) r * u->nbinds + b] = cells[v->binds[b].cell];
             r++;
         }
-        s = qw_operation(w, k, op, rows, nrows, check_ops);
+        s = qw_operation(w, k, op, rows, nrows, check_ops || u->observed);
+        if (!s && u->observed) s = qw_guard_last(w, ir, rows, check_ops);
         free(rows);
     }
     for (uint32_t i = 0; i < ir->nports && !s; i++) {

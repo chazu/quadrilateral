@@ -343,6 +343,12 @@ int64_t   qw_total(const QWorld *w, QwKind kind);        /* the sum of every cel
  * With `check`, the operation gives no cell a value. The world compares what
  * it computes with the value that the laws give. If the two ranges have no
  * common value, the run fails with QW_EKERNEL. */
+/* Observed operations keep their source constraints. The last settlement
+ * reports the strongest discrepancy across all checked output rows. */
+typedef enum { QW_EQUAL_RANGE, QW_EQUAL_PROJECTION, QW_CHANGED_PROJECTION, QW_MISSES_VALUES } QwAgreement;
+typedef struct { size_t checked; QwAgreement worst; } QwAudit;
+QwAudit qw_observation_audit(const QWorld *w);
+
 QwStatus qw_operation(QWorld *w, const QkKernel *k, uint32_t op, const QnCell *cells, size_t nrows, bool check);
 
 /* --- the step of a group (ADR 0009 section 9, a prototype) ----------------------- */
