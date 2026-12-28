@@ -313,6 +313,7 @@ QwStatus qw_input(QWorld *w, const char *path, QInterval v);
 QwStatus qw_input_set(QWorld *w, const char *path, uint64_t mask);
 
 int64_t   qw_now(const QWorld *w);
+uint64_t  qw_lineage(const QWorld *w); /* local delivery identity, changes after restore */
 uint64_t  qw_boundaries(const QWorld *w);
 /* through ports; the top interval if unknown. A floating cell: rounded outward to whole units */
 QInterval qw_get(const QWorld *w, const char *path);

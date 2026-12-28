@@ -38,6 +38,9 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
 
 QoReplica *qo_replica(const QIr *ir, uint64_t id);
 void qo_release(QoReplica *r);
+/* Deliver one retained revision, NULL when current, or a replacement
+ * snapshot after a gap or restore. Consume before the next stream call. */
+QwStatus qo_follow(QoStream *s, const QoReplica *reader, const QoFrame **out);
 QwStatus qo_apply(QoReplica *r, const QoFrame *frame);
 uint64_t qo_revision(const QoReplica *r);
 const QoValue *qo_at(const QoReplica *r, uint32_t index);

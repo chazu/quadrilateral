@@ -162,3 +162,50 @@ void test_observe_structure(void)
     qo_unsubscribe(s); qo_release(r);
     qw_free(w); qi_free(ir);
 }
+
+void test_observe_resync(void)
+{
+    QIr *ir = program(flag);
+    QWorld *w = NULL;
+    CHECK(ir && qi_instantiate(ir, 3, NULL, &w, NULL) == QW_OK);
+    if (!w) { qi_free(ir); return; }
+    CHECK(qw_run(w, 0) == QW_OK);
+    QoStream *s = qo_subscribe(ir, 22, 3);
+    QoReplica *fast = qo_replica(ir, 22), *lag = qo_replica(ir, 22);
+    const QoFrame *f, *g;
+    void *snap = NULL;
+    size_t size;
+    CHECK(qw_snapshot(w, &snap, &size) == QW_OK);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && f->snapshot && f->count == 2);
+    CHECK(qo_apply(fast, f) == QW_OK && qo_apply(lag, f) == QW_OK);
+    for (unsigned i = 1; i <= 7; i++) {
+        CHECK(qw_input_set(w, "p.x", 1 + (i%2)) == QW_OK && qw_run(w, i) == QW_OK);
+        CHECK(qo_sample(s, w, NULL, &f) == QW_OK && f->count == 2);
+        CHECK(qo_apply(fast, f) == QW_OK);
+        if (i == 2) {
+            CHECK(qo_apply(lag, f) == QW_ESNAPSHOT && qo_revision(lag) == 1);
+            CHECK(qo_follow(s, lag, &g) == QW_OK && g && !g->snapshot && g->revision == 2);
+            CHECK(qo_apply(lag, g) == QW_OK && qo_apply(lag, g) != QW_OK);
+        }
+    }
+    CHECK(qo_follow(s, lag, &g) == QW_OK && g && g->snapshot && g->revision == 8);
+    QoFrame damaged = *g;
+    QoChange invalid[2] = {g->changes[0], g->changes[1]};
+    invalid[1].field = invalid[0].field;
+    damaged.changes = invalid;
+    QoValue old = *qo_at(lag, 0);
+    CHECK(qo_apply(lag, &damaged) != QW_OK && qo_equal(*qo_at(lag, 0), old) && qo_revision(lag) == 2);
+    CHECK(qo_apply(lag, g) == QW_OK);
+    CHECK(qo_follow(s, fast, &g) == QW_OK && !g);
+    for (unsigned j = 0; j < 2; j++) CHECK(qo_equal(*qo_at(lag,j), *qo_at(fast,j)));
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(qw_restore(w, snap, size) == QW_OK);
+        CHECK(qo_sample(s, w, NULL, &f) == QW_OK && f->snapshot && f->lineage == i+2 && f->time == 0);
+        CHECK(qo_apply(fast, f) == QW_OK);
+    }
+    CHECK(qo_follow(s, lag, &g) == QW_OK && g && g->lineage == 4 && g->revision == 11 && g->snapshot);
+    CHECK(qo_apply(lag, g) == QW_OK && qo_at(lag,0)->truth == QO_UNKNOWN);
+    free(snap);
+    qo_unsubscribe(s); qo_release(fast); qo_release(lag);
+    qw_free(w); qi_free(ir);
+}

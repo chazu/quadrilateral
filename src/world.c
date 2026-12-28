@@ -160,6 +160,7 @@ struct QWorld {
 
     int64_t    now;
     uint64_t   boundaries, advances, switches, starts, ends;
+    uint64_t   lineage;
 
     QwKind     boolean;     /* the built-in kind */
     QnGroup    build_group; /* the group of new propagators outside a model: 0, or an instance's */
@@ -280,6 +281,8 @@ int64_t qw_now(const QWorld *w) { return w->now; }
 uint64_t qw_boundaries(const QWorld *w) { return w->boundaries; }
 uint64_t qw_advances(const QWorld *w) { return w->advances; }
 uint64_t qw_switches(const QWorld *w) { return w->switches; }
+uint64_t qw_lineage(const QWorld *w) { return w->lineage; }
+
 uint64_t qw_lifetime(const QWorld *w, QwPhen p)
 {
     return qw_alive(w, p) ? w->phens[p].lifetime : 0;
@@ -549,6 +552,7 @@ QWorld *qw_new(uint64_t seed, int8_t tick_scale)
         free(w);
         return NULL;
     }
+    w->lineage = 1;
     w->seed = seed;
     w->tick = tick_scale;
     w->host = (QkHost) { QK_ABI_VERSION, sizeof(QkHost), h_read,   h_write,      h_transfer, h_tell,
@@ -3461,6 +3465,7 @@ static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len, bool 
 QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
 {
     In in = { bytes, len, 0, false };
+    if (w->lineage == UINT64_MAX) return QW_ETIME;
     uint64_t magic = get(&in);
     bool lives = magic == SNAP_LIFETIME;
     if ((!lives && magic != SNAP_MAGIC) || in.bad) return fail(w, QW_ESNAPSHOT, "the bytes are not a snapshot of a world");
@@ -3593,7 +3598,9 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
         w->gaway = false;
     }
     refresh_conditions(w);
-    return in.bad ? fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged") : QW_OK;
+    if (in.bad) return fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged");
+    w->lineage++;
+    return QW_OK;
 }
 
 uint64_t qw_hash(const QWorld *w)
@@ -3682,6 +3689,7 @@ QwStatus qw_stage_world(QWorld *w, QWorld *b)
     free(bytes);
     if (st) return fail(w, st, "cannot restore private world: %s", qw_error(b));
     if (qw_hash(w) != qw_hash(b)) return fail(w, QW_ESNAPSHOT, "private world differs after restore");
+    b->lineage = w->lineage; /* staging continues the public history */
     b->logging = w->logging;
     b->recording = w->recording;
     return QW_OK;

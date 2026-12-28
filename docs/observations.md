@@ -48,3 +48,7 @@ A Boolean observation follows aliases, connected ports and the active model. A p
 An instance of `#Lifetime` declares a named subject. The optional `when` field names a Boolean guard. Without a guard, the application uses `qw_start` and `qw_end`. Use `mode:"alive"` to observe its existence. Set `lifetime` on a field observation to withdraw it when the subject ends. A live instance carries a lifetime number within its world lineage. A restart changes that number even if the value stays the same. World snapshots with instances preserve those numbers. The reader also accepts older snapshots and assigns a fresh lineage on restore.
 
 See [the lifecycle example](../tests/data/observe/lifetime.quad).
+
+### Catching up
+
+Use `qo_follow` with the reader’s current replica. Apply its returned frame before the next call. A null result means the reader is current. If the next revision remains in the ring, the reader receives it. A gap returns a replacement snapshot of the last published answers. A successful world restore changes `qw_lineage` even if the epoch and clock repeat. The next sample publishes a snapshot. A private batch continues the same public lineage. Delivery identifiers do not affect the authoritative world hash.

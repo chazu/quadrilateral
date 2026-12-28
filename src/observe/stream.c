@@ -14,6 +14,7 @@ struct QoStream {
     QoReplica *head;
     size_t capacity;
     QoChange *pending;
+    QoFrame replacement;
     Entry history[];
 };
 
@@ -112,8 +113,9 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
     if (!s || !w || !out) return QW_ENAME;
     QoReplica *r = s->head;
     if (r->revision == UINT64_MAX) return QW_ETIME;
-    QoFrame f = { .ir = r->ir, .subscription = r->id, .lineage = 1, .time = qw_now(w),
-                  .previous = r->revision, .revision = r->revision + 1, .snapshot = !r->revision,
+    bool reset = r->lineage != qw_lineage(w);
+    QoFrame f = { .ir = r->ir, .subscription = r->id, .lineage = qw_lineage(w), .time = qw_now(w),
+                  .previous = reset ? 0 : r->revision, .revision = r->revision + 1, .snapshot = reset,
                   .changes = s->pending };
     for (uint32_t i = 0; i < r->ir->nobservations; i++) {
         QoValue fresh = { 0 };
@@ -136,5 +138,30 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
     f.changes = rows;
     slot->frame = f;
     *out = &slot->frame;
+    return QW_OK;
+}
+
+QwStatus qo_follow(QoStream *s, const QoReplica *reader, const QoFrame **out)
+{
+    if (!s || !reader || !out) return QW_ENAME;
+    QoReplica *r = s->head;
+    if (r->id != reader->id || r->ir != reader->ir) return QW_ETYPE;
+    if (reader->revision > r->revision || reader->lineage > r->lineage) return QW_ETIME;
+    *out = NULL;
+    if (reader->revision == r->revision) return QW_OK;
+    const QoFrame *f = &s->history[reader->revision % s->capacity].frame;
+    if (f->revision == reader->revision + 1 && f->lineage == r->lineage &&
+        (reader->lineage == r->lineage || f->snapshot)) {
+        *out = f;
+        return QW_OK;
+    }
+    /* The previous branch or an expired prefix must never be spliced
+     * into the new branch. Return the latest published view as a unit. */
+    s->replacement = (QoFrame){ .ir = r->ir, .subscription = r->id, .lineage = r->lineage,
+        .revision = r->revision, .snapshot = true, .time = r->time, .changes = s->pending };
+    for (uint32_t i = 0; i < r->ir->nobservations; i++)
+        if (r->values[i].kind != QO_ABSENT)
+            s->pending[s->replacement.count++] = (QoChange){ .field = i, .add = r->values[i] };
+    *out = &s->replacement;
     return QW_OK;
 }
