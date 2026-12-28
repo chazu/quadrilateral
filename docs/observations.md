@@ -88,3 +88,18 @@ Use `quad ir` to inspect signal positions and sources. The compiler assigns bits
 In C, `qp_history_new` creates a bounded log for the compiled relation. `qp_append` accepts a simultaneous input with sorted, distinct lane overrides. Each signal has a value and a mask of known bits. Bits outside the mask must be zero. A zero mask means absent evidence. The log preserves gaps in valid time and raw evidence through sparse or packed storage. It checks shape and ordering. Admissibility requires evaluating the relation.
 
 Use `qp_event` for a retained step or `qp_between` for a valid-time range. Step numbers start at one. A query that crosses an expired prefix returns `QW_ETIME`. Free the log before the program.
+
+## Exact finite queries
+
+```sh
+p=tests/data/observe/joint.quad
+build/quad run "$p" --joint --input 0
+build/quad run "$p" --joint --from '*' --to 3
+build/quad run tests/data/observe/impossible.quad --joint
+```
+
+`--joint` selects the complete matching transitions before projecting. The default predecessor set is the declared prior. Use a decimal state or `*` for all states. `--input COMMAND[:READING]` accepts a decimal value, `?` for an omission or `value/knownMask` for partial evidence. The output gives a row count and hexadecimal masks of complete predecessor, command, successor and answer tuples. It also prints each possible answer. The C API is `qp_project`.
+
+The compiler follows connected Boolean laws and preserves shared cell identity. It narrows each small constraint and branches on remaining alternatives. It hides private alternatives only after finding a witness for the entire public row. An inconsistent relation has zero rows. A settled network alone need not have a witness.
+
+The finite compiler admits six output bits, 192 local Boolean variables, 512 factors and 1,048,576 search nodes. A limit or unsupported law gives a diagnostic. Each query and reading in this profile must depend only on the current registers. A terminal state requires direct register projections.

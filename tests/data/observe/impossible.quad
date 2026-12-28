@@ -1,0 +1,7 @@
+#Odd: #Phenomenon & {
+    x:bool, next:bool, a:bool, b:bool, c:bool
+    laws:[.next == .x, .a == !.b, .b == !.c, .c == !.a]
+}
+odd:#Odd
+state:#Register & {before:"odd.x",after:"odd.next"}
+value:#Observe & {path:"odd.x"}

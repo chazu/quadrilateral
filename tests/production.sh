@@ -37,3 +37,10 @@ grep -q 'quantity kind %count does not match' "$d/error"
 grep -q '^register\[0\] state before=unit.x after=unit.y initial=false$' "$d/history"
 grep -q '^command\[0\] drive before=unit.u source=controller$' "$d/history"
 grep -q '^reading\[0\] sensor after=unit.x source=meter$' "$d/history"
+"$quad" run "$dir/joint.quad" --joint --input 1 >"$d/query"
+grep -q '^rows=8 before=f commands=2 after=6 answers=6$' "$d/query"
+"$quad" run "$dir/joint.quad" --joint --from 2 --to 3 | grep -q '^rows=1 before=4 commands=1 after=8 answers=8$'
+"$quad" run "$dir/impossible.quad" --joint | grep -q '^rows=0 before=0 commands=0 after=0 answers=0$'
+sed 's/path: "gate.left"/path: "gate.u"/' "$dir/joint.quad" >"$d/foreign"
+if "$quad" check "$d/foreign" >"$d/err" 2>&1; then exit 1; fi
+grep -q 'outside the current state' "$d/err"

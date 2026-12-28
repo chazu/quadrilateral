@@ -104,8 +104,17 @@ bad:
             if (!(r->reg[j].initial & (1u << ((x >> j) & 1)))) allowed = false;
         if (allowed) r->prior |= UINT64_C(1) << x;
     }
+    for (uint32_t i = 0; i < ir->nobservations; i++) {
+        const QiObservation *q = &ir->observations[i];
+        if (q->mode != QI_TRUTH || q->lifetime || q->by_model) continue;
+        if (r->outputs == QP_FIELDS) {
+            qf_diag(f,true,first->decls.v[0]->loc,"at most %d finite output bits",QP_FIELDS);
+            return false;
+        }
+        r->field[r->outputs++] = i;
+    }
     ir->relation = r;
-    return true;
+    return qi_ground_relation(f,ir,first);
 }
 
 void qi_relation_text(Buf *b, const QIr *ir)
@@ -125,4 +134,9 @@ void qi_relation_text(Buf *b, const QIr *ir)
     for (unsigned i = 0; i < r->readings; i++)
         qf_buf_printf(b,"reading[%u] %s after=%s source=%s\n",i,r->reading[i].name,
                       ir->cells[r->reading[i].cell].path,r->reading[i].source);
+    for (unsigned i = 0; i < r->outputs; i++)
+        qf_buf_printf(b,"answer[%u] %s\n",i,ir->observations[r->field[i]].name);
+    qf_buf_printf(b,"joint rows=%llu %s %s search=%llu\n",(unsigned long long)r->rows,
+                  r->total ? "total" : "partial", r->deterministic ? "functional" : "branching",
+                  (unsigned long long)r->search_nodes);
 }

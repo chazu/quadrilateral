@@ -8,6 +8,7 @@
 #include "kernels.h"
 #include "quad/ir.h"
 #include "quad/observe.h"
+#include "plan_cli.h"
 #include "quad/world.h"
 
 /* quad: a command-line tool for Quadrilateral source.
@@ -50,6 +51,7 @@ static void usage(void)
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
+          "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -334,10 +336,12 @@ int main(int argc, char **argv)
     uint64_t seed = 1;
     Switch sw[MAX_INPUTS];
     bool group = false, changes = false, scan = false;
+    PlanArgs plan = {0};
     QiOptions options = { 0 };
     options.kernels = qk_standard(&options.nkernels);
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
+        if (run && !strcmp(a, "--joint")) { plan.joint = true; continue; }
         if (run && !strcmp(a, "--scan")) { scan = changes = true; continue; }
         if (run && !strcmp(a, "--changes")) { changes = true; continue; }
         if (run && !strcmp(a, "--group")) {
@@ -357,7 +361,10 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
-        if (!strcmp(a, "--until")) until_text = argv[++i];
+        if (!strcmp(a, "--from")) plan.from = argv[++i];
+        else if (!strcmp(a, "--to")) plan.to = argv[++i];
+        else if (!strcmp(a, "--input")) plan.input = argv[++i];
+        else if (!strcmp(a, "--until")) until_text = argv[++i];
         else if (!strcmp(a, "--every")) every_text = argv[++i];
         else if (!strcmp(a, "--show")) show = argv[++i];
         else if (!strcmp(a, "--observe")) observe = argv[++i];
@@ -419,6 +426,14 @@ int main(int argc, char **argv)
         show_transfers(ir);
         qi_free(ir);
         return 0;
+    }
+
+    if (plan.joint || plan.from || plan.to || plan.input) {
+        bool bad = !plan.joint || nsw || until_text || every_text || show || observe || changes || group;
+        if (bad) usage();
+        int result = bad ? 2 : plan_run(ir,&plan);
+        qi_free(ir);
+        return result;
     }
 
     int64_t until = until_text ? parse_time(until_text, ir->tick_scale) : 0;

@@ -25,7 +25,11 @@ typedef struct QiRelation {
     QiRegister reg[QP_REGISTERS];
     QiSignal command[QP_COMMANDS], reading[QP_SENSORS];
     uint32_t field[QP_FIELDS]; /* indices into observations */
-    uint64_t prior;
+    uint64_t prior, legal;          /* declared prior and feasible current states */
+    uint64_t next[QP_STATES][QP_INPUTS];
+    uint8_t value[QP_STATES], sensor[QP_STATES];
+    uint64_t rows, search_nodes;
+    bool total, deterministic;
 } QiRelation;
 
 /* Unknown bits must have zero payload. A missing reading, a supplied
@@ -46,6 +50,17 @@ typedef struct {
     QpEvidence data;
 } QpEvent;
 typedef struct QpHistory QpHistory;
+
+/* Filter complete rows before projecting. Unknown bits range over all
+ * allowed values. Answers retain the original observation bit positions. */
+typedef struct {
+    uint64_t before, after, commands, answers;
+    uint32_t count;                  /* distinct state-command-successor triples */
+} QpProjection;
+uint64_t qp_universe(const QiRelation *law);
+uint64_t qp_answers(const QiRelation *law, uint64_t states, unsigned fields);
+QwStatus qp_project(const QiRelation *law, uint64_t before, QpEvidence evidence,
+                    uint64_t after, unsigned fields, QpProjection *out);
 
 QpHistory *qp_history_new(const QiRelation *law);
 void qp_history_free(QpHistory *history);
