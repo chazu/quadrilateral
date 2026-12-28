@@ -35,6 +35,8 @@ typedef struct {
  * remains valid until its slot in the history ring is overwritten. */
 QoStream *qo_subscribe(const QIr *ir, uint64_t id, size_t capacity);
 void qo_unsubscribe(QoStream *s);
+void qo_force_scan(QoStream *s, bool on); /* reread every selected field */
+size_t qo_storage(const QoStream *s); /* owned bytes, excluding allocator overhead */
 QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFrame **out);
 
 QoReplica *qo_replica(const QIr *ir, uint64_t id);

@@ -49,7 +49,7 @@ static void usage(void)
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
-          "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes]\n"
+          "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -333,11 +333,12 @@ int main(int argc, char **argv)
     size_t n = 0, nsw = 0;
     uint64_t seed = 1;
     Switch sw[MAX_INPUTS];
-    bool group = false, changes = false;
+    bool group = false, changes = false, scan = false;
     QiOptions options = { 0 };
     options.kernels = qk_standard(&options.nkernels);
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
+        if (run && !strcmp(a, "--scan")) { scan = changes = true; continue; }
         if (run && !strcmp(a, "--changes")) { changes = true; continue; }
         if (run && !strcmp(a, "--group")) {
             group = true;
@@ -487,6 +488,7 @@ int main(int argc, char **argv)
     char text[512];
     if (changes) {
         QoStream *stream = qo_subscribe(ir, 1, 1);
+        if (stream) qo_force_scan(stream, scan);
         if (!stream || !ir->nobservations || show) {
             fprintf(stderr, "quad: --changes needs declared observations and cannot include --show\n");
             status = 1;

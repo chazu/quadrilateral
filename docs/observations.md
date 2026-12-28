@@ -70,3 +70,11 @@ The [quantity example](../tests/data/observe/quantity.quad) asks for all three a
 For an operation that supplies an observed answer, the compiler retains the laws. The runtime audits the operation after settlement. It compares enclosure first and then the requested projection. A direct threshold or whole-quantum reader can accept a wider decimal interval that preserves its answer. An indirect reader requires the full range. See `quad ir` for the reason and `qw_observation_audit` for the latest outcome.
 
 Normal execution publishes the law answer, even if the audit fails. `--check-kernels` reports a failed promise. `--laws` bypasses the candidate. These checks establish agreement for this boundary. They do not authorize replacing the law on later inputs. Operations outside the dependency closure keep their existing behavior.
+
+## Serial controls
+
+Run `make serial-bench`. The [generator](../tools/observer_bench.c) creates ordinary source for independent and connected Boolean fields. It compares incremental delivery with a full scan of the same compiled handles. Use `--scan` on `quad run` to force that control. A negative test changes an expected answer and must fail.
+
+Each workload has 128 revisions. Two untimed passes check world hashes and every replica against an independent truth function. Five trials alternate method order. The [first measurements](reports/production-serial.csv) report the median trial with compilation and world setup separate. Stepping includes input validation and propagation. Sampling includes dependency checks and frame creation. Delivery includes validating a signed replica and consuming the ordered changes. The latency percentiles span all five trials. Stream bytes include the stream, its cached view and two retained frames. They exclude the world, compiler, second replica and allocator.
+
+On the Apple M3 with Clang 21 and `-O2`, changing one of 512 independent fields reduced reads from 65,536 to 639. The mean fell from 10.43 to 9.49 microseconds per revision. For 64 clustered edits on 512 connected pairs, the scan took 279.66 microseconds and incremental evaluation took 284.43. The extra checks can outweigh the saved reads. A clean build without research sources reproduced all 24 combinations on work, reads, output counts and storage.

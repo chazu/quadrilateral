@@ -17,17 +17,17 @@ HDR   := $(wildcard include/quad/*.h) $(wildcard src/*.h) $(wildcard src/front/*
 
 all: $(BUILD)/libquad.a $(BUILD)/libquadkernels.a $(BUILD)/test $(BUILD)/quad
 
-$(BUILD)/obj/%.o: src/%.c $(HDR)
+$(BUILD)/obj/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/tests/%.o: tests/%.c $(HDR)
+$(BUILD)/obj/tests/%.o: tests/%.c Makefile
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -Itests -c $< -o $@
+	$(CC) $(CFLAGS) -Itests -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/std/%.o: kernels/%.c $(HDR)
+$(BUILD)/obj/std/%.o: kernels/%.c Makefile
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/libquad.a: $(OBJ)
 	ar rcs $@ $^
@@ -43,9 +43,10 @@ $(BUILD)/quad: tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
 	$(CC) $(CFLAGS) tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: production-test
-production-test: $(BUILD)/test $(BUILD)/quad
+production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
+	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 
 test: production-test research
 
@@ -210,3 +211,13 @@ components-bench: $(BUILD)/quad-plan
 .PHONY: scale-bench
 scale-bench: $(BUILD)/quad-plan
 	sh proto/plan/scale-bench.sh ./$(BUILD)/quad-plan
+
+-include $(OBJ:.o=.d) $(TOBJ:.o=.d) $(KOBJ:.o=.d)
+
+$(BUILD)/observer-bench: tools/observer_bench.c $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) tools/observer_bench.c $(BUILD)/libquad.a -lm -o $@
+
+.PHONY: serial-bench
+serial-bench: $(BUILD)/observer-bench $(BUILD)/quad
+	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
+	./$(BUILD)/observer-bench

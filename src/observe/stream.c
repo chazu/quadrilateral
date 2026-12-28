@@ -15,6 +15,7 @@ struct QoStream {
     size_t capacity;
     QoChange *pending;
     QoFrame replacement;
+    bool scan;
     uint64_t stamp, starts, ends, switches, storage;
     Entry history[];
 };
@@ -115,9 +116,20 @@ void qo_unsubscribe(QoStream *s)
     free(s);
 }
 
+void qo_force_scan(QoStream *s, bool on) { s->scan = on; }
+
+size_t qo_storage(const QoStream *s)
+{
+    size_t n = s->head->ir->nobservations;
+    size_t bytes = sizeof *s + s->capacity * sizeof(Entry) + sizeof(QoReplica)
+                 + n * sizeof(QoValue) + (n ? n : 1) * sizeof(QoChange);
+    for (size_t i = 0; i < s->capacity; i++) bytes += s->history[i].frame.count * sizeof(QoChange);
+    return bytes;
+}
+
 static bool expired(const QoStream *s, const QWorld *w, const QiObservation *q)
 {
-    if (q->refresh || s->storage != qw_storage_generation(w)) return true;
+    if (s->scan || q->refresh || s->storage != qw_storage_generation(w)) return true;
     if (q->structural && (qw_switches(w) != s->switches || qw_starts(w) != s->starts || qw_ends(w) != s->ends))
         return true;
     const QNet *net = qw_network(w);
