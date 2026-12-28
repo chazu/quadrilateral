@@ -137,3 +137,13 @@ grep -q 'policy=incremental' "$scratch/out"
 grep -q 'policy=deferred' "$scratch/out"
 if grep -q ' lane=' "$scratch/out"; then exit 1; fi
 echo 'Planner: independent working directory and decision trace passed'
+
+packed=proto/plan/tests/packed.quad
+"$exe" explain "$packed" >"$scratch/out"
+expect 'effective_inputs=8 packed_bits=4'
+printf 'watch all\nstep 7 0=4 1=3 9=0 15=6 16=5\nstep 1\nstep 0 1=2 10=5\n' >"$scratch/input"
+"$exe" run "$packed" "$scratch/input" --verify --policy deferred >"$scratch/out"
+grep -q '^@2 .* packed=1 ' "$scratch/out"
+grep -q '^@3 .* packed=0 ' "$scratch/out"
+expect '+ lane=16 xbit=1 ybit=0 zbit=1'
+echo 'Planner: packed and sparse frame replacement passed'

@@ -101,9 +101,14 @@ static void minimize(Proof *p)
             if (i>p->count) break;
         }
         p->symbol[a]=b;
+        if (a==b) {
+            p->encode[a]=p->codes;
+            p->decode[p->codes++]=a;
+        } else p->encode[a]=p->encode[b];
         for (unsigned i=2;i<=p->count;i++)
             if (!!p->next[i][a]!=!!p->next[1][a]) p->conditional=true;
     }
+    p->code_bits=p->codes<=2 ? 1:p->codes<=4 ? 2:4;
 }
 
 /* Unequal pairs of deterministic observer states form a graph. A path
@@ -272,6 +277,7 @@ void explain(const Model *m,const Proof *p,FILE *out)
     fputs("joint",out);
     bound(out,"replay",p->window[p->fields]);
     fputc('\n',out);
+    fprintf(out,"effective_inputs=%u packed_bits=%u\n",p->codes,p->code_bits);
     fprintf(out,"validation=%s\n",p->conditional ? "check before eviction":"independent of prefix");
 }
 

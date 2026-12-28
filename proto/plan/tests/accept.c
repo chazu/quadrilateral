@@ -121,15 +121,21 @@ static void pressure(void)
     Proof p;
     CHECK(compile_model(&m,"proto/plan/examples/shift.quad") && analyze(&m,&p));
     CHECK(p.recovery==3 && !p.blocked);
+    /* Headers alone fit this population. One packed record does not. */
+    Engine *forced=start_engine(&m,&p,DEFERRED);
+    size_t header=retained(forced);
+    stop_engine(forced);
+    CHECK(header>=28 && header<=72);
+    m.lanes=(unsigned)header-8;
     Engine *e=start_engine(&m,&p,AUTO);
     Reference *ref=start_reference(&m);
     CHECK(e && ref);
-    Patch patch[200];
-    for (unsigned i=0;i<200;i++) patch[i]=(Patch){i,1};
+    Patch patch[20];
+    for (unsigned i=0;i<20;i++) patch[i]=(Patch){i,1};
     apply(e,ref,(Request){.patch=patch,.count=1});
     Request step={.step=true,.base=1};
     for (unsigned i=0;i<5;i++) CHECK(apply(e,ref,step).policy==DEFERRED);
-    Frame f=apply(e,ref,(Request){.step=true,.patch=patch,.count=200});
+    Frame f=apply(e,ref,(Request){.step=true,.patch=patch,.count=20});
     CHECK(f.policy==CONTINUOUS && f.restored==m.lanes && !strcmp(f.reason,"log-budget"));
     for (unsigned i=1;i<=6;i++) {
         step.base=i%2;

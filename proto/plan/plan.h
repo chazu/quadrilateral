@@ -34,6 +34,8 @@ typedef struct {
     uint8_t next[BELIEFS][LETTERS], rep[BELIEFS], symbol[LETTERS];
     unsigned full, requested, blind, blind_requested, recovery;
     unsigned fields, window[1<<OUTPUTS];
+    unsigned code_bits, codes;
+    uint8_t encode[LETTERS], decode[LETTERS];
     bool branching, conditional;
     const char *blocked;
 } Proof;

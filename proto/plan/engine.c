@@ -2,7 +2,9 @@
 
 const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred"};
 
-typedef struct { unsigned base,count; Patch *patch; } Entry;
+/* For a fixed program the exception count determines the representation.
+ * A frame owns exactly one allocation of either patches or packed codes. */
+typedef struct { unsigned base,count; void *data; } Entry;
 struct Engine {
     const Proof *proof;
     unsigned n;
@@ -14,7 +16,8 @@ struct Engine {
     Entry *log;
     unsigned length, used, head;
     bool headers_fit;
-    size_t patches;
+    size_t patches, log_bytes, packed_bytes;
+    unsigned packed;
     Row *view;
     unsigned demand, fields;
     Delta *delta;
@@ -50,6 +53,7 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
     e->n=m->lanes;
     e->words=(e->n+63)/64;
     e->proof=p;
+    e->packed_bytes=(m->lanes*p->code_bits+7)/8;
     e->fields=p->fields;
     e->mode=mode;
     e->headers_fit=mode!=AUTO || p->blocked ||
@@ -71,7 +75,7 @@ void stop_engine(Engine *e)
 {
     if (!e) return;
     discard(e);
-    for (unsigned i=0;i<e->length;i++) free(e->log[i].patch);
+    for (unsigned i=0;i<e->length;i++) free(e->log[i].data);
     free(e->log);
     free(e->view);
     free(e->delta);
@@ -83,7 +87,7 @@ void stop_engine(Engine *e)
 size_t retained(const Engine *e)
 {
     return (e->state ? e->n:0)+(e->again ? e->words*sizeof *e->again:0)
-        +e->length*sizeof *e->log+e->patches*sizeof(Patch);
+        +e->length*sizeof *e->log+e->log_bytes;
 }
 
 size_t allocated(const Engine *e)
@@ -97,32 +101,69 @@ const Row *current_view(const Engine *e,unsigned *count)
     return e->view;
 }
 
+static bool packed(const Engine *e,unsigned count)
+{
+    return count*sizeof(Patch)>=e->packed_bytes;
+}
+
+static size_t payload(const Engine *e,unsigned count)
+{
+    return packed(e,count) ? e->packed_bytes:count*sizeof(Patch);
+}
+
+static void pack(const Engine *e,uint8_t *bytes,const Request *in)
+{
+    const Proof *p=e->proof;
+    unsigned mask=(1u<<p->code_bits)-1;
+    memset(bytes,p->encode[in->base]*(255/mask),e->packed_bytes);
+    for (unsigned i=0;i<in->count;i++) {
+        unsigned pos=in->patch[i].lane*p->code_bits, shift=pos%8;
+        unsigned value=p->encode[in->patch[i].symbol];
+        bytes[pos/8]=(bytes[pos/8]&~(mask<<shift))|(value<<shift);
+    }
+}
+
 static void remember(Engine *e,const Request *in)
 {
     if (!e->length) return;
     Entry *slot=&e->log[e->head];
     e->patches-=slot->count;
-    free(slot->patch);
+    e->log_bytes-=payload(e,slot->count);
+    e->packed-=packed(e,slot->count);
+    free(slot->data);
     *slot=(Entry){.base=in->base,.count=in->count};
     if (in->count) {
-        slot->patch=malloc(in->count*sizeof *slot->patch);
-        CHECK(slot->patch);
-        memcpy(slot->patch,in->patch,in->count*sizeof *slot->patch);
+        size_t bytes=payload(e,in->count);
+        slot->data=malloc(bytes);
+        CHECK(slot->data);
+        if (packed(e,in->count)) {
+            pack(e,slot->data,in);
+            e->packed++;
+        } else memcpy(slot->data,in->patch,bytes);
+        e->log_bytes+=bytes;
     }
     e->patches+=in->count;
     if (e->used<e->length) e->used++;
     e->head=(e->head+1)%e->length;
 }
 
-static unsigned lookup(const Entry *slot,unsigned lane)
+static unsigned lookup(const Engine *e,const Entry *slot,unsigned lane)
 {
+    if (!slot->count) return slot->base;
+    if (packed(e,slot->count)) {
+        unsigned bits=e->proof->code_bits, pos=bits*lane;
+        const uint8_t *bytes=slot->data;
+        unsigned code=(bytes[pos/8]>>(pos%8))&((1u<<bits)-1);
+        return e->proof->decode[code];
+    }
+    const Patch *patch=slot->data;
     unsigned low=0,high=slot->count;
     while (low<high) {
         unsigned mid=low+(high-low)/2;
-        if (slot->patch[mid].lane<lane) low=mid+1;
+        if (patch[mid].lane<lane) low=mid+1;
         else high=mid;
     }
-    if (low<slot->count && slot->patch[low].lane==lane) return slot->patch[low].symbol;
+    if (low<slot->count && patch[low].lane==lane) return patch[low].symbol;
     return slot->base;
 }
 
@@ -142,7 +183,7 @@ static uint8_t recover(const Engine *e,unsigned lane,unsigned depth,uint64_t *wo
         uint8_t state=start;
         unsigned i=e->head>=n ? e->head-n:e->head+e->length-n;
         for (unsigned j=0;j<n && state;j++) {
-            unsigned a=lookup(&e->log[i],lane);
+            unsigned a=lookup(e,&e->log[i],lane);
             state=p->next[state][a];
             (*work)++;
             if (++i==e->length) i=0;
@@ -173,19 +214,19 @@ static bool fits_log(const Engine *e,const Request *in)
 {
     if (!e->headers_fit) return false;
     if (!e->length || e->mode!=AUTO) return true;
-    size_t count=e->patches-e->log[e->head].count+in->count;
+    size_t bytes=e->log_bytes-payload(e,e->log[e->head].count)+payload(e,in->count);
     size_t live=e->n+e->words*sizeof *e->again;
-    return e->length*sizeof *e->log+count*sizeof(Patch)<=live;
+    return e->length*sizeof *e->log+bytes<=live;
 }
 
 static void forget_log(Engine *e)
 {
     for (unsigned i=0;i<e->length;i++) {
-        free(e->log[i].patch);
+        free(e->log[i].data);
         e->log[i]=(Entry){0};
     }
     e->head=e->used=0;
-    e->patches=0;
+    e->patches=e->log_bytes=e->packed=0;
 }
 
 static uint64_t result(Engine *e,unsigned lane)
@@ -248,12 +289,16 @@ static Policy select_step(Engine *e,const Request *in,bool store,bool broad,cons
     uint64_t lookups=depth;
     for (unsigned j=1;j<depth && j<=e->used;j++) {
         unsigned i=e->head>=j ? e->head-j:e->head+e->length-j;
-        for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
+        if (packed(e,e->log[i].count)) lookups++;
+        else for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
     }
-    if (depth) for (unsigned k=in->count;k;k>>=1) lookups++;
+    bool dense=packed(e,in->count);
+    if (depth && dense) lookups++;
+    else if (depth) for (unsigned k=in->count;k;k>>=1) lookups++;
     uint64_t sparse=depth ? (lookups+1)*e->demand:0;
+    if (dense) sparse+=e->packed_bytes+in->count;
     if (p->conditional) {
-        uint64_t groups=1+e->patches+in->count;
+        uint64_t groups=e->packed || dense ? e->n:1+e->patches+in->count;
         sparse+=groups*(1+e->length)*p->classes;
     }
     uint64_t work=live==INCREMENTAL ? incremental:e->n;
@@ -401,13 +446,14 @@ static bool validate_readings(const Engine *e,const Request *in,Frame *f,char *w
     unsigned cursor[MAX_HISTORY]={0}, j=0;
     bool default_checked=false;
     for (unsigned i=0;i<e->n;) {
-        if (!e->state) {
+        if (!e->state && !e->packed) {
             unsigned first=j<in->count ? in->patch[j].lane:e->n;
             for (unsigned k=0;k<e->used;k++) {
                 const Entry *old=&e->log[k];
-                while (cursor[k]<old->count && old->patch[cursor[k]].lane<i) cursor[k]++;
-                if (cursor[k]<old->count && old->patch[cursor[k]].lane<first)
-                    first=old->patch[cursor[k]].lane;
+                const Patch *patch=old->data;
+                while (cursor[k]<old->count && patch[cursor[k]].lane<i) cursor[k]++;
+                if (cursor[k]<old->count && patch[cursor[k]].lane<first)
+                    first=patch[cursor[k]].lane;
             }
             if (i<first && default_checked) {
                 i=first;
@@ -493,6 +539,7 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
     e->frame.changes=e->delta;
     e->frame.demand=e->demand;
     e->frame.history=e->used;
+    e->frame.packed=e->packed;
     *out=e->frame;
     return true;
 }

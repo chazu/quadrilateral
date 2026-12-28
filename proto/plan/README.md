@@ -66,7 +66,7 @@ Changing the field set can therefore cost work without advancing the clock. A sm
 
 Validate the next frame before evicting the oldest one. Check against the live class when available. Otherwise reconstruct the previous class first. Before the log fills, replay starts at the declared prior. Once older entries expire, try reachable classes until one accepts the suffix. Such a class exists because the accepted prefix was valid. All successful starts give the same class by the suffix proof. A new reading must be valid there. This induction permits online validation without checking all expired entries again.
 
-Lanes with no exceptions in the entire retained suffix and the new frame share one validation. Check each exceptional lane separately. A plan whose letters are valid independently of prior class needs only a static alphabet check. These decisions use the same minimized relation as execution. Frame counters `checks` and `guard_work` cover conditional input checks and their replay lookups. They do not count structural parsing.
+With sparse frames, lanes without exceptions in the retained suffix and new frame share one validation. Check each exceptional lane separately. With a packed frame and conditional validity, check all lanes. A plan whose letters are valid independently of prior class needs only a static alphabet check. These decisions use the same minimized relation as execution. Frame counters `checks` and `guard_work` cover conditional input checks and their replay lookups. They do not count structural parsing.
 
 The [checked example](examples/checked.trace) shows why the declared initial state alone is unsafe for replay. After an earlier flip, a retained command zero and reading one can be correct even though the initial state was zero. The reader can validate a running stream. A suffix alone cannot certify an untrusted prefix supplied after a restart.
 
@@ -105,6 +105,12 @@ A frame header gives the tick, evaluation method, decision reason, lookup count,
 - `deferred` drops the class vector. Keep at most the proved number of input frames. Rebuild only demanded lanes by replaying that suffix. A known prior supplies the initial class before the suffix fills. No continuous producer runs inside this method.
 
 Automatic execution prices a full pass at the lane count and a sparse pass at one unit per bit-set word plus four per candidate. Replay uses the number of demanded lanes and the length and exception counts of the retained frames. The estimates guide selection. The proof determines eligibility. On a broad resubscription, reconstruct all lanes once and keep the result. A promotion after a step includes that step in the suffix, so it must not advance the recovered value a second time.
+
+### Choosing a representation for history
+
+The compiler groups commands and readings by their effect on every predictive class. A code therefore preserves simultaneous changes, refusals and future behavior. The reader removes exceptions that denote the default class transition. Each retained frame uses the smaller of a sorted exception list and a packed code vector. The vector uses one, two or four bits per lane. The width is the smallest of those choices that represents all distinct effects. This is a storage choice rather than an information lower bound.
+
+On the 1,024-lane shift workload with 128 exceptions per tick, the original sparse representation used 3,120 bytes for three frames. Its peak automatic payload reached 2,224 bytes when the planner switched to live state. Packing brought the log to 432 bytes and kept automatic execution deferred. The measured median on this trace fell from 1.899 to 0.358 µs per revision on Darwin arm64 with Apple Clang 21 at `-O2`. The benchmark excludes parsing and generating the input.
 
 The automatic policy budgets at most the payload of one incremental vector for its additional log. Before dropping an oversized frame it restores any missing state. It waits for a new contiguous suffix before discarding state again. Fixed deferred execution allows a larger exception payload for comparisons. Byte counts cover the live class vector, dirty bits and replay records. They exclude the input, compiled tables, allocator overhead, demanded view, delivery buffers and verification data.
 

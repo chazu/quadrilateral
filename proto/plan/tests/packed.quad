@@ -1,0 +1,16 @@
+// Eight distinct effects require more than two bits per input.
+#Copy: #Phenomenon & {
+    x: bool, y: bool, z: bool
+    a: bool, b: bool, c: bool
+}
+unit: #Copy
+world: #Population & {lanes: 17, history: 1}
+x: #Register & {before: "unit.x", after: "unit.a"}
+y: #Register & {before: "unit.y", after: "unit.b"}
+z: #Register & {before: "unit.z", after: "unit.c"}
+first: #Command & {path: "unit.a"}
+second: #Command & {path: "unit.b"}
+third: #Command & {path: "unit.c"}
+xbit: #Observe & {path: "unit.x"}
+ybit: #Observe & {path: "unit.y"}
+zbit: #Observe & {path: "unit.z"}

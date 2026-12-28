@@ -106,9 +106,9 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes,bool decision
 {
     printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s reason=%s transitions=%" PRIu64
            " reconstructed=%" PRIu64 " checks=%" PRIu64 " guard_work=%" PRIu64
-           " bytes=%zu watching=%u history=%u changed=%u\n",f->revision,f->tick,
+           " bytes=%zu watching=%u history=%u packed=%u changed=%u\n",f->revision,f->tick,
            policy_name[f->policy],f->reason,f->transitions,f->restored,
-           f->validations,f->guard_work,bytes,f->demand,f->history,f->count);
+           f->validations,f->guard_work,bytes,f->demand,f->history,f->packed,f->count);
     if (decisions) return;
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
