@@ -1,19 +1,99 @@
-# Production implementation of the observation planner
+# Production observation planner
 
-Start with `quad-l6p.1`. It takes a typed observation from an ordinary Quad file through `quad check`, `quad ir`, `quad run` and the public C API.
+The normal compiler, libquad and quad implement the checked fragments of all eight production epics.
+Start with the [observation guide](observations.md) or the [public C client](../examples/observer.c).
+The [research milestones](milestones.md) explain the proofs and counterexamples. The [production measurements](reports/production-performance.md) compare the implementations on the same requests.
 
-The [research milestones](milestones.md) established results for specific classes of laws. The [research executable](../proto/plan/README.md) supplies examples and comparison tests. Production support requires the normal compiler, library and world to deliver the behavior without linking or invoking `quad-plan`.
+## Try a correction
 
-## Work in br
+~~~sh
+make -j6 all
+p=examples/observation-history
+build/quad check "$p.quad"
+build/quad explain "$p.quad"
+build/quad run "$p.quad" --trace "$p.trace" --verify
+make observer-example
+~~~
 
-The `production` label groups eight epics and 53 stories. One epic covers the observation and history contracts shared by the other seven. Use the issue tracker for current status, acceptance criteria and prerequisites.
+At tick 5 the current bit is one. The previous bit is unknown.
+The client prints the hexadecimal mask `a`, which admits tuples 1 and 3.
+A late reading at tick 2 rules out tuple 1. Revision 4 replaces two dated answers and leaves the clock at tick 5.
+The [trace](../examples/observation-history.trace) also tries a contradiction and restores a checkpoint.
 
-```sh
-br list --label production --type epic
-br ready --label production --type story --sort priority
-br show quad-l6p.1
+## Public interfaces
+
+| Header | Purpose |
+| --- | --- |
+| [ir.h](../include/quad/ir.h) | Compile source, inspect the intermediate representation (IR) and instantiate a world. |
+| [observe.h](../include/quad/observe.h) | Subscribe, sample a settled world, apply signed revisions and recover after a delivery gap. |
+| [plan.h](../include/quad/plan.h) | Query joint tuples, retain evidence, correct a reading and control execution. |
+| [relation.h](../include/quad/relation.h) | Count supports, retract evidence, run typed joins and query individual results. |
+| [time.h](../include/quad/time.h) | Predict crossings, inspect permits, correct samples and seal a history. |
+| [symbolic.h](../include/quad/symbolic.h) and [word.h](../include/quad/word.h) | Maintain affine beliefs, evaluate wrapping laws and sample mixed ports. |
+| [fidelity.h](../include/quad/fidelity.h) | Inspect proofs and switch certified representations. |
+| [authority.h](../include/quad/authority.h) and [world.h](../include/quad/world.h) | Commit, restore, validate consumer journals and publish isolated batches. |
+
+Keep the compiled program alive while a monitor, subscription or session borrows it.
+Applications compile against the public headers in `include`. Link with `build/libquad.a -pthread -lm`.
+If the application uses the standard kernels, link `build/libquadkernels.a` before `build/libquad.a`.
+
+## Adoption decisions
+
+| Contract | Default | Explicit choices and reason |
+| --- | --- | --- |
+| Existing sources | Keep the cell display, arithmetic, scheduling and snapshots. | Declare observations to select named results. Use `--show` for the old cell view. |
+| Scalar observations | Read the settled network. Signed streams track dependencies and invalidate uncertain bindings. | Use `--changes` for revisions or `--scan` to reread every requested field. A dense scan can win. |
+| Finite relation | A query preserves complete tuples. A CLI trace uses one worker and incremental evaluation. | `qp_open` and `--policy continuous` keep the full reference. Incremental evaluation shares identical states and handles widening without replay. |
+| History | Retain declared raw commands and readings. Keep a validation checkpoint for editable histories. | Request deferred or automatic execution to release state after a proof. Wide requests can cause large recovery delays. |
+| Connected laws | Evaluate the joint relation. | Request composed execution to use proved message classes. Keep shared choices and feedback together. The whole table can be faster. |
+| Typed rules | Check each match against the unified body and its guards. Select an index or scan by affected terms. | Use `qrel_method` for a control. Use `qrel_point` for one immediate result. Positive closure and delayed rules have different clocks. |
+| Affine bits | An explicit affine plan maintains a point and a basis of differences. | Verification eliminates the old state independently. The 32-bit chain recovers its target before its full state. |
+| Unsigned words | An explicit word plan maintains the full vector. | Request incremental, deferred or automatic updates. A closed total can avoid all site visits. Replaying 63 inputs lost time on 17 sites. |
+| Quantity operations | Keep the observed source laws and audit the native answer. | `--laws` bypasses operations. `--check-kernels` refuses incompatible projections. |
+| Predictions | The world scheduler enforces the earliest safe boundary. | Request a prediction for a conditional answer. Direct advancement was cheaper for endpoints alone. A stale permit cannot authorize a step. |
+| Models | Use the existing explicit maps and declared transition conditions. | `--policy fidelity` enables explicit certified changes. `--policy auto` can choose by demand and cost. Frequent switches lost time in the measured case. |
+| Authority | Observation grants no choice rights. | Declare a fully informed owner and use `--commit` or `qa_commit`. The strategy must survive every permitted input. |
+| Parallelism | One caller owns the clock and publication. | Request up to 16 workers. Only proved independent lanes can split. Compare with the best serial policy before adding workers. |
+
+### Resource limits and fallback
+
+- A finite program admits six Boolean registers, three command bits, three reading bits and six answer fields.
+  It supports up to 1,048,576 replicas and 4,096 retained steps. A correction cannot precede its declared edit window.
+- The default proof budget covers 256 reachable sets. The maximum is 1,024. Zero disables that search.
+  Exhausting a proof budget keeps the reference available. Exceeding the grounding limit stops compilation because there is no exact table.
+- The [affine fragment](observations.md#affine-boolean-relations) admits 60 state bits. The [word fragment](observations.md#wrapping-words) admits 64 retained commands.
+  The typed join pass admits 64 names per join and up to 64 rules. A rejected specialization can use the full matcher when grounding succeeds.
+- A positive promotion reserve limits replay work. Its units depend on the method. Neither the reserve nor the illustrative benchmark targets impose a time limit.
+- A mixed session supports one append-only finite consumer, one affine law and one word law.
+  Quantity ports carry predicate evidence with an explicit kind and sampling order. An arbitrary coupled system needs a separate proof.
+- Shared lane subscriptions currently require a rule-free law. Use a separate monitor for each rule-bearing subscription.
+  Reading edits replace dated joint answers. Delayed rules consume the view published on each accepted step. For a revised transition history use authoritative correction.
+- Authoritative execution requires one lane, a known initial state and a bounded journal. In-process checkpoints belong to the same immutable program.
+  External side effects, crash recovery, arbitrary user callbacks and the group stepper cannot enter an isolated batch.
+- Bounded-error model selection, independent world clocks and distributed delivery remain outside these guarantees.
+  Issues `quad-ft5.3` and `quad-h21.3` retain their broader scope.
+
+### Diagnose a refusal
+
+| Diagnostic | Action |
+| --- | --- |
+| `hidden causal dependency` | Inspect the differing states and input in `quad explain`. Keep the register that changes the projected successor. |
+| `predictive=unknown` | Check the proof budget. Keep full state until an exact certificate exists. |
+| `persistent` | Inspect the repeatable distinguishing histories. More copies of the same suffix cannot resolve that pair. |
+| `insufficient history` | Increase the declared history to the proved bound or retain a live vector. |
+| `incompatible quantity kind` | Match the observation, input and port kinds. A common physical dimension alone is insufficient. |
+| `coupled cycle` | Remove the same-boundary command dependency. A consumer cannot supply its own evidence. |
+| `inconsistent affine evidence` | Correct the reported bit or mark it unknown. The accepted prefix remains unchanged. |
+
+## Implementation and research
+
+The `production` label groups eight epics and 53 stories. Use the tracker to inspect the individual acceptance records.
+
+~~~sh
+br list --label production --type epic --status closed
+br show quad-mj2.7
 br dep tree quad-mj2.7 --max-depth 2
-```
+~~~
 
 | Epic | Stories | Production outcome | Research |
 |---|---:|---|---|
@@ -26,23 +106,50 @@ br dep tree quad-mj2.7 --max-depth 2
 | `quad-vvq` | 7 | Commit causal choices, isolate batches and publish corrections across replay and restore. | [Authority and publication](../proto/plan/AUTHORITY.md) |
 | `quad-mj2` | 7 | Compare production policies, verify deterministic workers and decide which features to enable. | [Parallel execution](../proto/plan/PARALLEL.md), [measured costs](../proto/plan/SCALE.md) |
 
-## Independent starting points
+## Verification
 
-Three stories have no prerequisites. Each delivers an independently testable result.
+~~~sh
+make -j6 test
+make -j6 precision
+make standalone-test
+make -j6 asan
+make -j6 tsan
+bash tests/regress/run.sh build
+QUAD_CHECK=1 bash tests/regress/run.sh build
+QUAD_LAWS=1 bash tests/regress/run.sh build
+~~~
 
-1. `quad-l6p.1` establishes the source and API contract for one observation. It unlocks subscriptions, dated evidence and explicit arithmetic.
-2. `quad-vvq.2` isolates a batch of existing world calls. A late contradiction must leave the public clock, state, logs and callbacks unchanged.
-3. `quad-mj2.1` establishes a serial control on the production toolchain. Verify the results before measuring the cost of alternative methods.
+The normal test runs the [production suite](../Makefile) and the original research checks.
+The production suite includes the C client, CLI examples, comparisons, deliberate corruptions and a short version of every workload.
+Use the [measurement instructions](reports/production-performance.md#reproduce-the-comparisons) for full timing runs.
+The precision command checks all 65,536 controlled cubics independently in both compilers.
 
-The `blocks` edges specify required work. A `related` edge identifies an existing responsibility to coordinate with. For example, `quad-ijx.5` covers the broader relation engine. The new stories specify how typed observations and signed support enter that engine. Likewise, `quad-ft5.3` covers general model selection. The new fidelity stories supply its exact recovery requirements.
+The [standalone test](../tests/standalone.sh) creates an archive from committed HEAD.
+It excludes the research sources and build products, builds the production targets and runs the same production tests.
+No research executable is present. Run `make production-test` for the current working tree.
 
-## Acceptance for production
+Address and undefined behavior sanitizers cover the full test command. ThreadSanitizer covers the production suite.
+The [integrated test](../tests/test_acceptance.c) checks rollback after a late native operation failure and a stale forecast.
+It compares the complete public view, binding, stocks, signed revisions and hash with fresh replay.
+The [worker tests](../tests/test_workers.c) cover failed final partitions and reversed completion order.
 
-Keep a reference implementation available for every supported contract. A specialization must satisfy its declared guarantees or give a reason for refusal. A working prototype alone cannot close a production story.
+The compatibility fixtures came from commit `5ccb0ee`.
+The [legacy client](../tests/clients/legacy.c) compiled against each library produced the same values, hashes and 224 snapshot bytes.
+The [CLI comparison](../tests/compat.sh) covers ordinary checking, IR output, transfers, propagation and scheduled switches.
+The three regression modes each matched 70 rate-kernel and 70 group runs.
+Recompile C clients with the current headers. The tests establish source behavior for these clients and do not certify binary compatibility of public structures.
 
-The final decision in `quad-mj2.7` depends on two separate results.
+### Recorded results
 
-- `quad-mj2.5` measures the cost of evaluation, validation, promotion and delivery against fixed policies. Include workloads where an optimization loses.
-- `quad-mj2.6` checks integrated replay, failure isolation, compatibility and deterministic output. Include a clean build with the research executable absent.
+The clean source archive at `6cbec09` passed 372 C tests with 17,332,560 checks per run.
+Apple Clang 21 and GCC 16 passed the production suite. The address, undefined behavior and thread sanitizer builds passed it too.
+The full project test and both 65,536-case precision sweeps passed.
+The final scale runs reproduced the output, work and storage columns for 166 configurations. The 26 profile comparisons reproduced their deterministic columns.
+The timing values depend on host load. See [the performance report](reports/production-performance.md) for the latency and memory limits.
 
-Both depend on `quad-mj2.4`, which combines interacting phenomena, changing fidelity, rule evaluation and ordered parallel delivery. Keep features opt-in until the evidence supports changing the defaults.
+On macOS, build with GCC against the active SDK.
+
+~~~sh
+sdk=$(xcrun --show-sdk-path)
+make -j6 CC=gcc-16 BUILD=build/gcc16 CFLAGS="-O2 -g -isysroot $sdk -isystem $sdk/usr/include" production-test
+~~~

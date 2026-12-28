@@ -7,14 +7,26 @@ make
 build/quad run examples/ohm.quad
 ```
 
-The tool has three commands:
+For a history with a late reading, run the [observation example](observation-history.quad).
+
+~~~sh
+build/quad explain examples/observation-history.quad
+build/quad run examples/observation-history.quad --trace examples/observation-history.trace --verify
+make observer-example
+~~~
+
+The [public C client](observer.c) consumes signed changes. It reconstructs the same answer after the correction.
+See the [observation guide](../docs/observations.md) for evidence, replay, forecasts and authority.
+
+## Command reference
 
 | Command | Result |
 |---|---|
 | `quad check FILE...` | The errors of a content, or a count of its parts |
 | `quad ir FILE...` | The IR: kinds, cells, ports, propagators, kernels and dependencies |
+| `quad explain FILE...` | The evidence contract, dependencies and reasons for rejecting a plan |
 | `quad transfers FILE...` | Each transfer of each kernel, and the interaction in source that states it |
-| `quad run FILE...` | The value of each cell after propagation |
+| `quad run FILE...` | The declared observations, or the cell values after propagation |
 | `quad run FILE... --until 30min --every 10min --show a.x,b.y` | A table of values over time |
 | `quad run FILE... --until 20min --set room.visible=true@5min` | The same, with an input of the application at a time |
 | `quad run FILE... --until 20min --switch room=fine@5min` | The same, with a switch of a model at a time |

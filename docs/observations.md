@@ -142,7 +142,7 @@ Replay has a separate guarantee. Enumerate the possible sets of states after eve
 
 ### Execution policies
 
-`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. The CLI uses incremental evaluation by default. Replay and model selection require an explicit policy. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
+`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. A finite CLI trace uses incremental evaluation by default. Replay and model selection require an explicit policy. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
 
 A stable lane can skip a repeated input if it previously kept the same state set. Deferred evaluation drops the live vector. Before the first full window, it uses the actual prior. Later it tries reachable prefixes until one accepts the complete suffix. The certificate proves agreement on future answers and refusals for every successful start. Current projections can use a shorter bound. A request for the detailed state from `qp_state` can still return `QW_EINAPPLICABLE` when the retained histories disagree.
 
@@ -168,7 +168,7 @@ The [coupled trace](../tests/data/observe/coupled.trace) uses all three methods 
 
 ### Shared subscriptions
 
-`qp_family_open` creates one monitor for several subscribers. Use increasing identities when adding new readers with `qp_family_select`. A reader can move or change fields under its existing identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. A retired identity cannot be reused.
+`qp_family_open` creates one monitor for several subscribers. Use increasing identities when adding new readers with `qp_family_select`. A reader can move or change fields under its existing identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. The family rejects any retired identity. Use separate monitors for rule-bearing programs.
 
 Run `QUAD_MEASURE_SHARED=1 build/test observe_family` for the comparison. Two stationary readers requested 2,048 lane answers across 128 steps. They required 1,024 distinct lane reads. Shared replay used 4,048 transition lookups against 8,096 independently. Moving the readers apart and together required 1,408 distinct reads and 6,736 lookups against 8,576 independently. Selection changes count toward work. Sharing retains a union view and separate delivery buffers. Inspect the reported peak bytes at revision boundaries alongside work. Sharing can use more space.
 
@@ -225,7 +225,13 @@ A pure equality join over N names with a two-field projection has exactly N³ ma
 
 `qrel_method` selects automatic, scan or indexed updates. The automatic policy compares the number of affected terms with a full traversal. `qrel_point` evaluates one immediate output from a supplied input bag. `qrel_index_bytes` measures the three indexes. The current compiler admits up to 64 names in a join and checks at most 1,048,576 candidate triples per rule.
 
-Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check. The first M3 run compiled the program and built its 405,516 bytes of indexes in 18.68 ms. Over 128 updates the sparse automatic method averaged 6.28 µs against 37.48 µs for scanning. Dense replacement took 33.86 µs with scanning and 128.57 µs with forced indexing. A single requested row took 0.53 to 0.64 µs. These times exclude generating the edits, verification and external delivery. The sparse trace includes a dense initial load.
+Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check.
+The first M3 run built the program and indexes in 18.68 milliseconds. The indexes used 405,516 bytes.
+The sparse trace includes a dense initial load. Over 128 updates, automatic selection averaged 6.28 µs. Scanning averaged 37.48 µs.
+
+Dense replacement took 33.86 µs with scanning and 128.57 µs with forced indexing.
+A single requested row took 0.53 to 0.64 µs.
+These times exclude generating the edits, verification and external delivery.
 
 ## Forecasts
 
@@ -301,7 +307,9 @@ The [example](../tests/data/observe/fidelity.quad) includes a hidden input to th
 
 ### Changes of law
 
-`#ScheduleCheck` asks a separate question. One named command bit selects between two physical laws. `modes` is a bit mask of allowed modes. `recorded` states whether the reader knows the mode. The other command bits are known. A minimum `dwell` of one to eight counts physical steps. `map0` and `map1` optionally list the new state of each old state on entry. A map takes no time. A clipped history can start at any phase of a permitted run.
+`#ScheduleCheck` asks a separate question. One named command bit selects between two physical laws. `modes` is a bit mask of allowed modes. `recorded` states whether the reader knows the mode. The reader knows all other command bits.
+
+A minimum `dwell` of one to eight counts physical steps. `map0` and `map1` optionally list the new state of each old state on entry. A map takes no time. A clipped history can start at any phase of a permitted run.
 
 In [the routing example](../tests/data/observe/regimes.quad), either mode alone erases the initial state in two steps. Alternation preserves a difference forever. A dwell of two raises the clipped-window bound to three. A bit swap on entry can also change the bound. `qp_schedule_image` checks an actual window and returns the entire feasible set. Only a singleton permits exact reconstruction. The default selector uses the unrestricted proof. A hypothetical schedule check alone never authorizes eviction.
 

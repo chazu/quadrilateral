@@ -2,7 +2,9 @@
 
 The [seven milestones report](docs/milestones.md) records the objectives, acceptance checks and results of the completed research series. The [scale report](proto/plan/SCALE.md) gives the performance and adoption decisions.
 
-The [production implementation backlog](docs/production.md) maps these results to the compiler, the public C API, the runtime and the standard command-line tool.
+The [production adoption record](docs/production.md) maps each result to the compiler, public C API, runtime and standard command-line tool.
+Use [the observation guide](docs/observations.md) for programs and [the production comparison](docs/reports/production-performance.md) for measured costs.
+Run `make observer-example` for an editable history. Run `make standalone-test` to verify a clean production build without the research sources.
 
 Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
 

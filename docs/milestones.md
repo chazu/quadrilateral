@@ -2,7 +2,7 @@
 
 The [research conclusions](reports/2026-12-26-relational-model.md) describe what an evaluator must preserve. The first [executable planner](../proto/plan/README.md) already changes execution strategy for one finite law. It runs independent replicas and publishes the joint set of possible answers. These milestones extend that result to interacting phenomena and authoritative changes.
 
-All seven milestones now have executable checks. The [evidence ledger](#evidence-ledger) links each result to its proof, counterexamples and limits. The research executable remains separate from the production runtime. The [production backlog](production.md) tracks integration in the normal toolchain and world.
+All seven milestones now have executable checks. The [evidence ledger](#evidence-ledger) links each result to its proof, counterexamples and limits. The research executable remains separate from the production runtime. The [production adoption record](production.md) describes the implementations in the normal toolchain and world.
 
 **Recommendation.** Derive the information a reader needs before choosing how to compute it. Keep a joint reference when a proposed split loses information. Before discarding detail, prove that the retained history can answer every allowed later request. Then measure the cost of recovering that detail.
 

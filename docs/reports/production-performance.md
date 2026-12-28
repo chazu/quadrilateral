@@ -6,13 +6,14 @@ Keep a fixed incremental plan when demand repeatedly widens. A bounded recovery 
 ## Reproduce the comparisons
 
 ```sh
+make -s all
 make -s production-bench >build/repeat.csv
 awk -f tests/compare-bench.awk docs/reports/production-scale.csv build/repeat.csv
 make -s profile-bench >build/profiles.csv
 ```
 
-Create the build directory first with `make all` on a clean checkout.
 The [scale run](production-scale.csv) used an Apple M3, Darwin arm64, Apple Clang 21, C11 and `-O2`.
+The final measurements used commit `6cbec09`. A second clean run reproduced all 166 configurations on the deterministic columns.
 The [first run](production-control.csv) used commit `f761bd8` before sharing identical states.
 The [profile measurements](production-profiles.csv) cover independent contracts. The [scalar baseline](production-serial.csv) measures ordinary world subscriptions.
 
@@ -35,18 +36,18 @@ Each entry gives microseconds per revision with one worker. The two rightmost co
 
 | Workload | Lanes | Continuous | Incremental | Initial auto | Final auto |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Persistent, sparse demand | 262144 | 641.16 | 0.32 | 557.69 | 0.33 |
-| Shift, three lanes | 65536 | 159.01 | 0.14 | 0.17 | 0.17 |
-| Shift, all lanes | 65536 | 514.21 | 308.53 | 488.42 | 309.15 |
-| Clustered updates | 65536 | 330.23 | 14.86 | 345.36 | 16.04 |
-| Scattered updates | 65536 | 344.76 | 18.69 | 372.74 | 19.75 |
-| Dense updates | 65536 | 375.30 | 393.57 | 192.35 | 194.67 |
-| Same inputs, new encoding | 65536 | 377.93 | 394.58 | 191.38 | 192.47 |
-| Repeated widening | 65536 | 213.07 | 72.33 | 190.79 | 197.25 |
-| Shared readings | 65536 | 182.40 | 196.66 | 0.18 | 0.17 |
-| Coupled, three lanes | 65536 | 156.22 | 0.14 | 139.33 | 0.14 |
-| Global rules | 8192 | 81.88 | 57.78 | 78.64 | 58.10 |
-| Changing fidelity | 8192 | 16.09 | 16.87 | 52.72 | 52.25 |
+| Persistent, sparse demand | 262144 | 627.99 | 0.34 | 557.69 | 0.33 |
+| Shift, three lanes | 65536 | 156.97 | 0.13 | 0.17 | 0.17 |
+| Shift, all lanes | 65536 | 502.14 | 305.20 | 488.42 | 304.92 |
+| Clustered updates | 65536 | 325.21 | 15.06 | 345.36 | 16.25 |
+| Scattered updates | 65536 | 346.88 | 20.22 | 372.74 | 21.61 |
+| Dense updates | 65536 | 373.73 | 392.09 | 192.35 | 191.06 |
+| Same inputs, new encoding | 65536 | 375.39 | 393.32 | 191.38 | 191.14 |
+| Repeated widening | 65536 | 219.66 | 74.34 | 190.80 | 202.22 |
+| Shared readings | 65536 | 196.87 | 201.14 | 0.18 | 0.18 |
+| Coupled, three lanes | 65536 | 159.13 | 0.14 | 139.33 | 0.14 |
+| Global rules | 8192 | 79.77 | 56.14 | 78.64 | 56.71 |
+| Changing fidelity | 8192 | 15.86 | 16.55 | 52.72 | 51.52 |
 
 The persistent case starts every lane in the same state. A changing default and one exception per tick leave at most 128 exceptional lanes.
 The automatic policy made 8,384 transitions instead of 33,554,432. A longer trace can accumulate many more exceptions.
@@ -61,17 +62,19 @@ Decoding and storing the input still cost time even when only three lanes needed
 
 ## Latency and memory
 
-Eight automatic promotions on repeated widening had a worst time of 1,591.54 µs.
-The p99 was 1,494.46 µs, against 433.08 µs for fixed incremental execution.
-Automatic selection exceeded 1 ms on 80 of 725 requests. Four workers reduced those misses to one.
-The fixed serial incremental policy missed none. Its peak storage exceeded 1 MiB at 40 of the 145 boundaries.
+Eight automatic promotions on repeated widening had a worst time of 1,640.54 µs.
+The p99 was 1,554.92 µs, against 451.83 µs for fixed incremental execution.
+Automatic selection exceeded 1 ms on 80 of 725 requests with one worker and 0 with four workers.
+The fixed serial incremental policy missed no time targets. Its peak storage exceeded 1 MiB at 40 of the 145 boundaries.
 These targets describe this experiment. They do not configure the planner.
 
 The automatic fidelity case used 11,352 peak bytes against 132,136 continuously.
 The 16 promotions and dense bit operations lost time. The composed plan lost time on the sparse coupled case, too.
-Four continuous workers reduced the largest persistent update from 641 to 267 µs.
-They increased the 256-lane cost from 0.80 to 9.07 µs. Four automatic workers lost to one on the global rules trace.
-A separate preflight there averaged 23.25 µs of worker waits, 0.61 µs of serial consolidation and rules, and 16.80 µs of delta construction.
+Four continuous workers reduced the largest persistent update from 627.99 to 179.01 µs.
+They increased the 256-lane cost from 0.79 to 6.96 µs.
+Four automatic workers averaged 87.13 µs per global rule revision. One worker averaged 56.71 µs.
+The four-worker preflight averaged 15.60 µs of worker waits and 0.78 µs for serial consolidation and rules.
+Constructing the ordered changes took 16.70 µs per revision.
 
 The [accounting build](../../tools/bench_meter.c) measures allocation requests separately. Each monitor must return to zero after release.
 Its measured live bytes must equal `qp_memory` after every request.
