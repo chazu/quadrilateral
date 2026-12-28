@@ -114,7 +114,8 @@ typedef struct {
     QpDelta delta;
 } QpRevision;
 typedef struct {
-    uint64_t subscription, previous, revision, step;
+    uint64_t subscription, previous, revision, step, lineage;
+    bool restart;
     int64_t time;
     unsigned old_fields, fields;
     uint32_t count;
@@ -133,6 +134,18 @@ typedef struct {
 } QpSelection;
 typedef struct QpMonitor QpMonitor;
 typedef struct QpReplica QpReplica;
+typedef struct QpCheckpoint QpCheckpoint;
+typedef struct {
+    uint32_t replay, editable, required;
+    bool prefix; /* a validation checkpoint must cover the earlier prefix */
+} QpRetention;
+QpRetention qp_retention(const QiRelation *law);
+QwStatus qp_checkpoint(const QpMonitor *m, QpCheckpoint **out);
+void qp_forget(QpCheckpoint *saved);
+size_t qp_checkpoint_bytes(const QpCheckpoint *saved);
+/* Restore on the same immutable program. The signed replacement is
+ * relative to the current public view. Failure leaves *m unchanged. */
+QwStatus qp_restore(QpMonitor **m, const QpCheckpoint *saved, const QpFrame **out);
 
 QpMonitor *qp_open(const QIr *ir, uint64_t subscription);
 QwStatus qp_open_with(const QIr *ir, uint64_t subscription, const QpOptions *opt, QpMonitor **out);

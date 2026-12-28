@@ -26,4 +26,5 @@ QpEvidence qp_decode(const QiRelation *r, const QpRecord *row, uint32_t lane);
 void qp_accept(QpHistory *h, QpRecord row);
 void qp_replace(QpHistory *h, uint64_t step, QpRecord row);
 const QpRecord *qp_row(const QpHistory *h, uint64_t step);
+QpHistory *qp_clone_history(const QpHistory *h);
 #endif

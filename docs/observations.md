@@ -144,3 +144,9 @@ Replay has a separate guarantee. Enumerate the possible sets of states after eve
 A stable lane can skip a repeated input if it previously kept the same state set. Deferred evaluation drops the live vector. Before the first full window, it uses the actual prior. Later it tries reachable prefixes until one accepts the complete suffix. The certificate proves agreement on future answers and refusals for every successful start. Current projections can use a shorter bound. A request for the detailed state from `qp_state` can still return `QW_EINAPPLICABLE` when the retained histories disagree.
 
 A missing packet can break the suffix guarantee. The evaluator restores live state before evicting the necessary evidence. It can resume replay after a full window of complete packets. Every reading must pass validation before eviction. `qp_storage` reports live, evidence, validation, selected view and delivery storage separately.
+
+### Checkpoints
+
+Use `mark` and `restore` on a trace. A checkpoint belongs to one immutable program and subscription. It stores the selection, retained packets and any necessary validation state. A restore replaces the published view against its current revision, advances the lineage and can move valid time backward. Reapply the returned frame to update a replica. The checkpoint remains reusable. These are in-memory checkpoints.
+
+`qp_retention` reports the predictive horizon and editable window. With complete packets, a suffix needs both the replay depth and the editable window to reconstruct the state before the earliest edit. Omissions may require a longer prefix. For editable histories the implementation always keeps a validation checkpoint immediately before the retained log. The saved copy reconstructs the current vector from that checkpoint. An append-only deferred checkpoint needs no live vector. Use `qp_checkpoint_bytes` to measure both cases.

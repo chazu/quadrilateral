@@ -166,3 +166,23 @@ QwStatus qp_between(const QpHistory *h, uint32_t lane, int64_t from, int64_t thr
     }
     return QW_OK;
 }
+
+QpHistory *qp_clone_history(const QpHistory *h)
+{
+    QpHistory *copy=qp_ring(h->law,h->capacity);
+    if (!copy) return NULL;
+    copy->steps=h->steps;
+    copy->used=h->used;
+    copy->now=h->now;
+    for (unsigned i=0; i<h->capacity; i++) {
+        const QpRecord *row=&h->rows[i];
+        size_t size=bytes(h->law,row);
+        copy->rows[i]=*row;
+        if (!size) continue;
+        copy->rows[i].data=malloc(size);
+        if (!copy->rows[i].data) { qp_history_free(copy); return NULL; }
+        memcpy(copy->rows[i].data,row->data,size);
+        copy->bytes+=size;
+    }
+    return copy;
+}

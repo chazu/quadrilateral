@@ -19,4 +19,5 @@ struct QpMonitor {
     QpFrame frame;
     QpDelta *delta;
 };
+QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out);
 #endif

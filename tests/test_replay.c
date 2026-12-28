@@ -112,3 +112,54 @@ void test_replay_validation(void)
     qp_close(m);
     qi_free(ir);
 }
+
+void test_replay_checkpoint(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/history.quad");
+    if (!ir) return;
+    QpRetention storage=qp_retention(ir->relation);
+    CHECK(storage.replay==1 && storage.editable==3 && storage.prefix && storage.required==4);
+    QpMonitor *m=qp_open(ir,14);
+    QpReplica *v=qp_replica(ir->relation,14);
+    const QpFrame *f;
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=1},&f) && !qp_apply(v,f));
+    for (unsigned j=1; j<=18; j++) {
+        QpInput in={.time=j,.base.command={1,1}};
+        CHECK(!qp_advance(m,&in,&f) && !qp_apply(v,f));
+    }
+    CHECK(qp_first(qp_history(m))==14);
+    QpStorage cost=qp_storage(m);
+    CHECK(cost.validation==131*sizeof(uint64_t) && cost.live==cost.validation);
+    QpCheckpoint *p=NULL;
+    CHECK(!qp_checkpoint(m,&p) && qp_checkpoint_bytes(p)>cost.validation);
+    for (unsigned position=16; position<=18; position++) {
+        for (unsigned j=19; j<=35; j++) {
+            QpInput in={.time=j,.base.command={1,1}};
+            CHECK(!qp_advance(m,&in,&f) && !qp_apply(v,f));
+        }
+        CHECK(!qp_restore(&m,p,&f) && f->restart && f->time==18 && qp_apply(v,f)==QW_OK);
+        CHECK(qp_tuples(v,130)==1);
+        CHECK(qp_correct(m,position,130,(QpBits){!(position%2),1},&f)==QW_ECONTRADICTION);
+        CHECK(qp_correct(m,position,130,(QpBits){position%2,1},&f)==QW_OK && qp_apply(v,f)==QW_OK);
+        QpEvent event;
+        CHECK(qp_event(qp_history(m),position,130,&event)==QW_OK && event.data.reading.known);
+    }
+    QpMonitor *other=qp_open(ir,15);
+    CHECK(qp_restore(&other,p,&f)==QW_ESNAPSHOT && qp_steps(qp_history(other))==0);
+    qp_close(other);
+    qp_forget(p); qp_release(v); qp_close(m);
+    qi_free(ir);
+    ir=t_fixture("tests/data/observe/shift.quad");
+    if (!ir) return;
+    CHECK(!qp_open_with(ir,1,&(QpOptions){.policy=QP_DEFERRED},&m));
+    for (unsigned i=1; i<=20; i++) {
+        QpInput in={.time=i,.base.command={i%2,1}};
+        CHECK(!qp_advance(m,&in,&f));
+    }
+    CHECK(!qp_checkpoint(m,&p) && qp_checkpoint_bytes(p)<1024);
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=3},&f));
+    CHECK(!qp_restore(&m,p,&f) && f->count==1024 && !qp_storage(m).live);
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=3},&f) && f->count==1024);
+    qp_forget(p); qp_close(m);
+    qi_free(ir);
+}

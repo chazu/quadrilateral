@@ -88,6 +88,7 @@ int plan_run(const QIr *ir, const PlanArgs *opt)
 typedef struct {
     const QIr *ir;
     QpMonitor *m, *control;
+    QpCheckpoint *saved, *reference;
     const QpFrame *expected;
     QpReplica *replica;
     unsigned fields;
@@ -206,7 +207,7 @@ static QwStatus correct(Run *run, const QpFrame **out)
 static bool verify_view(const Run *run, const QpFrame *f)
 {
     const QpFrame *ref=run->expected;
-    if (!ref || ref->count!=f->count || ref->revision!=f->revision || ref->time!=f->time ||
+    if (!ref || ref->lineage!=f->lineage || ref->restart!=f->restart || ref->count!=f->count || ref->revision!=f->revision || ref->time!=f->time ||
         ref->fields!=f->fields || ref->corrections!=f->corrections || qp_apply(run->replica,f)) return false;
     for (uint32_t i=0; i<f->count; i++) {
         QpDelta x=ref->changes[i],y=f->changes[i];
@@ -230,8 +231,8 @@ static bool verify_view(const Run *run, const QpFrame *f)
 static void output_frame(const QpFrame *f)
 {
     printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
-           " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 " policy=%s reason=%s\n",
-           f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored,qp_policy_name(f->policy),f->reason);
+           " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 " policy=%s reason=%s lineage=%" PRIu64 "\n",
+           f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored,qp_policy_name(f->policy),f->reason,f->lineage);
     for (uint32_t j=0; j<f->corrections; j++) {
         const QpRevision *r=&f->revised[j];
         printf("revise step=%" PRIu64 " tick=%" PRId64 " lane=%u remove=%" PRIx64 " add=%" PRIx64 "\n",
@@ -278,7 +279,21 @@ static int trace(const QIr *ir, const PlanArgs *opt)
         if (attempt && !(op=strtok(NULL,space))) { rc=2; break; }
         QwStatus st=QW_ETYPE;
         const QpFrame *f=NULL;
-        if (!strcmp(op,"watch") || !strcmp(op,"fields")) st=select_lanes(&run,&f,*op=='f');
+        if (!strcmp(op,"mark") && !strtok(NULL,space)) {
+            qp_forget(run.saved);
+            qp_forget(run.reference);
+            run.saved=run.reference=NULL;
+            st=qp_checkpoint(run.m,&run.saved);
+            if (!st && run.control) st=qp_checkpoint(run.control,&run.reference);
+            if (!st) {
+                if (!opt->quiet) printf("checkpoint revision=%" PRIu64 " bytes=%zu\n",
+                                        run.revision,qp_checkpoint_bytes(run.saved));
+                continue;
+            }
+        } else if (!strcmp(op,"restore") && !strtok(NULL,space)) {
+            st=qp_restore(&run.m,run.saved,&f);
+            if (run.control && qp_restore(&run.control,run.reference,&run.expected)!=st) st=QW_ESNAPSHOT;
+        } else if (!strcmp(op,"watch") || !strcmp(op,"fields")) st=select_lanes(&run,&f,*op=='f');
         else if (!strcmp(op,"step")) st=take_step(&run,&f);
         else if (!strcmp(op,"correct")) st=correct(&run,&f);
         if (st) {
@@ -310,6 +325,8 @@ static int trace(const QIr *ir, const PlanArgs *opt)
                     opt->verify?"yes":"no");
     free(line);
     if (in!=stdin) fclose(in);
+    qp_forget(run.saved);
+    qp_forget(run.reference);
     qp_release(run.replica);
     qp_close(run.control);
     qp_close(run.m);

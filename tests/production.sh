@@ -67,3 +67,6 @@ printf 'step 0\nstep 0\nstep 1\nwatch all\n' | "$quad" run "$d/short" --trace - 
 printf 'watch 0\nstep 0\nstep 1\nstep 0\nstep 1\nstep ?\nfields latest\nfields *\n' | \
     "$quad" run "$dir/shift.quad" --trace - --policy deferred --verify >"$d/log"
 grep -q 'reason=incomplete-suffix' "$d/log"
+printf 'watch 1\nstep 0\nstep 1\nstep 1\nstep 0\nmark\nstep 1\nwatch 0\nrestore\nfields latest\n' | \
+    "$quad" run "$dir/shift.quad" --trace - --verify >"$d/restart"
+grep -q 'reason=restart lineage=2' "$d/restart"

@@ -5,7 +5,7 @@
 
 struct QpReplica {
     const QiRelation *r;
-    uint64_t id, revision, step;
+    uint64_t id, revision, step, lineage;
     int64_t time;
     unsigned fields;
     uint64_t tuples[];
@@ -15,7 +15,7 @@ QpReplica *qp_replica(const QiRelation *r, uint64_t id)
 {
     if (!r || !id || r->lanes > QP_LANES) return NULL;
     QpReplica *v = calloc(1,sizeof *v + r->lanes*sizeof *v->tuples);
-    if (v) { v->r=r; v->id=id; v->fields=qp_fields(r); }
+    if (v) { v->r=r; v->id=id; v->lineage=1; v->fields=qp_fields(r); }
     return v;
 }
 
@@ -35,8 +35,9 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
 {
     if (!v || !f || f->subscription != v->id || f->old_fields != v->fields ||
         (f->fields & ~qp_fields(v->r)) || f->count > v->r->lanes || (f->count && !f->changes)) return QW_ETYPE;
-    if (f->previous != v->revision || f->revision != v->revision+1 || f->time < v->time ||
-        f->step != v->step + (f->time > v->time)) return QW_ETIME;
+    if (f->previous != v->revision || f->revision != v->revision+1 || f->time < 0 ||
+        f->lineage != v->lineage + f->restart || (!f->restart &&
+        (f->time < v->time || f->step != v->step + (f->time > v->time)))) return QW_ETIME;
     for (uint32_t i=0; i<f->count; i++) {
         const QpDelta *d = &f->changes[i];
         if (d->lane >= v->r->lanes || (i && d->lane <= d[-1].lane) ||
@@ -57,6 +58,7 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
         v->tuples[d->lane] = (v->tuples[d->lane] & ~d->remove) | d->add;
     }
     v->revision=f->revision;
+    v->lineage=f->lineage;
     v->fields=f->fields;
     v->time=f->time;
     v->step=f->step;
@@ -113,7 +115,7 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
         if (!m->anchor) { qp_close(m); return QW_ENOMEM; }
         memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
     }
-    m->frame=(QpFrame){.subscription=id, .fields=qp_fields(r), .policy=cold ? QP_DEFERRED : QP_CONTINUOUS};
+    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=cold ? QP_DEFERRED : QP_CONTINUOUS};
     *out=m;
     return QW_OK;
 }
@@ -189,14 +191,14 @@ QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states)
 
 static QpFrame next_frame(const QpMonitor *m)
 {
-    return (QpFrame){.policy=m->frame.policy,.reason="selection",.subscription=m->frame.subscription, .previous=m->frame.revision,
+    return (QpFrame){.lineage=m->frame.lineage,.policy=m->frame.policy,.reason="selection",.subscription=m->frame.subscription, .previous=m->frame.revision,
         .revision=m->frame.revision+1, .step=m->history->steps, .time=m->history->now,
         .old_fields=m->frame.fields, .fields=m->frame.fields};
 }
 
 /* Merge ordered row sets into a single revision without exposing an
  * intermediate state to the consumer. Each lane appears at most once. */
-static QwStatus publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out)
+QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out)
 {
     if (!f.revision) return QW_ETIME;
     uint32_t cap=m->count+n;
@@ -244,7 +246,7 @@ QwStatus qp_select(QpMonitor *m, const QpSelection *v, const QpFrame **out)
         if (!states) { free(fresh); return QW_ESNAPSHOT; }
         fresh[i]=(QpRow){lane,qp_answers(m->law,states,f.fields)};
     }
-    QwStatus st=publish(m,f,fresh,count,out);
+    QwStatus st=qp_publish(m,f,fresh,count,out);
     if (st) free(fresh);
     return st;
 }
@@ -257,7 +259,7 @@ static QwStatus from_states(QpMonitor *m, QpFrame f, const uint64_t *states, con
         unsigned lane=m->view[i].lane;
         fresh[i]=(QpRow){lane,qp_answers(m->law,states[lane],f.fields)};
     }
-    QwStatus st=publish(m,f,fresh,m->count,out);
+    QwStatus st=qp_publish(m,f,fresh,m->count,out);
     if (st) free(fresh);
     return st;
 }
@@ -321,7 +323,7 @@ static QwStatus cold_step(QpMonitor *m, const QpRecord *row, QpFrame f, const Qp
         if (!after) { free(view); return QW_ECONTRADICTION; }
         view[i]=(QpRow){lane,qp_answers(r,after,f.fields)};
     }
-    QwStatus status=publish(m,f,view,m->count,out);
+    QwStatus status=qp_publish(m,f,view,m->count,out);
     if (status) free(view);
     return status;
 }
@@ -464,7 +466,7 @@ QwStatus qp_correct(QpMonitor *m, uint64_t step, uint32_t lane, QpBits reading, 
                 if (view[i].lane==lane) view[i].tuples=qp_answers(r,fresh,f.fields);
             }
             f.revised=changes;
-            status=publish(m,f,view,m->count,out);
+            status=qp_publish(m,f,view,m->count,out);
             if (status) free(view);
         }
     }
