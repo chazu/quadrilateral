@@ -273,3 +273,9 @@ batch 0 1 0:2
 ```
 
 `qa_open` starts an isolated session with a dormant instance. `qa_commit` requires the current public revision. It installs the predecessor, command and successor in one private epoch, advances the world and exposes the chosen successor as the new current state. The journal records accepted choices. A failed batch leaves the entire public world and journal unchanged. Use `qa_verify` to compare with deterministic replay. The ordinary `--joint` query still returns all legal choices.
+
+### Authoritative checkpoints
+
+`qa_mark` saves a world snapshot and the accepted journal. A mark has no public revision. `qa_restore` publishes a new revision with signed withdrawals and replacements. The journal retains complete lifetimes even when both endpoint views are empty. New starts receive increasing identities across restores. A failed batch consumes no identity.
+
+A `QaReader` applies the signed changes in position order. It checks the parent revision, every withdrawal, the selected transitions, the clock and the last live row before replacing its journal. Use `qa_replica_log` to read its copy. Run a commit trace with `--verify` to check both this replica and fresh world replay.

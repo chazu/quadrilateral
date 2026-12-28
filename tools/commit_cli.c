@@ -76,7 +76,8 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
     ssize_t n;
     const char *space=" \t\r\n";
     QaCommand *cmd=calloc(ir->relation->history,sizeof *cmd);
-    if (!cmd) rc=1;
+    QaReader *reader=args->verify ? qa_reader(ir->relation) : NULL;
+    if (!cmd || (args->verify && !reader)) rc=1;
     while (!rc && (n=getline(&buf,&cap,in))>=0) {
         lineno++;
         if (memchr(buf,0,n)) { rc=2; break; }
@@ -87,7 +88,14 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
         if (attempt && !(op=strtok(NULL,space))) { rc=2; break; }
         const QaFrame *f=NULL;
         uint64_t previous=qa_revision(session);
-        if (!strcmp(op,"batch")) {
+        if (!strcmp(op,"mark") && !strtok(NULL,space) && !attempt) {
+            st=qa_mark(session);
+            if (!st) {
+                if (!args->quiet) printf("mark revision=%" PRIu64 "\n",previous);
+                continue;
+            }
+        } else if (!strcmp(op,"restore") && !strtok(NULL,space)) st=qa_restore(session,previous,&f);
+        else if (!strcmp(op,"batch")) {
             unsigned count=0;
             for (char *v=strtok(NULL,space); v; v=strtok(NULL,space)) {
                 if (count>=ir->relation->history || !command(ir->relation,v,&cmd[count++])) { rc=2; break; }
@@ -105,7 +113,7 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
                                         qw_status_str(st),previous,qw_now(qa_world(session)));
             }
         } else if (!args->quiet) print_frame(f);
-        if (args->verify && !qa_verify(session)) { fprintf(stderr,"quad: journal and replay disagree\n"); rc=1; }
+        if (args->verify && ((!st && qa_apply(reader,f)) || !qa_verify(session))) { fprintf(stderr,"quad: journal and replay disagree\n"); rc=1; }
     }
     if (ferror(in)) rc=2;
     if (rc==2) fprintf(stderr,"quad: malformed batch at line %zu\n",lineno);
@@ -115,6 +123,7 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
         printf("revisions=%" PRIu64 " tick=%" PRId64 " journal=%u refused=%u verified=%s\n",
                qa_revision(session),qw_now(qa_world(session)),size,refused,args->verify?"yes":"no");
     }
+    qa_reader_free(reader);
     free(cmd);
     free(buf);
     if (in!=stdin) fclose(in);

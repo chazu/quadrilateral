@@ -99,3 +99,49 @@ void test_authority_commit(void)
     CHECK(qa_open(ir,1,NULL,&s)==QW_EOWNER && !s);
     qi_free(ir);
 }
+
+static void equal_log(const QaSession *s, const QaReader *r)
+{
+    uint32_t n,k;
+    const QaRecord *a=qa_history(s,&n), *b=qa_replica_log(r,&k);
+    CHECK(n==k);
+    for (unsigned i=0; i<k && i<n; i++) {
+        CHECK(a[i].command.action==b[i].command.action && a[i].command.input==b[i].command.input);
+        CHECK(a[i].lifetime==b[i].lifetime && a[i].tick==b[i].tick);
+        CHECK(a[i].state==b[i].state && a[i].answer==b[i].answer);
+    }
+}
+
+void test_authority_restore(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/authority.quad");
+    if (!ir) return;
+    QaSession *s=NULL;
+    QaReader *r=qa_reader(ir->relation);
+    CHECK(!qa_open(ir,1,NULL,&s) && r);
+    const QaCommand start[]={{.action=QA_START},{.action=QA_STEP,.input=1},{.action=QA_END}};
+    const QaFrame *f=NULL;
+    CHECK(!qa_commit(s,0,start,1,&f));
+    CHECK(!qa_apply(r,f) && !qa_mark(s));
+    uint64_t initial=qw_hash(qa_world(s));
+    CHECK(!qa_commit(s,1,start+2,1,&f) && !qa_apply(r,f));
+    CHECK(!qa_commit(s,2,start,3,&f) && f->count==3 && !f->prior.lifetime && !f->live.lifetime);
+    QaFrame bad=*f;
+    QaChange corrupt[3];
+    memcpy(corrupt,f->changes,sizeof corrupt);
+    corrupt[2].add.state=1;
+    bad.changes=corrupt;
+    CHECK(qa_apply(r,&bad)==QW_ESNAPSHOT);
+    CHECK(!qa_apply(r,f) && qa_apply(r,f)==QW_ETIME);
+    equal_log(s,r);
+    CHECK(!qa_restore(s,3,&f) && f->revision==4 && f->count==4 && f->time==0);
+    CHECK(f->live.lifetime==1 && !qa_apply(r,f) && qw_hash(qa_world(s))==initial);
+    CHECK(qa_commit(s,4,start,1,&f)==QW_ELIFE && qa_revision(s)==4);
+    CHECK(!qa_commit(s,4,start+2,1,&f) && !qa_apply(r,f));
+    CHECK(!qa_commit(s,5,start,2,&f) && !qa_apply(r,f) && f->live.lifetime==3);
+    QwPhen subject;
+    CHECK(!qw_find_phenomenon(qa_world(s),"owner",&subject) && qw_lifetime(qa_world(s),subject)==3);
+    CHECK(qa_verify(s));
+    equal_log(s,r);
+    qa_reader_free(r); qa_close(s); qi_free(ir);
+}

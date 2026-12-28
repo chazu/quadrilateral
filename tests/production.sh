@@ -176,3 +176,7 @@ grep -q '^refused=contradiction revision=1 tick=2' "$d/commit"
 grep -q '^revisions=2 tick=5 journal=6 refused=1 verified=yes' "$d/commit"
 if "$quad" run "$dir/guess.quad" --commit - </dev/null >"$d/err" 2>&1; then exit 1; fi
 grep -q 'causal strategy' "$d/err"
+printf 'batch start 1\nmark\nbatch end start 0 end\nrestore\nbatch end start\n' | \
+    "$quad" run "$dir/authority.quad" --commit - --verify >"$d/restored"
+grep -q '^- row=6 op=end .*life=2' "$d/restored"
+grep -q '^+ live=3 answer=0' "$d/restored"

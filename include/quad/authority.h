@@ -51,5 +51,14 @@ const QaRecord *qa_history(const QaSession *s, uint32_t *size);
 uint64_t qa_revision(const QaSession *s);
 QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *commands,
                    size_t count, const QaFrame **out);
+/* Each session has one reusable in-memory checkpoint. A mark is not a
+ * publication. A restore emits signed changes from the current revision. */
+QwStatus qa_mark(QaSession *s);
+QwStatus qa_restore(QaSession *s, uint64_t parent, const QaFrame **out);
+typedef struct QaReader QaReader;
+QaReader *qa_reader(const QiRelation *law);
+void qa_reader_free(QaReader *reader);
+QwStatus qa_apply(QaReader *reader, const QaFrame *frame);
+const QaRecord *qa_replica_log(const QaReader *reader, uint32_t *length);
 bool qa_verify(const QaSession *s);
 #endif

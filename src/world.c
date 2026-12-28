@@ -3953,3 +3953,16 @@ QwStatus qw_stage_sets(QWorld *w, const QnCell *cells, const uint64_t *values, s
     invalidate(w);
     return st;
 }
+
+void qw_set_identity(QWorld *w, QwPhen subject, uint64_t lifetime)
+{
+    w->phens[subject].lifetime=lifetime;
+}
+
+QwStatus qw_rebranch(QWorld *w, const QWorld *previous)
+{
+    if (previous->lineage==UINT64_MAX) return QW_ETIME;
+    w->lineage=previous->lineage+1;
+    w->storage_generation=previous->storage_generation+1;
+    return QW_OK;
+}

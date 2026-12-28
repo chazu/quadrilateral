@@ -19,6 +19,10 @@ struct QaSession {
     Branch current;
     QaFrame frame;
     QaChange *delta;
+    void *snapshot;
+    size_t bytes;
+    uint32_t saved_length;
+    QaRecord *saved;
 };
 
 static void discard(Branch *b)
@@ -68,6 +72,8 @@ void qa_close(QaSession *s)
     if (!s) return;
     discard(&s->current);
     free(s->delta);
+    free(s->snapshot);
+    free(s->saved);
     free(s);
 }
 
@@ -132,6 +138,7 @@ static QwStatus perform(const QaSession *s, Branch *b, QaCommand cmd, uint64_t i
         if (result.lifetime>b->highest) b->highest=result.lifetime;
         result.state=__builtin_ctzll(r->prior);
         st=qw_start(b->w,b->subject);
+        if (!st) qw_set_identity(b->w,b->subject,result.lifetime);
         if (!st) st=assign(s->ir,b->w,true,result.state,-1,-1);
     } else {
         if (!prior.lifetime || !qw_alive(b->w,b->subject)) return QW_ELIFE;
@@ -213,7 +220,129 @@ bool qa_verify(const QaSession *s)
         ok=!perform(s,&b,v->command,v->lifetime) && equal(b.log[i],*v);
     }
     ok=ok && qw_hash(b.w)==qw_hash(s->current.w) && qw_now(b.w)==qw_now(s->current.w) &&
-        qw_alive(b.w,b.subject)==qw_alive(s->current.w,s->current.subject);
+        qw_alive(b.w,b.subject)==qw_alive(s->current.w,s->current.subject) &&
+        qw_lifetime(b.w,b.subject)==qw_lifetime(s->current.w,s->current.subject);
     discard(&b);
     return ok;
+}
+
+QwStatus qa_mark(QaSession *s)
+{
+    if (!s) return QW_ENAME;
+    unsigned n=s->current.length;
+    QaRecord *saved=n ? malloc(n*sizeof *saved) : NULL;
+    if (n && !saved) return QW_ENOMEM;
+    void *data=NULL;
+    size_t bytes;
+    QwStatus st=qw_snapshot(s->current.w,&data,&bytes);
+    if (st) { free(saved); return st; }
+    if (n) memcpy(saved,s->current.log,n*sizeof *saved);
+    free(s->snapshot);
+    free(s->saved);
+    s->snapshot=data;
+    s->bytes=bytes;
+    s->saved_length=n;
+    s->saved=saved;
+    return QW_OK;
+}
+
+QwStatus qa_restore(QaSession *s, uint64_t parent, const QaFrame **out)
+{
+    if (!s || !out) return QW_ENAME;
+    if (!s->snapshot) return QW_ESNAPSHOT;
+    if (parent!=s->frame.revision || parent==UINT64_MAX) return QW_ETIME;
+    Branch b={0};
+    QwStatus st=build(s,&b);
+    if (st) return st;
+    st=qw_restore(b.w,s->snapshot,s->bytes);
+    if (!st) st=qw_rebranch(b.w,s->current.w);
+    if (!st) {
+        b.highest=s->current.highest;
+        b.length=s->saved_length;
+        if (b.length) memcpy(b.log,s->saved,b.length*sizeof *b.log);
+        st=publish(s,&b,out);
+    }
+    discard(&b);
+    return st;
+}
+
+struct QaReader {
+    const QiRelation *law;
+    uint64_t revision;
+    uint32_t n;
+    QaRecord *log;
+};
+
+QaReader *qa_reader(const QiRelation *law)
+{
+    if (!law || !law->authority) return NULL;
+    QaReader *r=calloc(1,sizeof *r);
+    if (!r) return NULL;
+    r->log=calloc(law->history,sizeof *r->log);
+    if (!r->log) { free(r); return NULL; }
+    r->law=law;
+    return r;
+}
+
+void qa_reader_free(QaReader *r)
+{
+    if (r) { free(r->log); free(r); }
+}
+
+const QaRecord *qa_replica_log(const QaReader *r, uint32_t *length)
+{
+    if (!r || !length) return NULL;
+    *length=r->n;
+    return r->log;
+}
+
+QwStatus qa_apply(QaReader *r, const QaFrame *f)
+{
+    if (!r || !f || (f->count && !f->changes)) return QW_ENAME;
+    if (f->previous!=r->revision || !f->revision || f->revision!=r->revision+1) return QW_ETIME;
+    const QiRelation *law=r->law;
+    if (f->length>law->history || f->count>law->history) return QW_ESNAPSHOT;
+    uint32_t n=r->n>f->length ? r->n : f->length;
+    QaRecord *copy=calloc(law->history,sizeof *copy);
+    if (!copy) return QW_ENOMEM;
+    memcpy(copy,r->log,r->n*sizeof *copy);
+    QaRecord old=live(&(Branch){.log=copy,.length=r->n});
+    if (!equal(old,f->prior)) goto invalid;
+    for (unsigned i=0; i<f->count; i++) {
+        const QaChange *edit=&f->changes[i];
+        if (!edit->position || edit->position>n || (i && edit[-1].position>=edit->position) ||
+            !equal(copy[edit->position-1],edit->remove) || equal(edit->remove,edit->add)) goto invalid;
+        copy[edit->position-1]=edit->add;
+    }
+    uint64_t last=0;
+    int64_t tick=0;
+    bool active=false;
+    unsigned x=0;
+    for (unsigned i=0; i<n; i++) {
+        const QaRecord *row=&copy[i];
+        if (i>=f->length) { if (row->lifetime) goto invalid; continue; }
+        if (row->command.action==QA_START) {
+            if (active || row->lifetime<=last) goto invalid;
+            active=true;
+            last=row->lifetime;
+            x=__builtin_ctzll(law->prior);
+        } else {
+            if (!active || row->lifetime!=last) goto invalid;
+            if (row->command.action==QA_END) active=false;
+            else if (row->command.action!=QA_STEP || qa_choose(law,x,row->command.input,NULL,&x)) goto invalid;
+            else tick++;
+        }
+        if (row->command.action!=QA_STEP && (row->command.input || row->command.check)) goto invalid;
+        if (row->state!=x || row->answer!=law->value[x] || row->tick!=tick ||
+            (row->command.check && row->command.expected!=x)) goto invalid;
+    }
+    if (tick!=f->time || !equal(live(&(Branch){.log=copy,.length=f->length}),f->live)) goto invalid;
+    free(r->log);
+    r->log=copy;
+    r->n=f->length;
+    r->revision=f->revision;
+    return QW_OK;
+invalid:
+    free(copy);
+    return QW_ESNAPSHOT;
 }
