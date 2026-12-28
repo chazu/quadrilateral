@@ -302,8 +302,8 @@ static bool changes_at(const QIr *ir, QWorld *w, const bool *selected, QoStream 
         return false;
     }
     printf("@%" PRIu64 " subscription=%" PRIu64 " lineage=%" PRIu64 " previous=%" PRIu64
-           " tick=%" PRId64 " snapshot=%u changes=%u reads=%u\n",
-           f->revision, f->subscription, f->lineage, f->previous, f->time, f->snapshot, f->count, f->reads);
+           " tick=%" PRId64 " snapshot=%u changes=%u reads=%u invalidations=%u\n",
+           f->revision, f->subscription, f->lineage, f->previous, f->time, f->snapshot, f->count, f->reads, f->invalidations);
     for (uint32_t i = 0; i < f->count; i++) {
         const QoChange *c = &f->changes[i];
         char value[512];

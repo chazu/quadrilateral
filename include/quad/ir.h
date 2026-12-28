@@ -326,6 +326,9 @@ typedef struct {
     uint32_t cell;              /* default cell, or QI_NONE for structure */
     uint32_t owner, port;       /* selector for an active model or binding */
     uint32_t *by_model;         /* one field index per model of owner */
+    uint32_t *dependencies;
+    uint32_t ndependencies;
+    bool refresh, structural;
     const char *binding;
     const char *lifetime;       /* suppress the row while this subject is dormant */
 } QiObservation;

@@ -211,6 +211,10 @@ bool     qn_contradicted_by(const QNet *net, uint32_t *propagator);
 /* --- epoch boundaries (non-monotonic) ------------------------------------- */
 
 uint64_t qn_epoch(const QNet *net);
+/* Local change stamps include settled narrowing and resets, even when
+ * logging is disabled. They do not belong to the physical simulation. */
+uint64_t qn_stamp(const QNet *net);
+uint64_t qn_changed(const QNet *net, QnCell cell);
 /* For the restore of a snapshot: applies the staged values, as
  * qn_begin_epoch does, and gives the new epoch the number `epoch`. */
 QnStatus qn_restore_epoch(QNet *net, uint64_t epoch);

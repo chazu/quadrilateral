@@ -61,6 +61,7 @@ enum { D_INTERVAL, D_SET, D_FLOAT };
  * bound. */
 typedef struct {
     QInterval base, cur, staged;
+    uint64_t changed;
     bool      has_staged;
     uint8_t   domain;
     int32_t   elo, ehi;   /* a floating cell: the exponents of the bounds in cur */
@@ -87,7 +88,7 @@ struct QNet {
     size_t    ngroups, capgroups;
     QnGroup   current;
 
-    uint64_t epoch, runs, budget;
+    uint64_t epoch, runs, budget, stamp;
     bool     propagating, contradicted;
     /* An epoch can start in part (see qn_begin_epoch). `whole` asks the next
      * epoch to start each cell: the network changed, or a cell got a value
@@ -236,8 +237,10 @@ static QDecIv fbase(const Cell *c)
 }
 
 /* The cell starts an epoch: its value is its base */
-static void to_base(Cell *c)
+static void to_base(QNet *net, Cell *c)
 {
+    if (c->base.lo != c->cur.lo || c->base.hi != c->cur.hi || c->elo != c->belo || c->ehi != c->behi)
+        c->changed = ++net->stamp;
     c->cur = c->base;
     c->elo = c->belo;
     c->ehi = c->behi;
@@ -299,8 +302,12 @@ static size_t prop_cells(const QNet *net, const Prop *p, const QnCell **out)
 }
 
 /* The propagator that runs narrowed the cell c: an epoch in part needs to know it (see qn_begin_epoch) */
+uint64_t qn_stamp(const QNet *net) { return net->stamp; }
+uint64_t qn_changed(const QNet *net, QnCell c) { return valid_cell(net, c) ? net->cells[c].changed : UINT64_MAX; }
+
 static void note_told(QNet *net, QnCell c)
 {
+    net->cells[c].changed = ++net->stamp;
     if (net->running == NO_PROP) return;
     Prop *p = &net->props[net->running];
     if (p->kind == P_CUSTOM || p->kind == P_TABLE) return;
@@ -386,7 +393,7 @@ QnStatus qn_float_cell_in(QNet *net, const QType *type, QInterval base, QnCell *
     c->base = (QInterval) { qd_is_inf(b.lo) ? Q_NINF : b.lo.m, qd_is_inf(b.hi) ? Q_INF : b.hi.m };
     c->belo = b.lo.e;
     c->behi = b.hi.e;
-    to_base(c);
+    to_base(net, c);
     c->type = *type;
     c->domain = D_FLOAT;
     net->whole = true;
@@ -1082,7 +1089,7 @@ QnStatus qn_not(QNet *net, QnCell r, QnCell a) { return logic(net, P_NOT, r, a, 
 /* Starts each cell from its base and puts each propagator on the agenda */
 static void start_whole(QNet *net)
 {
-    for (size_t i = 0; i < net->ncells; i++) to_base(&net->cells[i]);
+    for (size_t i = 0; i < net->ncells; i++) to_base(net, &net->cells[i]);
     net->contradicted = false;
     net->whole = net->part = net->again = false;
     clear_queue(net);
@@ -1277,7 +1284,7 @@ static void mark_cell(QNet *net, QnCell c, size_t *top)
 {
     if (net->cmark[c]) return;
     net->cmark[c] = 1;
-    to_base(&net->cells[c]);
+    to_base(net, &net->cells[c]);
     net->stack[(*top)++] = c;
 }
 

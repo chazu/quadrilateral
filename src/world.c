@@ -160,7 +160,7 @@ struct QWorld {
 
     int64_t    now;
     uint64_t   boundaries, advances, switches, starts, ends;
-    uint64_t   lineage;
+    uint64_t   lineage, storage_generation;
 
     QwKind     boolean;     /* the built-in kind */
     QnGroup    build_group; /* the group of new propagators outside a model: 0, or an instance's */
@@ -281,6 +281,8 @@ int64_t qw_now(const QWorld *w) { return w->now; }
 uint64_t qw_boundaries(const QWorld *w) { return w->boundaries; }
 uint64_t qw_advances(const QWorld *w) { return w->advances; }
 uint64_t qw_switches(const QWorld *w) { return w->switches; }
+const QNet *qw_network(const QWorld *w) { return w->net; }
+uint64_t qw_storage_generation(const QWorld *w) { return w->storage_generation; }
 uint64_t qw_lineage(const QWorld *w) { return w->lineage; }
 
 uint64_t qw_lifetime(const QWorld *w, QwPhen p)
@@ -3689,6 +3691,7 @@ QwStatus qw_stage_world(QWorld *w, QWorld *b)
     free(bytes);
     if (st) return fail(w, st, "cannot restore private world: %s", qw_error(b));
     if (qw_hash(w) != qw_hash(b)) return fail(w, QW_ESNAPSHOT, "private world differs after restore");
+    b->storage_generation = w->storage_generation + 1;
     b->lineage = w->lineage; /* staging continues the public history */
     b->logging = w->logging;
     b->recording = w->recording;

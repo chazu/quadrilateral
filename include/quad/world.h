@@ -66,6 +66,8 @@ const char *qw_error(const QWorld *w);   /* the message of the last error */
 QWorld *qw_new(uint64_t seed, int8_t tick_scale);
 void    qw_free(QWorld *w);
 QNet   *qw_net(QWorld *w);
+const QNet *qw_network(const QWorld *w);
+uint64_t qw_storage_generation(const QWorld *w);
 
 /* --- building ---------------------------------------------------------------- */
 

@@ -15,6 +15,7 @@ struct QoStream {
     size_t capacity;
     QoChange *pending;
     QoFrame replacement;
+    uint64_t stamp, starts, ends, switches, storage;
     Entry history[];
 };
 
@@ -108,6 +109,18 @@ void qo_unsubscribe(QoStream *s)
     free(s);
 }
 
+static bool expired(const QoStream *s, const QWorld *w, const QiObservation *q)
+{
+    if (q->refresh || s->storage != qw_storage_generation(w)) return true;
+    if (q->structural && (qw_switches(w) != s->switches || qw_starts(w) != s->starts || qw_ends(w) != s->ends))
+        return true;
+    const QNet *net = qw_network(w);
+    if (qn_stamp(net) < s->stamp) return true;
+    for (uint32_t j = 0; j < q->ndependencies; j++)
+        if (qn_changed(net, q->dependencies[j]) > s->stamp) return true;
+    return false;
+}
+
 QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFrame **out)
 {
     if (!s || !w || !out) return QW_ENAME;
@@ -120,6 +133,10 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
     for (uint32_t i = 0; i < r->ir->nobservations; i++) {
         QoValue fresh = { 0 };
         if (!demand || demand[i]) {
+            if (!reset && r->values[i].kind != QO_ABSENT) {
+                if (!expired(s, w, &r->ir->observations[i])) continue;
+                f.invalidations++;
+            }
             QwStatus st = qo_read(r->ir, w, i, &fresh);
             if (st) return st;
             f.reads++;
@@ -137,6 +154,11 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
     slot->storage = rows;
     f.changes = rows;
     slot->frame = f;
+    s->stamp = qn_stamp(qw_network(w));
+    s->storage = qw_storage_generation(w);
+    s->switches = qw_switches(w);
+    s->starts = qw_starts(w);
+    s->ends = qw_ends(w);
     *out = &slot->frame;
     return QW_OK;
 }

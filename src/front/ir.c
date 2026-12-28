@@ -244,6 +244,15 @@ char *qi_text(const QIr *ir)
                 qf_buf_printf(&b, " %s -> %s", p->models[m], ir->cells[v->by_model[m]].path);
         } else if (v->cell != QI_NONE) qf_buf_printf(&b, " -> %s", ir->cells[v->cell].path);
         if (v->lifetime) qf_buf_printf(&b, " while %s", v->lifetime);
+        if (v->refresh) qf_buf_puts(&b, " refresh on sample");
+        if (v->structural) qf_buf_puts(&b, " rebind on structure");
+        qf_buf_putc(&b, '\n');
+    }
+    for (uint32_t i = 0; i < ir->nobservations; i++) {
+        const QiObservation *v = &ir->observations[i];
+        qf_buf_printf(&b, "reads %s", v->name);
+        for (uint32_t j = 0; j < v->ndependencies; j++)
+            qf_buf_printf(&b, " %s", ir->cells[v->dependencies[j]].path);
         qf_buf_putc(&b, '\n');
     }
     qf_buf_puts(&b, "dependencies\n");

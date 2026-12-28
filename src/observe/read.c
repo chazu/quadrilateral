@@ -57,7 +57,7 @@ QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out)
         *out = (QoValue){0};
         return QW_OK;
     }
-    uint64_t mask = qw_get_set(w, cell->path);
+    uint64_t mask = qn_get_set(qw_network(w), (QnCell)(cell - ir->cells));
     if (!mask || mask > 3) return QW_ETYPE;
     out->kind = QO_TRUTH;
     out->truth = (QoTruth)mask;

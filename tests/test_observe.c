@@ -209,3 +209,43 @@ void test_observe_resync(void)
     qo_unsubscribe(s); qo_release(fast); qo_release(lag);
     qw_free(w); qi_free(ir);
 }
+
+void test_observe_locality(void)
+{
+    const char *src =
+        "#F: #Phenomenon & {x:bool, y:bool, law: .y == !.x}\n"
+        "a:#F\nb:#F\n"
+        "left:#Observe & {path:\"a.y\"}\n"
+        "right:#Observe & {path:\"b.y\"}\n";
+    QIr *ir = program(src);
+    QWorld *w = NULL;
+    CHECK(ir && qi_instantiate(ir, 1, NULL, &w, NULL) == QW_OK);
+    if (!w) { qi_free(ir); return; }
+    QoStream *stream = qo_subscribe(ir, 1, 2);
+    QoReplica *r = qo_replica(ir, 1);
+    const QoFrame *f;
+    CHECK(qw_run(w, 0) == QW_OK);
+    CHECK(qo_sample(stream, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK && f->reads == 2);
+    unsigned reads = 0;
+    for (unsigned i = 0; i < 256; i++) {
+        CHECK(qw_input_set(w, i%2 ? "a.x" : "b.x", (i / 2)%2 + 1) == QW_OK);
+        CHECK(qo_sample(stream, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+        CHECK(f->reads == 1 && f->invalidations == 1);
+        reads += f->reads;
+        for (uint32_t j = 0; j < 2; j++) {
+            QoValue current;
+            CHECK(qo_read(ir, w, j, &current) == QW_OK && qo_equal(current, *qo_at(r,j)));
+        }
+        CHECK(qo_sample(stream, w, NULL, &f) == QW_OK && !f->reads && !f->count);
+        CHECK(qo_apply(r, f) == QW_OK);
+    }
+    CHECK(reads == 256);
+    QWorld *branch = NULL;
+    CHECK(qi_instantiate(ir, 1, NULL, &branch, NULL) == QW_OK);
+    QwCall call = { .kind=QW_CALL_INPUT_SET, .target="a.x", .mask=1 };
+    CHECK(qw_batch(&w, branch, &call, 1, NULL) == QW_OK);
+    CHECK(qo_sample(stream, w, NULL, &f) == QW_OK && f->reads == 2 && qo_apply(r, f) == QW_OK);
+    CHECK(qo_at(r, 0)->truth == QO_TRUE);
+    qo_unsubscribe(stream); qo_release(r);
+    qw_free(w); qi_free(ir);
+}

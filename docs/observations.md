@@ -52,3 +52,9 @@ See [the lifecycle example](../tests/data/observe/lifetime.quad).
 ### Catching up
 
 Use `qo_follow` with the reader’s current replica. Apply its returned frame before the next call. A null result means the reader is current. If the next revision remains in the ring, the reader receives it. A gap returns a replacement snapshot of the last published answers. A successful world restore changes `qw_lineage` even if the epoch and clock repeat. The next sample publishes a snapshot. A private batch continues the same public lineage. Delivery identifiers do not affect the authoritative world hash.
+
+### Locality
+
+`quad ir` lists the possible inputs to each observation. The compiler follows narrowing edges backward, including every model behind a dynamic port. The stream checks cell changes since its last accepted sample. A structural change invalidates affected bindings. A kernel or operation with incomplete dependency information requires a fresh read. Logging and discarding the base log do not affect the result.
+
+`--changes` reports actual field reads and invalidations separately. These counts exclude solver work and dependency tests. In the independent two-component test, 256 edits caused 256 reads. A full scan required 512. Another 256 unchanged samples required no reads.

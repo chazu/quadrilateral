@@ -173,6 +173,50 @@ static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObserva
     return true;
 }
 
+/* Reverse traversal through narrowing edges. A one-way input
+ * contributes to its output but cannot inherit that output's causes. */
+static void dependencies(QIr *ir, QiObservation *q, const uint32_t *start)
+{
+    q->structural = q->owner != QI_NONE || q->lifetime;
+    if (q->cell == QI_NONE) return;
+    uint32_t *queue = qf_xcalloc(ir->ncells, sizeof *queue);
+    bool *seen = qf_xcalloc(ir->ncells, sizeof *seen);
+    uint32_t n = 0;
+    uint32_t count = q->by_model ? ir->phens[q->owner].nmodels : 1;
+    for (uint32_t m = 0; m < count; m++) {
+        uint32_t c = q->by_model ? q->by_model[m] : q->cell;
+        if (!seen[c]) { seen[c] = true; queue[n++] = c; }
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t c = queue[i];
+        if (ir->cells[c].model != QI_NONE) q->structural = true;
+        for (uint32_t j = start[c]; j < start[c+1]; j++) {
+            const QiDep *dep = &ir->deps[j];
+            if (dep->kernel) { q->refresh = true; continue; }
+            if (dep->use != QI_NARROWS) continue;
+            const QiProp *pr = &ir->props[dep->node];
+            if (pr->model != QI_NONE) q->structural = true;
+            if (pr->cover) q->refresh = true;
+            for (unsigned k = 0; k < 3; k++) {
+                uint32_t x = pr->cell[k];
+                if (x != QI_NONE && !seen[x]) { seen[x] = true; queue[n++] = x; }
+            }
+        }
+    }
+    for (uint32_t i = 0; i < ir->nops && !q->refresh; i++) {
+        const QiOpUse *op = &ir->ops[i];
+        if (op->why) continue;
+        for (uint32_t j = 0; j < op->nbinds; j++)
+            if (op->binds[j].role == QK_OUT && op->binds[j].cell < ir->ncells && seen[op->binds[j].cell])
+                q->refresh = true;
+    }
+    q->dependencies = qf_alloc(ir->mem, n * sizeof *q->dependencies);
+    for (uint32_t i = 0; i < ir->ncells; i++) if (seen[i])
+        q->dependencies[q->ndependencies++] = i;
+    free(seen);
+    free(queue);
+}
+
 bool qi_compile_queries(Front *f, QIr *ir)
 {
     const InstInfo **order = qf_xcalloc(f->insts.n + 1, sizeof *order);
@@ -205,6 +249,13 @@ bool qi_compile_queries(Front *f, QIr *ir)
         if (qi_structural(f, in) && compile_observation(f, ir, in, q)) ir->nobservations++;
         else if (before == f->nerrors) qf_diag(f, true, in->decls.v[0]->loc,
             "%s: unknown observation path, lifetime or unsupported declaration (%s)", in->name, q->path ? q->path : "missing");
+    }
+    if (ir->nobservations) {
+        uint32_t *start = qf_xcalloc(ir->ncells + 1, sizeof *start);
+        for (uint32_t i = 0; i < ir->ndeps; i++) start[ir->deps[i].cell + 1]++;
+        for (uint32_t i = 0; i < ir->ncells; i++) start[i+1] += start[i];
+        for (uint32_t i = 0; i < ir->nobservations; i++) dependencies(ir, &ir->observations[i], start);
+        free(start);
     }
     free(order);
     return !f->nerrors;
