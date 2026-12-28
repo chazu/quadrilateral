@@ -155,39 +155,6 @@ static unsigned exercise(const Model *m,const Proof *p,unsigned seed)
     return refused;
 }
 
-void proof_checks(void)
-{
-    unsigned tested=0,sync=0,guarded=0,refused=0;
-    for (unsigned bits=1;bits<=2;bits++) {
-        unsigned limit=bits==1 ? 81:65536;
-        for (unsigned code=0;code<limit;code++) {
-            Model m={.lanes=5,.bits=bits,.controls=1,.outputs=1,.readings=1,.capacity=MAX_HISTORY};
-            unsigned n=1u<<bits, v=code;
-            m.initial=(code&1) ? 1:bit(n)-1;
-            for (unsigned x=0;x<n;x++) {
-                m.reading[x]=x>>(bits-1);
-                m.filter[m.reading[x]]|=bit(x);
-                m.value[x]=x&1;
-                for (unsigned u=0;u<2;u++) {
-                    m.post[x][u]=bits==1 ? (v%3)+1:bit(v%4);
-                    v/=bits==1 ? 3:4;
-                }
-            }
-            Proof p;
-            CHECK(analyze(&m,&p));
-            check(&m,&p);
-            if (!p.blocked) refused+=exercise(&m,&p,code);
-            tested++;
-            sync+=p.recovery!=UNBOUNDED;
-            guarded+=p.recovery!=UNBOUNDED && p.conditional;
-        }
-    }
-    CHECK(tested==65617 && guarded && guarded<sync && refused);
-    printf("Planner evidence: %u invalid packets refused before a valid retry\n",refused);
-    printf("Planner proofs: %u relations, %u finite observer bounds, %u require prefix validation\n",
-           tested,sync,guarded);
-}
-
 /* Recompute every query window by advancing pairs of concrete beliefs.
  * This avoids the quotient and the elimination order in analyze.c. */
 void field_checks(const Model *m,const Proof *p)
@@ -231,4 +198,38 @@ void field_checks(const Model *m,const Proof *p)
         memcpy(partners,after,sizeof after);
     }
     for (unsigned f=1;f<=p->fields;f++) CHECK(p->window[f]==expected[f]);
+}
+
+void proof_checks(void)
+{
+    unsigned tested=0,sync=0,guarded=0,refused=0;
+    for (unsigned bits=1;bits<=2;bits++) {
+        unsigned limit=bits==1 ? 81:65536;
+        for (unsigned code=0;code<limit;code++) {
+            Model m={.lanes=5,.bits=bits,.controls=1,.outputs=1,.readings=1,.capacity=MAX_HISTORY};
+            unsigned n=1u<<bits, v=code;
+            m.initial=(code&1) ? 1:bit(n)-1;
+            for (unsigned x=0;x<n;x++) {
+                m.reading[x]=x>>(bits-1);
+                m.filter[m.reading[x]]|=bit(x);
+                m.value[x]=x&1;
+                for (unsigned u=0;u<2;u++) {
+                    m.post[x][u]=bits==1 ? (v%3)+1:bit(v%4);
+                    v/=bits==1 ? 3:4;
+                }
+            }
+            Proof p;
+            CHECK(analyze(&m,&p));
+            check(&m,&p);
+            field_checks(&m,&p);
+            if (!p.blocked) refused+=exercise(&m,&p,code);
+            tested++;
+            sync+=p.recovery!=UNBOUNDED;
+            guarded+=p.recovery!=UNBOUNDED && p.conditional;
+        }
+    }
+    CHECK(tested==65617 && guarded && guarded<sync && refused);
+    printf("Planner evidence: %u invalid packets refused before a valid retry\n",refused);
+    printf("Planner proofs: %u relations, %u finite observer bounds, %u require prefix validation\n",
+           tested,sync,guarded);
 }

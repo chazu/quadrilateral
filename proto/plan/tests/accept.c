@@ -1,5 +1,6 @@
 #include "reference.h"
 void proof_checks(void);
+void generated_sources(void);
 void field_checks(const Model *m,const Proof *p);
 
 static uint32_t draw(uint32_t *s)
@@ -163,6 +164,7 @@ static void pressure(void)
 
 int main(void)
 {
+    generated_sources();
     proof_checks();
     refusal();
     pressure();
