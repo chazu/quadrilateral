@@ -13,4 +13,6 @@ bool qi_count(Front *f, const QfNode *node, const char *key, unsigned low, unsig
 bool qi_compile_relation(Front *f, QIr *ir, const InstInfo **order);
 void qi_relation_text(Buf *b, const QIr *ir);
 bool qi_ground_relation(Front *f, QIr *ir, const InstInfo *first);
+void qi_recovery(QIr *ir);
+void qi_recovery_text(Buf *out, const QIr *ir);
 #endif

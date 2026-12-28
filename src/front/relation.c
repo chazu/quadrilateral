@@ -114,7 +114,9 @@ bad:
         r->field[r->outputs++] = i;
     }
     ir->relation = r;
-    return qi_ground_relation(f,ir,first);
+    if (!qi_ground_relation(f,ir,first)) return false;
+    qi_recovery(ir);
+    return true;
 }
 
 void qi_relation_text(Buf *b, const QIr *ir)
@@ -139,4 +141,5 @@ void qi_relation_text(Buf *b, const QIr *ir)
     qf_buf_printf(b,"joint rows=%llu %s %s search=%llu\n",(unsigned long long)r->rows,
                   r->total ? "total" : "partial", r->deterministic ? "functional" : "branching",
                   (unsigned long long)r->search_nodes);
+    qi_recovery_text(b,ir);
 }

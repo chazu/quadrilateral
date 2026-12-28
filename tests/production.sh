@@ -57,3 +57,7 @@ printf 'watch 0\nstep @5 ?:?\nstep @7 0:?\nstep @9 1:?\ncorrect 1 0 1\ncorrect 1
     "$quad" run "$dir/history.quad" --trace - --verify >"$d/past"
 grep -q '^revise step=3 tick=9 lane=0 remove=2 add=0' "$d/past"
 grep -q '^revise step=3 tick=9 lane=0 remove=0 add=2' "$d/past"
+grep -q 'commands.state=persistent .*evidence.state=1' "$d/history"
+sed 's/edits:3/edits:3,proof:0/' "$dir/history.quad" >"$d/unknown"
+"$quad" ir "$d/unknown" | grep -q 'predictive=unknown'
+"$quad" run "$d/unknown" --joint --input 1:1 | grep -q 'answers=2'

@@ -128,3 +128,11 @@ Use `qp_open`, `qp_select` and `qp_advance` from C. `qp_apply` validates the ord
 Set `edits` on the population to allow corrections to the most recent steps. It cannot exceed `history`. Use `correct STEP LANE READING` or `qp_correct`. A question mark withdraws a reading. A correction leaves the original commands and world clock alone. It publishes signed replacements at the affected valid times for the selected projection, followed by the current view change.
 
 The monitor advances a prefix checkpoint before expiring a frame. It replays all intervening evidence from that checkpoint. A contradiction in a later reading rejects the entire edit. `qp_recall` returns the possible states at a retained step. A query outside the editable or retained window gives an explicit time error.
+
+## What a recovery proof means
+
+`quad ir` reports identification horizons from any possible start. A common command moves two paths. A reading removes pairs whose reports differ. Identification of the state requires agreement of the whole endpoint. A narrower question needs agreement only on its answers. A repeated ambiguity refutes a finite bound.
+
+Replay has a separate guarantee. Enumerate the possible sets of states after every legal prefix, including omitted packets. Merge sets only when all future observations and refusals agree. Then follow pairs under common complete packets. Removing pairs without predecessors gives the least suffix length for each field projection, the entire possible set and predictive behavior. An incoming cycle permits arbitrarily long ambiguous suffixes.
+
+`QP_PERSISTENT` means that ambiguity can last indefinitely. `QP_UNKNOWN` means no proof. The `proof` field limits the number of reachable sets. Zero disables inference. The compiler also bounds partition work and graph size. The direct evaluator remains available. Inspect `QiRelation.recovery` in C. The witness gives two prefixes, a common suffix and a distinguishing continuation. The common word can repeat in a persistence witness.

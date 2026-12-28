@@ -19,6 +19,19 @@ typedef struct {
     uint8_t initial;          /* allowed truth mask */
 } QiRegister;
 
+/* A finite value is the least uniform number of complete packets.
+ * Persistent means a repeatable ambiguity. Unknown means no proof. */
+#define QP_PERSISTENT UINT32_MAX
+#define QP_UNKNOWN (UINT32_MAX - 1)
+typedef struct {
+    uint32_t command_state, command_answer, evidence_state, evidence_answer;
+    uint32_t predictive, exact_set, fields[1 << QP_FIELDS];
+    unsigned beliefs, classes;
+    bool conditional;
+    const struct QpAutomaton *observer;
+    const struct QpWitness *witness;
+} QpRecovery;
+
 typedef struct QiRelation {
     uint32_t lanes, history, edits, proof_budget;
     unsigned registers, commands, readings, outputs;
@@ -30,12 +43,18 @@ typedef struct QiRelation {
     uint8_t value[QP_STATES], sensor[QP_STATES];
     uint64_t rows, search_nodes;
     bool total, deterministic;
+    QpRecovery recovery;
 } QiRelation;
 
 /* Unknown bits must have zero payload. A missing reading, a supplied
  * zero and a derived answer are distinct. Overrides replace a packet. */
 typedef struct { uint8_t value, known; } QpBits;
 typedef struct { QpBits command, reading; } QpEvidence;
+typedef struct { uint32_t count; const QpEvidence *events; } QpWord;
+typedef struct QpWitness {
+    QpWord left, right, common, probe;
+    bool repeat; /* the common word returns to the same unordered pair */
+} QpWitness;
 typedef struct { uint32_t lane; QpEvidence data; } QpOverride;
 typedef struct {
     int64_t time;              /* successor time, strictly increasing */
