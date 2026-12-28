@@ -32,4 +32,9 @@ uint32_t qt_find(const QIr *ir, const char *name);
 QwStatus qt_window(QInterval initial, int64_t movement, QInterval endpoint, int64_t level, QtWindow *out);
 QwStatus qt_predict(QWorld *w, uint32_t timeline, int64_t end, const QInterval *endpoint, QtPermit *out);
 QwStatus qt_event(const QWorld *w, uint32_t observation, QtEvent *out);
+QwStatus qt_announce(QWorld *w, uint32_t timeline, int64_t at, uint32_t rate);
+QwStatus qt_latest(const QWorld *w, uint32_t timeline, QtPermit *out);
+bool qt_valid(const QWorld *w, const QtPermit *permit);
+QwStatus qt_advance(QWorld *w, const QtPermit *permit, int64_t until);
+QwStatus qt_range(const QWorld *w, uint32_t timeline, QInterval *out, uint32_t *rate);
 #endif

@@ -5,13 +5,19 @@
 #include <string.h>
 
 typedef struct { int64_t cut; bool forced; } Hit;
+typedef struct { int64_t at; uint32_t rate; } Rate;
+enum { MAX_RATES=64 };
 typedef struct {
     uint64_t revision;
     int64_t at;
     QInterval range;
     uint32_t rate;
     QtPermit current;
-    bool tentative;
+    bool tentative, consistent;
+    uint64_t stamp, starts, ends, switches;
+    QoValue watched;
+    unsigned pending;
+    Rate rates[MAX_RATES];
 } Path;
 
 struct QtSchedule {
@@ -98,6 +104,142 @@ static QtVerdict past(const Path *p, Hit h)
     return h.forced ? QT_FORCED : h.cut<=p->range.hi ? QT_POSSIBLE : QT_EXCLUDED;
 }
 
+static void revoke(Path *p)
+{
+    if (p->revision!=UINT64_MAX) p->revision++;
+    p->tentative=false;
+}
+
+static bool assumption(const QWorld *w, const QtSchedule *s, unsigned id)
+{
+    uint32_t which=s->ir->timelines[id].dependency;
+    if (which==QI_NONE) return true;
+    const QiObservation *q=s->ir->observations+which;
+    const Path *p=s->paths+id;
+    if (q->structural && (p->switches!=qw_switches(w) ||
+        p->starts!=qw_starts(w) || p->ends!=qw_ends(w))) return false;
+    for (unsigned i=0; i<q->ndependencies; i++)
+        if (qn_changed(qw_network(w),q->dependencies[i])>p->stamp) return false;
+    QoValue value;
+    return !qo_read(s->ir,w,which,&value) && qo_equal(value,p->watched);
+}
+
+void qt_invalidate(QWorld *w)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s) return;
+    for (unsigned i=0; i<s->ir->ntimelines; i++)
+        if (s->paths[i].tentative && !assumption(w,s,i)) revoke(&s->paths[i]);
+}
+
+QwStatus qt_range(const QWorld *w, uint32_t id, QInterval *out, uint32_t *rate)
+{
+    const QtSchedule *s=qw_schedule(w);
+    if (!s || !out || id>=s->ir->ntimelines) return QW_ENAME;
+    *out=s->paths[id].range;
+    if (rate) *rate=s->paths[id].rate;
+    return QW_OK;
+}
+
+QwStatus qt_announce(QWorld *w, uint32_t id, int64_t at, uint32_t rate)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s || id>=s->ir->ntimelines) return QW_ENAME;
+    Path *p=s->paths+id;
+    if (at<p->at || rate>1000000 || p->revision==UINT64_MAX) return QW_ETIME;
+    if (at==p->at) p->rate=rate;
+    else {
+        unsigned k=0;
+        while (k<p->pending && p->rates[k].at<at) k++;
+        if (k==p->pending || p->rates[k].at!=at) {
+            if (p->pending==MAX_RATES) return QW_EINAPPLICABLE;
+            memmove(p->rates+k+1,p->rates+k,(p->pending-k)*sizeof(Rate));
+            p->pending++;
+        }
+        p->rates[k]=(Rate){at,rate};
+    }
+    revoke(p);
+    return QW_OK;
+}
+
+bool qt_valid(const QWorld *w, const QtPermit *v)
+{
+    const QtSchedule *s=qw_schedule(w);
+    if (!s || !v || v->timeline>=s->ir->ntimelines) return false;
+    const Path *p=s->paths+v->timeline;
+    return p->tentative && p->consistent && v->lineage==qw_lineage(w) && v->revision==p->revision &&
+           v->start==qw_now(w) && v->start==p->at && v->end==p->current.end && v->safe==p->current.safe &&
+           assumption(w,s,v->timeline);
+}
+
+QwStatus qt_latest(const QWorld *w, uint32_t id, QtPermit *out)
+{
+    const QtSchedule *s=qw_schedule(w);
+    if (!s || !out || id>=s->ir->ntimelines) return QW_ENAME;
+    if (!qt_valid(w,&s->paths[id].current)) return QW_EINAPPLICABLE;
+    *out=s->paths[id].current;
+    return QW_OK;
+}
+
+QwStatus qt_advance(QWorld *w, const QtPermit *v, int64_t until)
+{
+    if (!qt_valid(w,v)) return QW_EINAPPLICABLE;
+    if (until<=v->start || until>v->safe) return QW_ETIME;
+    return qw_run(w,until);
+}
+
+QwStatus qt_boundary(QWorld *w, int64_t *end)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s) return QW_OK;
+    for (unsigned i=0; i<s->ir->ntimelines; i++) {
+        const Path *p=&s->paths[i];
+        if (p->pending) *end=lower(*end,p->rates[0].at);
+    }
+    for (unsigned i=0; i<s->ir->ntimelines; i++) {
+        const Path *p=&s->paths[i];
+        int64_t c;
+        if (*end<=p->at || p->revision==UINT64_MAX ||
+            __builtin_mul_overflow(*end-p->at,p->rate,&c) || c>INT64_MAX/4 ||
+            !range((QInterval){p->range.lo-c,p->range.hi+c})) return QW_ETIME;
+    }
+    return QW_OK;
+}
+
+/* Store the least current endpoint compatible with an earlier hit.
+ * Paths that rise to the level and return compete with previous hits. */
+static void extend(const QtSchedule *s, unsigned id, Path *p, Hit *hits,
+                   int64_t at, int64_t c, QInterval endpoint)
+{
+    int64_t lo=upper(endpoint.lo,p->range.lo-c), hi=lower(endpoint.hi,p->range.hi+c);
+    for (uint32_t i=0; i<s->ir->nobservations; i++) if (question(s,i,id)) {
+        int64_t level=s->ir->observations[i].threshold;
+        int64_t cut=upper(level,2*level-p->range.hi)-c;
+        if (hits[i].cut<=p->range.hi) cut=lower(cut,hits[i].cut-c);
+        hits[i].cut=lower(hi+1,upper(lo,cut));
+        hits[i].forced|=lo>=level;
+    }
+    p->range=(QInterval){lo,hi};
+    p->at=at;
+}
+
+void qt_arrive(QWorld *w)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s) return;
+    for (unsigned i=0; i<s->ir->ntimelines; i++) {
+        Path *p=s->paths+i;
+        int64_t c=(qw_now(w)-p->at)*p->rate;
+        extend(s,i,p,s->hits,qw_now(w),c,(QInterval){p->range.lo-c,p->range.hi+c});
+        if (p->pending && p->rates[0].at==p->at) {
+            p->rate=p->rates[0].rate;
+            p->pending--;
+            memmove(p->rates,p->rates+1,p->pending*sizeof(Rate));
+        }
+        revoke(p);
+    }
+}
+
 QwStatus qt_event(const QWorld *w, uint32_t i, QtEvent *out)
 {
     const QtSchedule *s=qw_schedule(w);
@@ -122,6 +264,14 @@ QwStatus qt_predict(QWorld *w, uint32_t id, int64_t end, const QInterval *endpoi
     if (!s || !out || id>=s->ir->ntimelines) return QW_ENAME;
     Path *p=&s->paths[id];
     if (end<p->at || p->at!=qw_now(w) || p->revision==UINT64_MAX) return QW_ETIME;
+    if (p->pending && end>p->rates[0].at) {
+        if (endpoint) return QW_ETIME;
+        end=p->rates[0].at;
+    }
+    uint32_t watch=s->ir->timelines[id].dependency;
+    QoValue watched={0};
+    if (watch!=QI_NONE && (qo_read(s->ir,w,watch,&watched) || watched.kind==QO_ABSENT))
+        return QW_EINAPPLICABLE;
     int64_t c;
     if (__builtin_mul_overflow(end-p->at,p->rate,&c) || c>INT64_MAX/4) return QW_ETIME;
     QInterval b=endpoint ? *endpoint : (QInterval){p->range.lo-c,p->range.hi+c};
@@ -139,6 +289,12 @@ QwStatus qt_predict(QWorld *w, uint32_t id, int64_t end, const QInterval *endpoi
         if (p->range.hi>=level || past(p,s->hits[i])==QT_POSSIBLE) safe=p->at;
         else if (p->rate) safe=p->at+lower(safe-p->at,(level-p->range.hi-1)/p->rate);
     }
+    p->stamp=qn_stamp(qw_network(w));
+    p->watched=watched;
+    p->starts=qw_starts(w);
+    p->ends=qw_ends(w);
+    p->switches=qw_switches(w);
+    p->consistent=consistent;
     p->tentative=true;
     p->current=(QtPermit){id,qw_lineage(w),++p->revision,p->at,end,safe};
     *out=p->current;

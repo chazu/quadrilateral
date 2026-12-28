@@ -147,3 +147,8 @@ grep -q '^+ forecast tentative revision=1 issued=0 horizon=' "$d/forecast"
 printf 'predict 20 0 0\npredict 5 0 0\n' | "$quad" run "$dir/clock.quad" --trace - --verify >"$d/event"
 grep -Fq '+ warning tentative possible revision=1 end=20 safe=9 first=0+[10/1,10/1]' "$d/event"
 grep -Fq '+ warning tentative excluded revision=2' "$d/event"
+printf 'predict 20\ninput 4 3\nadvance 1 4\n' >"$d/stale"
+if "$quad" run "$dir/clock.quad" --trace "$d/stale" --verify >"$d/log" 2>&1; then exit 1; fi
+grep -q 'time trace line 3' "$d/log"
+printf 'predict 20\ninput 4 3\npredict 20\nadvance 3 4\n' | \
+    "$quad" run "$dir/clock.quad" --trace - --verify | grep -q '^tick=4 verified=yes'

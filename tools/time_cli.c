@@ -19,6 +19,17 @@ static QwStatus action(QWorld *w, const QIr *ir, uint32_t *id, unsigned n, char 
     }
     int64_t at;
     if (n<2 || !integer(v[1],&at) || at<0) return QW_ETYPE;
+    if (n==3) {
+        int64_t value;
+        if (!integer(v[2],&value) || value<0) return QW_ETYPE;
+        if (!strcmp(v[0],"input") && value<=1000000) return qt_announce(w,*id,at,(uint32_t)value);
+        if (!strcmp(v[0],"advance")) {
+            QtPermit permit;
+            if (qt_latest(w,*id,&permit) || (uint64_t)at!=permit.revision) return QW_EINAPPLICABLE;
+            return qt_advance(w,&permit,value);
+        }
+        return QW_ETYPE;
+    }
     QInterval bound;
     if (n==4 && (!integer(v[2],&bound.lo) || !integer(v[3],&bound.hi))) return QW_ETYPE;
     if (!strcmp(v[0],"predict") && (n==2 || n==4)) {

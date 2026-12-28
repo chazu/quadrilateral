@@ -235,3 +235,9 @@ A renewal at the same tick retracts the old identity. Before relying on a predic
 A `#Timeline` declares a scalar interval and an absolute speed bound in quanta per world tick. A `#Crossing` asks whether a path reaches or exceeds a level. Name the timeline explicitly if the program has more than one. Use `qt_predict` and `qt_event` from C or supply `predict END [LOW HIGH]` on a trace. Answers distinguish inconsistent evidence, an excluded hit, a possible hit and a forced hit.
 
 The [clock example](../tests/data/observe/clock.quad) admits a path from zero to ten and back to zero in twenty ticks. Both endpoints are below ten. A first hit is possible only at tick ten. The forecast reports a starting tick and two offsets as fractions of a tick. Its endpoint condition can narrow the forecast. It cannot authorize a skip. See the [first-hit proof](../proto/plan/TIME.md#first-hit-proof).
+
+### Assumptions and interruptions
+
+`input T RATE` announces a speed change at tick T. A new announcement for the same time replaces the first. A prediction stops at the first scheduled input. An endpoint condition beyond it needs a new segment. The input withdraws the outstanding prediction before a client can use it. `advance REVISION TIME` requires the current permission. `clock NAME` selects a different timeline.
+
+Set `watch` on a timeline to the name of an observation on which its forecast depends. Changes of that reading, its dependencies or its applicable binding invalidate the forecast. Independent forecasts remain valid. Use `qt_announce`, `qt_valid` and `qt_advance` in the C API. Up to 64 scheduled rate changes fit on one timeline.

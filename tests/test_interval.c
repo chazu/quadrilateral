@@ -49,3 +49,56 @@ void test_interval_questions(void)
     CHECK(!qt_event(w,qo_find(ir,"warning"),&e) && e.hit.verdict==QT_INCONSISTENT);
     qw_free(w); qi_free(ir);
 }
+
+void test_interval_invalidation(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/clock.quad");
+    if (!ir) return;
+    unsigned count=0;
+    for (unsigned tick=1; tick<=9; tick++) for (unsigned rate=0; rate<=7; rate++) {
+        QWorld *w=NULL,*ref=NULL;
+        CHECK(!qi_instantiate(ir,1,NULL,&w,NULL) && !qi_instantiate(ir,1,NULL,&ref,NULL));
+        CHECK(!qw_run(w,0) && !qw_run(ref,0));
+        QtPermit first,pre,next,other;
+        CHECK(!qt_predict(w,0,24,NULL,&first) && first.safe==9);
+        CHECK(!qt_announce(w,0,tick,1) && !qt_valid(w,&first));
+        CHECK(!qt_predict(w,0,24,NULL,&pre) && pre.safe==tick && pre.end==tick);
+        CHECK(!qt_announce(w,0,tick,rate) && !qt_valid(w,&pre));
+        CHECK(qt_advance(w,&pre,tick)==QW_EINAPPLICABLE && qw_now(w)==0);
+        CHECK(!qt_predict(w,0,24,NULL,&pre));
+        CHECK(!qt_advance(w,&pre,tick) && !qt_valid(w,&pre));
+        CHECK(!qw_run(ref,tick) && !qt_announce(ref,0,tick,rate));
+        CHECK(!qt_predict(w,0,24,NULL,&next) && !qt_predict(ref,0,24,NULL,&other));
+        CHECK(next.safe==other.safe && next.end==other.end);
+        for (unsigned i=0; i<ir->nobservations; i++) {
+            QtEvent x,y;
+            CHECK(!qt_event(w,i,&x) && !qt_event(ref,i,&y));
+            CHECK(x.hit.verdict==y.hit.verdict && x.hit.earliest==y.hit.earliest && x.hit.latest==y.hit.latest);
+        }
+        qw_free(w); qw_free(ref);
+        count++;
+    }
+    CHECK(count==72);
+    qi_free(ir);
+    ir=t_program(
+        "#Pair:#Phenomenon & {x:bool,y:bool}\np:#Pair\n"
+        "a:#Observe & {path:\"p.x\"}\nb:#Observe & {path:\"p.y\"}\n"
+        "one:#Timeline & {low:0,high:0,rate:1,watch:\"a\"}\n"
+        "two:#Timeline & {low:0,high:0,rate:1,watch:\"b\"}\n"
+        "u:#Crossing & {timeline:\"one\",level:12}\nv:#Crossing & {timeline:\"two\",level:12}\n");
+    if (!ir) return;
+    QWorld *w=NULL;
+    CHECK(!qi_instantiate(ir,1,NULL,&w,NULL) && !qw_run(w,0));
+    QtPermit x,y;
+    QoStream *s=qo_subscribe(ir,1,2);
+    const QoFrame *f;
+    CHECK(!qt_predict(w,0,20,NULL,&x) && !qt_predict(w,1,20,NULL,&y));
+    CHECK(!qo_sample(s,w,NULL,&f));
+    CHECK(!qw_input_set(w,"p.x",1));
+    CHECK(!qt_valid(w,&x) && qt_valid(w,&y));
+    CHECK(!qo_sample(s,w,NULL,&f));
+    CHECK(f->count==2 && f->changes[1].remove.event.tentative && !f->changes[1].add.event.tentative);
+    CHECK(qt_advance(w,&x,1)==QW_EINAPPLICABLE && qw_now(w)==0);
+    qo_unsubscribe(s);
+    qw_free(w); qi_free(ir);
+}

@@ -1750,6 +1750,7 @@ static void invalidate(QWorld *w)
                     break;
                 }
         }
+    if (w->schedule) qt_invalidate(w);
 }
 
 /* --- the change log ----------------------------------------------------------------- */
@@ -2191,6 +2192,7 @@ static QwStatus run_to(QWorld *w, int64_t until)
                 if (a->pred.event_lo < b) b = a->pred.event_lo;
             }
 
+        if (w->schedule && (st = qt_boundary(w, &b))) return st;
         /* the group finds its step, at most to b, and the other kernels advance to its end */
         if (w->stepper && (st = group_step(w, b, &b))) return st;
         for (size_t i = 0; i < w->nphens; i++)
@@ -2219,6 +2221,7 @@ static QwStatus run_to(QWorld *w, int64_t until)
         size_t logged = w->nlog;
         if ((st = commit(w))) return st;
         w->now = b;
+        if (w->schedule) qt_arrive(w);
         w->boundaries++;
         qn_begin_epoch(w->net);
         log_stamp(w, logged);
