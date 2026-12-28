@@ -1,0 +1,10 @@
+watch 0
+step @2 ?:?
+step @5 1:?
+correct 1 0 1
+mark
+step 0:0
+try step 0:1
+restore
+fields latest
+watch none

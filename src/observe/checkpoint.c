@@ -149,7 +149,7 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
                .lineage=old->frame.lineage+1, .restart=true, .step=m->history->steps, .time=m->history->now,
                .old_fields=old->frame.fields, .fields=p->selection.fields, .reason="restart",
                .work=work+m->frame.work, .restored=m->frame.restored,
-               .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : m->sparse ? QP_INCREMENTAL : m->live ? QP_CONTINUOUS : QP_DEFERRED};
+               .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : m->sparse || m->opt.policy==QP_INCREMENTAL ? QP_INCREMENTAL : m->live ? QP_CONTINUOUS : QP_DEFERRED};
     /* The old view stays owned by the public monitor until every
      * allocation and validation of its replacement has succeeded. */
     QpRow *view=m->view;

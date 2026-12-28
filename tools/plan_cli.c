@@ -269,7 +269,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
     if (!in) { perror(opt->trace); return 2; }
     Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
-    QpOptions options={.policy=QP_AUTO,.workers=opt->workers,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
+    QpOptions options={.policy=QP_INCREMENTAL,.workers=opt->workers,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
     if (opt->policy) {
         unsigned mode=0;
         while (mode<=QP_FIDELITY && strcmp(opt->policy,qp_policy_name(mode))) mode++;
@@ -284,7 +284,11 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     char *line=NULL;
     int rc=0;
     if (!run.m || (opt->verify && (!run.replica || !run.control))) {
-        fprintf(stderr,"quad: cannot open observation plan: %s\n",qw_status_str(open_status ? open_status : QW_ENOMEM));
+        if (open_status==QW_EINAPPLICABLE && options.policy==QP_DEFERRED)
+            fprintf(stderr,"quad: replay needs a sufficient certificate, history and reserve. Use quad explain or --policy continuous.\n");
+        else if (open_status==QW_EINAPPLICABLE && options.policy==QP_FIDELITY)
+            fprintf(stderr,"quad: fidelity needs a certified representation and complete physical inputs. Use quad explain.\n");
+        else fprintf(stderr,"quad: cannot open observation plan: %s\n",qw_status_str(open_status ? open_status : QW_ENOMEM));
         rc=1;
     }
     ssize_t len;
@@ -334,7 +338,9 @@ static int trace(const QIr *ir, const PlanArgs *opt)
                 if (!opt->quiet) printf("refused line=%zu revision=%" PRIu64 "\n",lineno,run.revision);
                 continue;
             }
-            fprintf(stderr,"quad: trace line %zu: %s\n",lineno,qw_status_str(st));
+            if (st==QW_EINAPPLICABLE && !strcmp(op,"switch"))
+                fprintf(stderr,"quad: trace line %zu: check the requested fields, map, guard and replay reserve with quad explain\n",lineno);
+            else fprintf(stderr,"quad: trace line %zu: %s\n",lineno,qw_status_str(st));
             rc=1;
             break;
         }

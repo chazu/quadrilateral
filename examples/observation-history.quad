@@ -1,0 +1,14 @@
+// The current bit becomes the preceding bit at the next boundary.
+#Shift:#Phenomenon & {
+    current:bool, prior:bool, drive:bool, next:bool, earlier:bool
+    advance:.next == .drive
+    remember:.earlier == .current
+}
+state:#Shift
+group:#Population & {lanes:1, history:3, edits:2}
+a:#Register & {before:"state.current",after:"state.next",initial:false}
+b:#Register & {before:"state.prior",after:"state.earlier",initial:false}
+command:#Command & {path:"state.drive",source:"controller"}
+report:#Reading & {path:"state.current",source:"sensor"}
+latest:#Observe & {path:"state.current"}
+previous:#Observe & {path:"state.prior"}

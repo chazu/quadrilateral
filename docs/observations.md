@@ -2,6 +2,9 @@
 
 Use the production compiler, library and executable. Build with `make all`. Run `make production-test` for the C and CLI tests.
 
+For the production defaults, resource limits and test commands, see [the adoption record](production.md).
+Try the [C client](../examples/observer.c) with `make observer-example`. It consumes signed revisions from an editable command history.
+
 ## A Boolean observation
 
 ```quad
@@ -139,7 +142,7 @@ Replay has a separate guarantee. Enumerate the possible sets of states after eve
 
 ### Execution policies
 
-`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. The CLI currently selects automatically. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
+`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. The CLI uses incremental evaluation by default. Replay and model selection require an explicit policy. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
 
 A stable lane can skip a repeated input if it previously kept the same state set. Deferred evaluation drops the live vector. Before the first full window, it uses the actual prior. Later it tries reachable prefixes until one accepts the complete suffix. The certificate proves agreement on future answers and refusals for every successful start. Current projections can use a shorter bound. A request for the detailed state from `qp_state` can still return `QW_EINAPPLICABLE` when the retained histories disagree.
 

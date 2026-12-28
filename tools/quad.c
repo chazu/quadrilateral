@@ -15,6 +15,7 @@
  *
  *   quad check FILE...             reports the errors of a content
  *   quad ir FILE...                prints the IR (docs/adr/0016)
+ *   quad explain FILE...           reports plan eligibility and dependencies
  *   quad transfers FILE...         prints each transfer of each kernel, also one
  *                                  that no interaction in source states
  *   quad run FILE... [options]     builds a world and prints its values
@@ -53,8 +54,10 @@ static void usage(void)
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
-          "       quad run FILE... --commit FILE|- [--verify] [--quiet]\n"
+          "       quad run FILE... --commit FILE|- [--verify] [--quiet] [--workers N]\n"
           "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME] [--promotion-budget N] [--workers N]\n"
+          "Finite policies are incremental (default), continuous, deferred, composed, fidelity and auto.\n"
+          "Word policies are continuous (default), incremental, deferred and auto.\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -499,7 +502,17 @@ int main(int argc, char **argv)
     plan.options=&options;
     plan.seed=seed;
     if (plan.workers && !plan.trace && !plan.commit) { usage(); qi_free(ir); return 2; }
-    if (plan.promotion_limit && !plan.trace) { usage(); qi_free(ir); return 2; }
+    if (plan.promotion_limit && (!plan.trace || !plan.policy ||
+        !strcmp(plan.policy,"continuous") || !strcmp(plan.policy,"incremental"))) {
+        fprintf(stderr,"quad: --promotion-budget needs an explicit replay or switching policy\n");
+        qi_free(ir);
+        return 2;
+    }
+    if (plan.trace && plan.policy && ir->ntimelines && !ir->relation && !ir->bridge) {
+        fprintf(stderr,"quad: a timeline trace uses the world scheduler and takes no --policy\n");
+        qi_free(ir);
+        return 2;
+    }
     if (plan.commit) {
         bool bad=plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.policy ||
                  nsw || until_text || every_text || show || observe || changes || group;

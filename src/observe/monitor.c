@@ -164,7 +164,9 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
         if (!m->anchor) { qp_close(m); return QW_ENOMEM; }
         memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
     }
-    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : m->sparse ? QP_INCREMENTAL : cold ? QP_DEFERRED : QP_CONTINUOUS};
+    QpPolicy initial=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : cold ? QP_DEFERRED :
+        m->sparse || options.policy==QP_INCREMENTAL ? QP_INCREMENTAL : QP_CONTINUOUS;
+    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=initial};
     *out=m;
     return QW_OK;
 }
