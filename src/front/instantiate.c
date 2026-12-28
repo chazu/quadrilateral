@@ -397,6 +397,12 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         }
     }
 
+    for (uint32_t i = 0; i < ir->nlifetimes && !s; i++) {
+        const QiLifetime *life = &ir->lifetimes[i];
+        QwPhen id;
+        s = qw_instance(w, life->name, &id);
+        if (!s && life->when) s = qw_exists_when(w, id, life->when);
+    }
     for (uint32_t i = 0; i < taken; i++) free(names[i]);
     free(names);
     free(kinds);

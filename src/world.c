@@ -102,6 +102,7 @@ typedef struct {
     bool            has_cond;
     QnCell          cond;
     const QkKernel *start_map, *end_map;
+    uint64_t        lifetime;
     uint64_t        flipped;    /* the lifecycle step in which the instance last changed */
     uint64_t        mark;       /* scratch for one round of the lifecycle step */
 } Phen;
@@ -279,6 +280,11 @@ int64_t qw_now(const QWorld *w) { return w->now; }
 uint64_t qw_boundaries(const QWorld *w) { return w->boundaries; }
 uint64_t qw_advances(const QWorld *w) { return w->advances; }
 uint64_t qw_switches(const QWorld *w) { return w->switches; }
+uint64_t qw_lifetime(const QWorld *w, QwPhen p)
+{
+    return qw_alive(w, p) ? w->phens[p].lifetime : 0;
+}
+
 uint64_t qw_starts(const QWorld *w) { return w->starts; }
 uint64_t qw_ends(const QWorld *w) { return w->ends; }
 QwKind qw_boolean(const QWorld *w) { return w->boolean; }
@@ -2466,7 +2472,7 @@ static QwStatus start_now(QWorld *w, QwPhen pid)
     set_groups(w, p, true);
     qn_begin_epoch(w->net);
     log_stamp(w, logged);
-    w->starts++;
+    p->lifetime = ++w->starts;
     st = settle(w);
     invalidate(w);
     return st;
@@ -3192,6 +3198,7 @@ static uint64_t get(In *in)
     return v;
 }
 
+#define SNAP_LIFETIME 0x3330504e53575151ULL
 #define SNAP_MAGIC 0x3230504e53575151ULL       /* "QQWSNP02" */
 
 static void put_str(Out *o, const char *s)
@@ -3265,7 +3272,9 @@ static uint64_t structure_hash(const QWorld *w)
 QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
 {
     Out o = { 0 };
-    put(&o, SNAP_MAGIC);
+    bool lives = false;
+    for (size_t i = 0; i < w->nphens; i++) lives |= w->phens[i].instance;
+    put(&o, lives ? SNAP_LIFETIME : SNAP_MAGIC);
     put(&o, structure_hash(w));
     const uint64_t head[] = { (uint64_t) w->now, qn_epoch(w->net), w->boundaries, w->advances, w->switches, w->starts,
                               w->ends, w->life_step, w->life_round };
@@ -3280,6 +3289,7 @@ QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
         Phen *p = &w->phens[i];
         put(&o, (uint64_t) (int64_t) p->active);
         put(&o, p->alive);
+        if (lives) put(&o, p->lifetime);
         put(&o, p->flipped);
         put(&o, p->predicts);
         for (int m = NO_MODEL; m < (int) p->nmodels; m++) {
@@ -3394,7 +3404,7 @@ static QwStatus rebind_all(QWorld *w)
 
 /* Reads a whole snapshot and changes nothing. False if the bytes end too soon, have bytes after the end, or
  * have a value that the world cannot take. The caller checked the magic number and the structure. */
-static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len)
+static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len, bool lives)
 {
     In in = { bytes, len, 16, false };
     for (int i = 0; i < 9; i++) get(&in);
@@ -3406,7 +3416,7 @@ static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len)
     for (size_t i = 0; i < w->nphens && !in.bad; i++) {
         const Phen *p = &w->phens[i];
         int64_t active = (int64_t) get(&in);
-        for (int k = 0; k < 3; k++) get(&in);
+        for (int k = 0; k < 3 + lives; k++) get(&in);
         if (active < NO_MODEL || active >= (int64_t) p->nmodels || (p->nmodels && active == NO_MODEL)) return false;
         for (int m = NO_MODEL; m < (int) p->nmodels && !in.bad; m++) {
             const Att *a = m == NO_MODEL ? &p->base : &p->models[m].att;
@@ -3451,11 +3461,13 @@ static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len)
 QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
 {
     In in = { bytes, len, 0, false };
-    if (get(&in) != SNAP_MAGIC || in.bad) return fail(w, QW_ESNAPSHOT, "the bytes are not a snapshot of a world");
+    uint64_t magic = get(&in);
+    bool lives = magic == SNAP_LIFETIME;
+    if ((!lives && magic != SNAP_MAGIC) || in.bad) return fail(w, QW_ESNAPSHOT, "the bytes are not a snapshot of a world");
     if (get(&in) != structure_hash(w))
         return fail(w, QW_ESNAPSHOT, "the snapshot is of a world with another structure: the phenomena, the cells, the models "
                                   "and the kernels must be the same");
-    if (!snapshot_whole(w, bytes, len)) return fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged");
+    if (!snapshot_whole(w, bytes, len, lives)) return fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged");
     uint64_t head[9];
     for (size_t i = 0; i < 9; i++) head[i] = get(&in);
     clear_staging(w);
@@ -3477,6 +3489,7 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
         Phen *p = &w->phens[i];
         int active = (int) (int64_t) get(&in);
         bool alive = get(&in) != 0;
+        p->lifetime = lives ? get(&in) : p->instance && alive ? head[5] : 0;
         uint64_t flipped = get(&in), predicts = get(&in);
         p->active = active;
         if (alive != p->alive) {
@@ -3515,7 +3528,7 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
     in.at = phens_at;
     for (size_t i = 0; i < w->nphens; i++) {
         Phen *p = &w->phens[i];
-        for (int k = 0; k < 4; k++) get(&in);
+        for (int k = 0; k < 4 + lives; k++) get(&in);
         for (int m = NO_MODEL; m < (int) p->nmodels; m++) {
             Att *a = att_of(w, (QwPhen) i, m);
             if (!a->k) continue;

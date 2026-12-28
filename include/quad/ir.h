@@ -318,11 +318,16 @@ typedef struct {
 
 /* Observations are ordered by their public names. An alias retains its
  * source path but resolves to the same cell as its canonical path. */
-typedef enum { QI_TRUTH } QiObservationMode;
+typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE } QiObservationMode;
+typedef struct { const char *name, *when; } QiLifetime;
 typedef struct {
     const char *name, *path;
     QiObservationMode mode;
-    uint32_t cell;
+    uint32_t cell;              /* default cell, or QI_NONE for structure */
+    uint32_t owner, port;       /* selector for an active model or binding */
+    uint32_t *by_model;         /* one field index per model of owner */
+    const char *binding;
+    const char *lifetime;       /* suppress the row while this subject is dormant */
 } QiObservation;
 
 typedef struct QIr {
@@ -351,6 +356,8 @@ typedef struct QIr {
     uint32_t      ndeps;
     QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
     uint32_t      nops;
+    QiLifetime   *lifetimes;
+    uint32_t      nlifetimes;
     QiObservation *observations;
     uint32_t      nobservations;
     void         *mem;           /* owns the strings and the arrays */

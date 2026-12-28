@@ -19,13 +19,24 @@ struct QoStream {
 
 bool qo_equal(QoValue a, QoValue b)
 {
-    return a.kind == b.kind && (a.kind == QO_ABSENT || a.truth == b.truth);
+    if (a.kind != b.kind || a.lifetime != b.lifetime) return false;
+    if (a.kind == QO_NAME) return a.name && b.name && !strcmp(a.name, b.name);
+    return a.kind == QO_ABSENT || a.truth == b.truth;
 }
 
-static bool valid(const QiObservation *q, QoValue v)
+static bool valid(const QIr *ir, const QiObservation *q, QoValue v)
 {
-    if (v.kind == QO_ABSENT) return true;
-    return q->mode == QI_TRUTH && v.kind == QO_TRUTH && v.truth >= QO_FALSE && v.truth <= QO_UNKNOWN;
+    if (v.kind == QO_ABSENT) return !v.lifetime;
+    if (q->mode == QI_MODEL_NAME || q->mode == QI_BINDING) {
+        if (v.kind != QO_NAME || !v.name) return false;
+        const QiPhen *p = &ir->phens[q->owner];
+        const QiPort *port = q->mode == QI_BINDING ? &ir->ports[q->port] : NULL;
+        if (port && port->state != QI_PORT_MODEL) return v.name == q->binding;
+        for (uint32_t m = 0; m < p->nmodels; m++)
+            if (v.name == (port ? port->targets[m] : p->models[m])) return true;
+        return false;
+    }
+    return v.kind == QO_TRUTH && v.truth >= QO_FALSE && v.truth <= QO_UNKNOWN;
 }
 
 QoReplica *qo_replica(const QIr *ir, uint64_t id)
@@ -63,7 +74,7 @@ QwStatus qo_apply(QoReplica *r, const QoFrame *f)
         const QoChange *c = &f->changes[j];
         if (c->field >= r->ir->nobservations || (j && c->field <= f->changes[j-1].field)) return QW_ENAME;
         const QiObservation *q = &r->ir->observations[c->field];
-        if (!valid(q, c->remove) || !valid(q, c->add) || qo_equal(c->remove, c->add)) return QW_ETYPE;
+        if (!valid(r->ir, q, c->remove) || !valid(r->ir, q, c->add) || qo_equal(c->remove, c->add)) return QW_ETYPE;
         if (f->snapshot ? c->remove.kind != QO_ABSENT : !qo_equal(c->remove, r->values[c->field]))
             return QW_ESNAPSHOT;
     }

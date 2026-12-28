@@ -231,9 +231,20 @@ char *qi_text(const QIr *ir)
                               cell_path(ir, mp->binds[s2].cell));
         }
     }
+    for (uint32_t i = 0; i < ir->nlifetimes; i++)
+        qf_buf_printf(&b, "lifetime %s when %s\n", ir->lifetimes[i].name,
+                      ir->lifetimes[i].when ? ir->lifetimes[i].when : "external");
     for (uint32_t i = 0; i < ir->nobservations; i++) {
         const QiObservation *v = &ir->observations[i];
-        qf_buf_printf(&b, "observe %s: bool %s -> %s\n", v->name, v->path, ir->cells[v->cell].path);
+        static const char *const modes[] = {"bool", "model", "binding", "alive"};
+        qf_buf_printf(&b, "observe %s: %s %s", v->name, modes[v->mode], v->path);
+        if (v->by_model) {
+            const QiPhen *p = &ir->phens[v->owner];
+            for (uint32_t m = 0; m < p->nmodels; m++)
+                qf_buf_printf(&b, " %s -> %s", p->models[m], ir->cells[v->by_model[m]].path);
+        } else if (v->cell != QI_NONE) qf_buf_printf(&b, " -> %s", ir->cells[v->cell].path);
+        if (v->lifetime) qf_buf_printf(&b, " while %s", v->lifetime);
+        qf_buf_putc(&b, '\n');
     }
     qf_buf_puts(&b, "dependencies\n");
     for (uint32_t i = 0; i < ir->ndeps; i++) {

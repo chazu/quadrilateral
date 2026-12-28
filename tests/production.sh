@@ -20,3 +20,7 @@ echo 'Production CLI: observation checks passed'
 grep -q '^@4 .*previous=3 .*changes=0 ' "$d/deltas"
 grep '^[+-]' "$d/deltas" >"$d/actual"
 printf '+ signal unknown\n- signal unknown\n+ signal true\n- signal true\n+ signal false\n' | cmp - "$d/actual"
+"$quad" run "$dir/lifetime.quad" --changes --until 3 --every 1 \
+    --set signal.enable=true@1 --set signal.enable=false@2 --set signal.enable=true@3 >"$d/life"
+grep -q '^- sample true lifetime=1' "$d/life"
+grep -q '^+ sample true lifetime=2' "$d/life"

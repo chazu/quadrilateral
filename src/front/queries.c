@@ -3,7 +3,8 @@
 
 const char qi_query_prelude[] =
     "package quad\n"
-    "#Observe: {path: text}\n";
+    "#Observe: {path:text, mode:text, lifetime:text}\n"
+    "#Lifetime: {when:text}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -55,39 +56,156 @@ uint32_t qi_cell_index(const QIr *ir, const char *path)
 
 static int compare_name(const void *a, const void *b)
 {
-    const QiObservation *x = a, *y = b;
-    return strcmp(x->name, y->name);
+    const InstInfo *const *x = a, *const *y = b;
+    return strcmp((*x)->name, (*y)->name);
+}
+
+static const char *copy(QIr *ir, const char *s)
+{
+    char *p = qf_alloc_raw(ir->mem, strlen(s) + 1);
+    strcpy(p, s);
+    return p;
+}
+
+static uint32_t phenomenon(const QIr *ir, const char *name)
+{
+    for (uint32_t i = 0; i < ir->nphens; i++)
+        if (!strcmp(ir->phens[i].name, name)) return i;
+    for (uint32_t i = 0; i < ir->nlifetimes; i++)
+        if (!strcmp(ir->lifetimes[i].name, name)) return ir->nphens + i;
+    return QI_NONE;
+}
+
+static bool boolean(const QIr *ir, uint32_t c)
+{
+    return c < ir->ncells && ir->cells[c].domain == QI_SET && !ir->cells[c].inner &&
+           !strcmp(ir->enums[ir->cells[c].kind].name, "bool");
+}
+
+/* Match a port on a complete path boundary. A connected port can
+ * itself name the public port of another phenomenon's active model. */
+static const char *suffix(const QIr *ir, const QiPort *port, const char *path)
+{
+    const char *owner = ir->phens[port->phen].name;
+    size_t n = strlen(owner), k = strlen(port->name);
+    if (strncmp(path, owner, n) || path[n] != '.') return NULL;
+    path += n + 1;
+    if (strncmp(path, port->name, k) || (path[k] && path[k] != '.')) return NULL;
+    return path + k;
+}
+
+static const char *extend(QIr *ir, const char *a, const char *b)
+{
+    char *s = qf_alloc_raw(ir->mem, strlen(a) + strlen(b) + 1);
+    strcpy(s, a);
+    strcat(s, b);
+    return s;
+}
+
+static bool resolve_path(QIr *ir, QiObservation *q)
+{
+    const char *path = q->path;
+    for (uint32_t step = 0; step <= ir->nports; step++) {
+        unsigned chosen = QI_NONE;
+        const char *rest = NULL;
+        for (uint32_t i = 0; i < ir->nports; i++) {
+            const char *r = suffix(ir, &ir->ports[i], path);
+            if (r && (!rest || r > rest)) { chosen = i; rest = r; }
+        }
+        const QiPort *port = rest ? &ir->ports[chosen] : NULL;
+        if (port && port->state == QI_PORT_CONNECTED) {
+            path = extend(ir, port->target, rest);
+            continue;
+        }
+        if (q->mode == QI_BINDING) {
+            if (!port || *rest || port->state == QI_PORT_OPEN) return false;
+            q->port = chosen;
+            q->owner = port->phen;
+            q->binding = path;
+            return true;
+        }
+        if (port && port->state == QI_PORT_MODEL) {
+            q->owner = port->phen;
+            q->port = chosen;
+            const QiPhen *ph = &ir->phens[port->phen];
+            q->by_model = qf_alloc(ir->mem, ph->nmodels * sizeof *q->by_model);
+            for (uint32_t j = 0; j < ph->nmodels; j++) {
+                uint32_t c = qi_cell_index(ir, extend(ir, port->targets[j], rest));
+                if (c == QI_NONE || ir->cells[c].inner) return false;
+                q->by_model[j] = c;
+            }
+            q->cell = q->by_model[ph->start];
+            return true;
+        }
+        q->cell = qi_cell_index(ir, path);
+        return q->cell != QI_NONE && !ir->cells[q->cell].inner;
+    }
+    return false;
+}
+
+static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObservation *q)
+{
+    const QfNode *node = in->node;
+    const char *mode = qi_string(f, ir, node, "mode");
+    *q = (QiObservation){ .name = copy(ir, in->name), .path = qi_string(f, ir, node, "path"),
+                           .lifetime = qi_string(f, ir, node, "lifetime"),
+                           .cell = QI_NONE, .owner = QI_NONE, .port = QI_NONE };
+    Loc loc = in->decls.v[0]->loc;
+    if (!q->path || (q->lifetime && phenomenon(ir, q->lifetime) == QI_NONE)) return false;
+    if (mode && (!strcmp(mode, "model") || !strcmp(mode, "alive"))) {
+        q->owner = phenomenon(ir, q->path);
+        q->mode = !strcmp(mode, "model") ? QI_MODEL_NAME : QI_ALIVE;
+        return q->owner != QI_NONE &&
+               (q->mode == QI_ALIVE || (q->owner < ir->nphens && ir->phens[q->owner].nmodels));
+    }
+    if (mode && !strcmp(mode, "binding")) q->mode = QI_BINDING;
+    else if (mode && strcmp(mode, "truth")) return false;
+    if (!resolve_path(ir, q)) return false;
+    if (q->mode == QI_BINDING) return true;
+    uint32_t n = q->by_model ? ir->phens[q->owner].nmodels : 1;
+    for (uint32_t m = 0; m < n; m++) {
+        uint32_t c = q->by_model ? q->by_model[m] : q->cell;
+        if (!boolean(ir, c)) {
+            qf_diag(f, true, loc, "%s: %s must have type bool", in->name, q->path);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool qi_compile_queries(Front *f, QIr *ir)
 {
-    size_t n = 0;
-    for (size_t i = 0; i < f->insts.n; i++)
-        if (qi_has_role(f, &f->insts.v[i], "quad.#Observe")) n++;
-    if (!n) return true;
-    ir->observations = qf_alloc(ir->mem, n * sizeof *ir->observations);
+    const InstInfo **order = qf_xcalloc(f->insts.n + 1, sizeof *order);
+    size_t n = 0, lives = 0;
     for (size_t i = 0; i < f->insts.n; i++) {
         const InstInfo *in = &f->insts.v[i];
-        if (!qi_has_role(f, in, "quad.#Observe")) continue;
-        const char *path = qi_string(f, ir, in->node, "path");
-        uint32_t c = qi_cell_index(ir, path);
-        Loc loc = in->decls.v[0]->loc;
-        if (!qi_structural(f, in)) {
-            qf_diag(f, true, loc, "%s: an observation cannot discard an equation", in->name);
-            continue;
-        }
-        if (c == QI_NONE || ir->cells[c].inner) {
-            qf_diag(f, true, loc, "%s: unknown observation path %s", in->name, path ? path : "(missing)");
-            continue;
-        }
-        if (ir->cells[c].domain != QI_SET || strcmp(ir->enums[ir->cells[c].kind].name, "bool")) {
-            qf_diag(f, true, loc, "%s: %s must have type bool", in->name, path);
-            continue;
-        }
-        char *name = qf_alloc_raw(ir->mem, strlen(in->name) + 1);
-        strcpy(name, in->name);
-        ir->observations[ir->nobservations++] = (QiObservation){ name, path, QI_TRUTH, c };
+        order[i] = in;
+        n += qi_has_role(f, in, "quad.#Observe");
+        lives += qi_has_role(f, in, "quad.#Lifetime");
     }
-    qsort(ir->observations, ir->nobservations, sizeof *ir->observations, compare_name);
+    qsort(order, f->insts.n, sizeof *order, compare_name);
+    if (lives) ir->lifetimes = qf_alloc(ir->mem, lives * sizeof *ir->lifetimes);
+    if (n) ir->observations = qf_alloc(ir->mem, n * sizeof *ir->observations);
+    for (size_t i = 0; i < f->insts.n; i++) {
+        const InstInfo *in = order[i];
+        if (!qi_has_role(f, in, "quad.#Lifetime")) continue;
+        const char *when = qi_string(f, ir, in->node, "when");
+        if (!qi_structural(f, in) || strlen(in->name) > 255 ||
+            (when && !boolean(ir, qi_cell_index(ir, when))) || phenomenon(ir, in->name) != QI_NONE) {
+            qf_diag(f, true, in->decls.v[0]->loc, "%s: invalid lifetime or guard", in->name);
+            continue;
+        }
+        ir->lifetimes[ir->nlifetimes++] = (QiLifetime){copy(ir, in->name), when};
+    }
+    for (size_t i = 0; i < f->insts.n; i++) {
+        const InstInfo *in = order[i];
+        if (!qi_has_role(f, in, "quad.#Observe")) continue;
+        QiObservation *q = &ir->observations[ir->nobservations];
+        size_t before = f->nerrors;
+        if (qi_structural(f, in) && compile_observation(f, ir, in, q)) ir->nobservations++;
+        else if (before == f->nerrors) qf_diag(f, true, in->decls.v[0]->loc,
+            "%s: unknown observation path, lifetime or unsupported declaration (%s)", in->name, q->path ? q->path : "missing");
+    }
+    free(order);
     return !f->nerrors;
 }

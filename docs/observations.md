@@ -40,3 +40,11 @@ Map kernels and table operations must also be stateless. Unregistered network ca
 Use `--changes` to print a signed frame at each requested sample. The first frame is a snapshot. Each later frame gives the previous revision, the current revision and the valid tick. The CLI emits removals before insertions for a field. Even an empty frame advances the revision. A change of demand can produce a revision without advancing the clock.
 
 For the same operation in C, create a `QoStream` with `qo_subscribe` and a distinct nonzero ID. Pass a Boolean array indexed by `qo_find` to `qo_sample`. A null selection requests all fields. The stream retains the requested number of frames. Apply a frame to a separate `QoReplica` with `qo_apply`. The replica validates the complete packet before changing any value. Inspect its published answers with `qo_at`. Free the stream with `qo_unsubscribe` and the replica with `qo_release` before releasing the IR.
+
+## Bindings and lifetimes
+
+A Boolean observation follows aliases, connected ports and the active model. A path explicitly under an inactive model has no published value. Use `mode:"model"` with a phenomenon name or `mode:"binding"` with a port path to observe structure itself. These changes can occur without a base write.
+
+An instance of `#Lifetime` declares a named subject. The optional `when` field names a Boolean guard. Without a guard, the application uses `qw_start` and `qw_end`. Use `mode:"alive"` to observe its existence. Set `lifetime` on a field observation to withdraw it when the subject ends. A live instance carries a lifetime number within its world lineage. A restart changes that number even if the value stays the same. World snapshots with instances preserve those numbers. The reader also accepts older snapshots and assigns a fresh lineage on restore.
+
+See [the lifecycle example](../tests/data/observe/lifetime.quad).

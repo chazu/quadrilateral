@@ -1,0 +1,5 @@
+#Signal: #Phenomenon & {enable:bool, value:bool}
+signal: #Signal & {enable:false, value:true}
+subject: #Lifetime & {when:"signal.enable"}
+exists: #Observe & {path:"subject", mode:"alive"}
+sample: #Observe & {path:"signal.value", lifetime:"subject"}

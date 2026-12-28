@@ -92,3 +92,73 @@ void test_observe_subscriptions(void)
     qo_release(r); qo_release(v);
     qw_free(w); qi_free(ir);
 }
+
+static QkResult identity_map(QkInstance *inst, QkCall *call)
+{
+    (void)inst;
+    (void)call;
+    return QK_OK;
+}
+
+void test_observe_structure(void)
+{
+    const char *src =
+        "#Wire: #Port & {bit:bool}\n"
+        "#M: #Model & {value:bool, output:#Wire & {bit:.value}}\n"
+        "#Source: #Phenomenon & {model:\"first\", first:#M, second:#M, output:#Wire}\n"
+        "#Sink: #Phenomenon & {input:#Wire}\n"
+        "source: #Source\nsink: #Sink & {input:source.output}\n"
+        "subject: #Lifetime\n"
+        "port: #Observe & {path:\"sink.input\",mode:\"binding\"}\n"
+        "active: #Observe & {path:\"source\",mode:\"model\"}\n"
+        "value: #Observe & {path:\"sink.input.bit\"}\n"
+        "alias: #Observe & {path:\"source.first.output.bit\"}\n"
+        "visible: #Observe & {path:\"source.output.bit\",lifetime:\"subject\"}\n";
+    const QkKernel map = { .abi_version=QK_ABI_VERSION, .size=sizeof map, .qr_version=QR_VERSION,
+        .name="identity", .flags=QK_MAP|QK_STATELESS|QK_ISOLATED, .map=identity_map };
+    QIr *ir = program(src);
+    if (!ir) { CHECK(false); return; }
+    QWorld *w = NULL;
+    CHECK(qi_instantiate(ir, 1, NULL, &w, NULL) == QW_OK);
+    if (!w) { qi_free(ir); return; }
+    QwPhen source, subject;
+    CHECK(qw_find_phenomenon(w, "source", &source) == QW_OK);
+    CHECK(qw_find_phenomenon(w, "subject", &subject) == QW_OK);
+    CHECK(qw_input_set(w, "source.first.value", 1) == QW_OK);
+    CHECK(qw_run(w, 0) == QW_OK);
+    QoStream *s = qo_subscribe(ir, 10, 3);
+    QoReplica *r = qo_replica(ir, 10);
+    const QoFrame *f;
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+    uint32_t val = qo_find(ir,"value"), alias = qo_find(ir,"alias"), view = qo_find(ir,"visible");
+    uint32_t port = qo_find(ir,"port"), model = qo_find(ir,"active");
+    CHECK(qo_at(r, val)->truth == QO_FALSE && qo_at(r, alias)->truth == QO_FALSE);
+    CHECK(qo_at(r, view)->kind == QO_ABSENT);
+    CHECK(!strcmp(qo_at(r, port)->name, "source.first.output"));
+    qw_log_changes(w, true);
+    CHECK(qw_switch(w, source, "second", &map) == QW_OK);
+    size_t n;
+    qw_changes(w,&n);
+    CHECK(n == 0);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+    CHECK(!strcmp(qo_at(r, port)->name, "source.second.output"));
+    CHECK(!strcmp(qo_at(r, model)->name, "second"));
+    CHECK(qo_at(r, alias)->kind == QO_ABSENT && qo_at(r, val)->truth == QO_UNKNOWN);
+    CHECK(qw_switch(w, source, "second", &map) != QW_OK);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && f->count == 0 && qo_apply(r, f) == QW_OK);
+    CHECK(qw_start(w, subject) == QW_OK);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+    CHECK(qo_at(r, view)->lifetime == 1);
+    void *snap = NULL;
+    size_t size;
+    CHECK(qw_snapshot(w, &snap, &size) == QW_OK);
+    CHECK(qw_end(w, subject) == QW_OK && qw_start(w, subject) == QW_OK);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+    CHECK(f->count == 1 && f->changes[0].remove.lifetime == 1 && f->changes[0].add.lifetime == 2);
+    CHECK(qw_restore(w, snap, size) == QW_OK && qw_lifetime(w, subject) == 1);
+    CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+    CHECK(qo_at(r, view)->lifetime == 1);
+    free(snap);
+    qo_unsubscribe(s); qo_release(r);
+    qw_free(w); qi_free(ir);
+}

@@ -297,6 +297,7 @@ QwStatus qw_exists_when(QWorld *w, QwPhen p, const char *condition);
 QwStatus qw_start(QWorld *w, QwPhen p);
 QwStatus qw_end(QWorld *w, QwPhen p);
 bool     qw_alive(const QWorld *w, QwPhen p);   /* true for a phenomenon that is not an instance */
+uint64_t qw_lifetime(const QWorld *w, QwPhen p); /* zero unless a live instance */
 uint64_t qw_starts(const QWorld *w);
 uint64_t qw_ends(const QWorld *w);
 

@@ -16,18 +16,59 @@ uint32_t qo_find(const QIr *ir, const char *name)
     return QI_NONE;
 }
 
+static uint32_t selected_model(const QIr *ir, const QWorld *w, uint32_t owner)
+{
+    const QiPhen *p = &ir->phens[owner];
+    const char *s = qw_active_model(w, owner);
+    if (s) for (uint32_t i = 0; i < p->nmodels; i++)
+        if (!strcmp(p->models[i], s)) return i;
+    return QI_NONE;
+}
+
 QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out)
 {
     if (!ir || !w || !out || index >= ir->nobservations) return QW_ENAME;
     const QiObservation *v = &ir->observations[index];
-    uint64_t mask = qw_get_set(w, ir->cells[v->cell].path);
+    *out = (QoValue){0};
+    if (v->lifetime) {
+        QwPhen id;
+        if (qw_find_phenomenon(w, v->lifetime, &id) != QW_OK) return QW_ENAME;
+        if (!qw_alive(w, id)) return QW_OK;
+        out->lifetime = qw_lifetime(w, id);
+    }
+    if (v->mode == QI_ALIVE) {
+        out->kind = QO_TRUTH;
+        out->truth = qw_alive(w, v->owner) ? QO_TRUE : QO_FALSE;
+        out->lifetime = qw_lifetime(w, v->owner);
+        return QW_OK;
+    }
+    uint32_t choice = v->owner == QI_NONE ? QI_NONE : selected_model(ir, w, v->owner);
+    if (v->mode == QI_MODEL_NAME || v->mode == QI_BINDING) {
+        const QiPort *port = v->mode == QI_BINDING ? &ir->ports[v->port] : NULL;
+        out->kind = QO_NAME;
+        if (port && port->state != QI_PORT_MODEL) out->name = v->binding;
+        else if (choice == QI_NONE) return QW_ENAME;
+        else out->name = port ? port->targets[choice] : ir->phens[v->owner].models[choice];
+        return QW_OK;
+    }
+    if (v->by_model && choice == QI_NONE) return QW_ENAME;
+    const QiCell *cell = &ir->cells[v->by_model ? v->by_model[choice] : v->cell];
+    if (cell->model != QI_NONE && selected_model(ir, w, cell->phen) != cell->model) {
+        *out = (QoValue){0};
+        return QW_OK;
+    }
+    uint64_t mask = qw_get_set(w, cell->path);
     if (!mask || mask > 3) return QW_ETYPE;
-    *out = (QoValue){ .kind = QO_TRUTH, .truth = (QoTruth)mask };
+    out->kind = QO_TRUTH;
+    out->truth = (QoTruth)mask;
     return QW_OK;
 }
 
 void qo_format(QoValue value, char *out, size_t size)
 {
-    snprintf(out, size, "%s", value.kind == QO_ABSENT ? "absent" :
-             value.truth == QO_FALSE ? "false" : value.truth == QO_TRUE ? "true" : "unknown");
+    const char *text = value.kind == QO_ABSENT ? "absent" :
+        value.kind == QO_NAME ? value.name :
+        value.truth == QO_FALSE ? "false" : value.truth == QO_TRUE ? "true" : "unknown";
+    if (value.lifetime) snprintf(out, size, "%s lifetime=%llu", text, (unsigned long long)value.lifetime);
+    else snprintf(out, size, "%s", text);
 }
