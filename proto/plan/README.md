@@ -164,3 +164,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Temporal observations](TIME.md) derive first-hit windows and revocable advance permissions from a declared speed bound.
 
 [Automatic fidelity](FIDELITY.md) selects packed register projections and verifies restoration of the detailed state.
+
+[Authoritative execution](AUTHORITY.md) uses `commit` to choose a causal successor, isolate a batch and publish signed corrections.

@@ -10,4 +10,5 @@ typedef struct {
 
 bool strategy(const Model *m,Strategy *s);
 void explain_strategy(const Model *m,const Strategy *s,FILE *out);
+bool commit_trace(const Model *m,const Strategy *s,FILE *input,bool verify,bool quiet);
 #endif

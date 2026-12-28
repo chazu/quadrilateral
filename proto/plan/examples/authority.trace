@@ -1,0 +1,11 @@
+batch start 1 0
+mark
+try batch 0 1 0:3
+batch 0 1 0:2
+try correct 2 0
+batch end start 1
+restore
+correct 2 0
+batch end start 1
+try batch 0 end 0
+batch end

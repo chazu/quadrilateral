@@ -134,7 +134,7 @@ static bool roles(Model *m,const InstInfo **order)
         case AUTH:
             if (m->subject || strcmp(plan_text(f,obj,"inputs"),"all") ||
                 strcmp(plan_text(f,obj,"reads"),"state") || strcmp(plan_text(f,obj,"choose"),"successor") ||
-                strcmp(plan_text(f,obj,"publish"),"batch") || strlen(in->name)>480)
+                strcmp(plan_text(f,obj,"publish"),"batch") || strlen(in->name)>255)
                 return refuse(in->name,"expected one full-state authority over successors for all inputs with batch publication");
             m->subject=in->name;
             break;

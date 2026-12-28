@@ -11,6 +11,7 @@ static int usage(FILE *out)
     fprintf(out,"usage: quad-plan explain PROGRAM.quad\n       quad-plan witness PROGRAM.quad\n"
                 "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet|--decisions]\n"
                 "                     [--policy auto|continuous|incremental|deferred|composed]\n"
+                "       quad-plan commit PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
                 "       fields NAME ... | fields *\n"
@@ -221,17 +222,17 @@ int main(int argc,char **argv)
     if (argc==2 && !strcmp(argv[1],"--help")) return usage(stdout);
     if (argc<3) return usage(stderr);
     bool show=!strcmp(argv[1],"explain"),bench=!strcmp(argv[1],"bench"),verify=false,quiet=false;
-    bool counter=!strcmp(argv[1],"witness"),decisions=false;
+    bool counter=!strcmp(argv[1],"witness"),decisions=false,commit=!strcmp(argv[1],"commit");
     if (show || counter) {
         if (argc!=3) return usage(stderr);
-    } else if (!bench && strcmp(argv[1],"run")) return usage(stderr);
+    } else if (!bench && !commit && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
     for (int i=3;i<argc;i++) {
         if (!bench && !strcmp(argv[i],"--verify")) verify=true;
         else if (!bench && !decisions && !strcmp(argv[i],"--quiet")) quiet=true;
-        else if (!bench && !quiet && !strcmp(argv[i],"--decisions")) decisions=true;
-        else if (!bench && !strcmp(argv[i],"--policy") && i+1<argc) {
+        else if (!bench && !commit && !quiet && !strcmp(argv[i],"--decisions")) decisions=true;
+        else if (!bench && !commit && !strcmp(argv[i],"--policy") && i+1<argc) {
             i++;
             mode=0;
             while (mode<POLICIES && strcmp(argv[i],policy_name[mode])) mode++;
@@ -246,13 +247,25 @@ int main(int argc,char **argv)
     int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet);
     if (special>=0) { qf_free(front); return special; }
     if (!compile_boolean(&m,front)) return 1;
-    if (m.subject) {
+    if (m.subject || commit) {
         Strategy s;
-        strategy(&m,&s);
-        if (show) explain_strategy(&m,&s,stdout);
-        else fprintf(stderr,"an authority program requires explain\n");
+        bool ok=false;
+        if (!m.subject) fprintf(stderr,"commit requires a declared authority\n");
+        else if (!commit && !show) fprintf(stderr,"an authority program requires explain or commit\n");
+        else {
+            bool causal=strategy(&m,&s);
+            if (show) { explain_strategy(&m,&s,stdout); ok=true; }
+            else if (!causal) fprintf(stderr,"commit refused: no causal strategy from the seed\n");
+            else {
+                bool opened=trace && strcmp(trace,"-");
+                FILE *file=opened ? fopen(trace,"rb"):stdin;
+                if (!file) perror(trace);
+                else ok=commit_trace(&m,&s,file,verify,quiet);
+                if (file && opened) fclose(file);
+            }
+        }
         free_model(&m);
-        return !show;
+        return !ok;
     }
     bool ok=analyze(&m,&p);
     if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); explain_fidelity(&m,stdout); }

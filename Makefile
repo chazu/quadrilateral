@@ -182,6 +182,7 @@ plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/tests/rules.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/symbolic.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/fidelity.sh ./$(BUILD)/quad-plan
+	sh proto/plan/tests/authority.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
 
 .PHONY: plan-bench
