@@ -1,0 +1,9 @@
+predict 20
+input 4 3
+predict 20
+advance 3 4
+sample 4 0 0
+predict 12 0 0
+advance 6 7
+predict 12 14 14
+sample 12 14 14

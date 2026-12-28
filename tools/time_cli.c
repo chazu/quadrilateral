@@ -32,6 +32,7 @@ static QwStatus action(QWorld *w, const QIr *ir, uint32_t *id, unsigned n, char 
     }
     QInterval bound;
     if (n==4 && (!integer(v[2],&bound.lo) || !integer(v[3],&bound.hi))) return QW_ETYPE;
+    if (!strcmp(v[0],"sample") && n==4) return qt_sample(w,*id,at,bound);
     if (!strcmp(v[0],"predict") && (n==2 || n==4)) {
         QtPermit permit;
         return qt_predict(w,*id,at,n==4 ? &bound : NULL,&permit);

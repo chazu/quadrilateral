@@ -102,3 +102,36 @@ void test_interval_invalidation(void)
     qo_unsubscribe(s);
     qw_free(w); qi_free(ir);
 }
+
+void test_interval_boundaries(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/clock.quad");
+    if (!ir) return;
+    QWorld *w=NULL,*ref=NULL;
+    CHECK(!qi_instantiate(ir,1,NULL,&w,NULL) && !qi_instantiate(ir,1,NULL,&ref,NULL));
+    CHECK(!qw_run(w,0) && !qw_run(ref,0));
+    QtLimit limit;
+    CHECK(!qt_announce(w,0,4,3) && !qt_announce(ref,0,4,3));
+    CHECK(!qt_limit(w,20,&limit) && limit.time==4 && limit.reason==QT_RATE_CHANGE);
+    QtPermit ticket;
+    CHECK(!qt_predict(w,0,20,NULL,&ticket) && !qt_advance(w,&ticket,4));
+    for (unsigned i=1; i<=4; i++) CHECK(!qw_run(ref,i));
+    CHECK(!qt_sample(w,0,4,qi_point(0)) && !qt_sample(ref,0,4,qi_point(0)));
+    CHECK(!qt_limit(w,12,&limit) && limit.time==7 && limit.reason==QT_POSSIBLE_HIT);
+    CHECK(limit.observation==qo_find(ir,"warning"));
+    CHECK(!qt_predict(w,0,12,&(QInterval){0,0},&ticket) && ticket.safe==7);
+    QtEvent event;
+    CHECK(!qt_event(w,limit.observation,&event) && event.hit.earliest==10 && event.hit.latest==14);
+    CHECK(qt_advance(w,&ticket,8)==QW_ETIME && qw_now(w)==4);
+    CHECK(qt_sample(w,0,6,qi_point(7))==QW_ECONTRADICTION && qt_valid(w,&ticket));
+    CHECK(!qt_advance(w,&ticket,7) && qw_now(w)==7);
+    for (unsigned i=5; i<=7; i++) CHECK(!qw_run(ref,i));
+    QInterval x,y;
+    CHECK(!qt_range(w,0,&x,NULL) && !qt_range(ref,0,&y,NULL) && x.lo==y.lo && x.hi==y.hi);
+    CHECK(qw_run(w,8)==QW_EINAPPLICABLE && qw_now(w)==7);
+    CHECK(!qt_sample(w,0,12,qi_point(0)));
+    CHECK(!qt_event(w,limit.observation,&event) && event.hit.verdict==QT_POSSIBLE);
+    CHECK(!qt_limit(w,20,&limit) && limit.time==12 && limit.reason==QT_UNRESOLVED);
+    CHECK(qw_run(w,13)==QW_EINAPPLICABLE && qw_now(w)==12);
+    qw_free(w); qw_free(ref); qi_free(ir);
+}

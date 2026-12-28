@@ -152,3 +152,9 @@ if "$quad" run "$dir/clock.quad" --trace "$d/stale" --verify >"$d/log" 2>&1; the
 grep -q 'time trace line 3' "$d/log"
 printf 'predict 20\ninput 4 3\npredict 20\nadvance 3 4\n' | \
     "$quad" run "$dir/clock.quad" --trace - --verify | grep -q '^tick=4 verified=yes'
+"$quad" run "$dir/clock.quad" --trace "$dir/clock.trace" --verify >"$d/clock"
+grep -Fq '+ warning tentative possible revision=6 end=12 safe=7 first=4+[10/3,14/3]' "$d/clock"
+grep -q '^tick=12 verified=yes' "$d/clock"
+sed 's/advance 6 7/advance 6 8/' "$dir/clock.trace" >"$d/unsafe"
+if "$quad" run "$dir/clock.quad" --trace "$d/unsafe" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'time trace line 7' "$d/log"

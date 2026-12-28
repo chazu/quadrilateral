@@ -22,6 +22,10 @@ typedef struct {
 
 struct QtSchedule {
     const QIr *ir;
+    bool sampling;
+    uint32_t sample_id;
+    int64_t sample_time;
+    QInterval sample_value;
     Hit *hits;
     QtEvent *events;
     Path paths[];
@@ -181,10 +185,54 @@ QwStatus qt_latest(const QWorld *w, uint32_t id, QtPermit *out)
     return QW_OK;
 }
 
+const char *qt_reason(QtReason reason)
+{
+    static const char *const names[]={"request","scheduled input","possible hit","unresolved hit",
+                                       "kernel horizon","kernel event"};
+    return (unsigned)reason<=QT_KERNEL_EVENT ? names[reason] : "unknown";
+}
+
+/* Scheduling never relies on a conditional endpoint. The last safe
+ * integer tick must precede the earliest possible contact strictly. */
+static void limits(const QtSchedule *s, QtLimit *limit)
+{
+    if (!s) return;
+    for (unsigned i=0; i<s->ir->ntimelines; i++) {
+        const Path *p=s->paths+i;
+        if (p->pending && p->rates[0].at<limit->time)
+            *limit=(QtLimit){p->rates[0].at,QT_RATE_CHANGE,i,QI_NONE,QI_NONE};
+        if (s->sampling && s->sample_id==i) continue;
+        for (unsigned j=0; j<s->ir->nobservations; j++) if (question(s,j,i)) {
+            int64_t level=s->ir->observations[j].threshold;
+            if (level<=p->range.hi || past(p,s->hits[j])==QT_POSSIBLE) {
+                if (p->at<limit->time) *limit=(QtLimit){p->at,QT_UNRESOLVED,i,j,QI_NONE};
+            } else if (p->rate) {
+                int64_t ticks=(level-p->range.hi-1)/p->rate;
+                if (ticks<limit->time-p->at)
+                    *limit=(QtLimit){p->at+ticks,QT_POSSIBLE_HIT,i,j,QI_NONE};
+            }
+        }
+    }
+}
+
+QwStatus qt_limit(QWorld *w, int64_t until, QtLimit *out)
+{
+    if (!w || !out || until<qw_now(w)) return QW_ETIME;
+    if (!qn_settled(qw_network(w))) return QW_EINAPPLICABLE;
+    *out=(QtLimit){until,QT_REQUEST,QI_NONE,QI_NONE,QI_NONE};
+    QwStatus st=qw_kernel_limit(w,out);
+    if (!st) limits(qw_schedule(w),out);
+    return st;
+}
+
 QwStatus qt_advance(QWorld *w, const QtPermit *v, int64_t until)
 {
     if (!qt_valid(w,v)) return QW_EINAPPLICABLE;
     if (until<=v->start || until>v->safe) return QW_ETIME;
+    QtLimit limit;
+    QwStatus st=qt_limit(w,until,&limit);
+    if (st) return st;
+    if (limit.time<until || !qt_valid(w,v)) return QW_EINAPPLICABLE;
     return qw_run(w,until);
 }
 
@@ -192,10 +240,10 @@ QwStatus qt_boundary(QWorld *w, int64_t *end)
 {
     QtSchedule *s=qw_schedule(w);
     if (!s) return QW_OK;
-    for (unsigned i=0; i<s->ir->ntimelines; i++) {
-        const Path *p=&s->paths[i];
-        if (p->pending) *end=lower(*end,p->rates[0].at);
-    }
+    QtLimit limit={.time=*end};
+    limits(s,&limit);
+    *end=limit.time;
+    if (*end<=qw_now(w)) return QW_EINAPPLICABLE;
     for (unsigned i=0; i<s->ir->ntimelines; i++) {
         const Path *p=&s->paths[i];
         int64_t c;
@@ -230,7 +278,9 @@ void qt_arrive(QWorld *w)
     for (unsigned i=0; i<s->ir->ntimelines; i++) {
         Path *p=s->paths+i;
         int64_t c=(qw_now(w)-p->at)*p->rate;
-        extend(s,i,p,s->hits,qw_now(w),c,(QInterval){p->range.lo-c,p->range.hi+c});
+        QInterval value=s->sampling && s->sample_id==i && s->sample_time==qw_now(w) ?
+            s->sample_value : (QInterval){p->range.lo-c,p->range.hi+c};
+        extend(s,i,p,s->hits,qw_now(w),c,value);
         if (p->pending && p->rates[0].at==p->at) {
             p->rate=p->rates[0].rate;
             p->pending--;
@@ -238,6 +288,30 @@ void qt_arrive(QWorld *w)
         }
         revoke(p);
     }
+}
+
+QwStatus qt_sample(QWorld *w, uint32_t id, int64_t at, QInterval value)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s || id>=s->ir->ntimelines) return QW_ENAME;
+    Path *p=&s->paths[id];
+    int64_t c;
+    if (!range(value) || at<p->at || p->revision==UINT64_MAX || s->sampling ||
+        (p->pending && at>p->rates[0].at) || __builtin_mul_overflow(at-p->at,p->rate,&c) ||
+        c>INT64_MAX/4) return QW_ETIME;
+    if (value.hi<p->range.lo-c || value.lo>p->range.hi+c) return QW_ECONTRADICTION;
+    if (at==p->at) {
+        extend(s,id,p,s->hits,at,0,value);
+        revoke(p);
+        return QW_OK;
+    }
+    s->sampling=true;
+    s->sample_id=id;
+    s->sample_time=at;
+    s->sample_value=value;
+    QwStatus st=qw_run(w,at);
+    s->sampling=false;
+    return st;
 }
 
 QwStatus qt_event(const QWorld *w, uint32_t i, QtEvent *out)
@@ -277,17 +351,16 @@ QwStatus qt_predict(QWorld *w, uint32_t id, int64_t end, const QInterval *endpoi
     QInterval b=endpoint ? *endpoint : (QInterval){p->range.lo-c,p->range.hi+c};
     if (!range(b)) return QW_ETYPE;
     bool consistent=p->range.lo<=b.hi+c && p->range.hi>=b.lo-c;
-    int64_t safe=consistent ? end : p->at;
+    QtLimit limit;
+    QwStatus status=qt_limit(w,end,&limit);
+    if (status) return status;
+    int64_t safe=consistent ? limit.time : p->at;
     for (unsigned i=0; i<s->ir->nobservations; i++) if (question(s,i,id)) {
         int64_t level=s->ir->observations[i].threshold;
         QtEvent e={.tentative=true,.divisor=p->rate ? p->rate : 1};
         QwStatus st=qt_window(p->range,c,b,level,&e.hit);
         if (st) return st;
         s->events[i]=e;
-        /* A tentative endpoint can narrow the answer. It cannot
-         * authorize an irreversible advance. */
-        if (p->range.hi>=level || past(p,s->hits[i])==QT_POSSIBLE) safe=p->at;
-        else if (p->rate) safe=p->at+lower(safe-p->at,(level-p->range.hi-1)/p->rate);
     }
     p->stamp=qn_stamp(qw_network(w));
     p->watched=watched;

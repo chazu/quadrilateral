@@ -10,4 +10,5 @@ void qt_free(QtSchedule *s);
 void qt_invalidate(QWorld *w);
 QwStatus qt_boundary(QWorld *w, int64_t *until);
 void qt_arrive(QWorld *w);
+QwStatus qw_kernel_limit(QWorld *w, QtLimit *limit);
 #endif

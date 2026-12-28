@@ -241,3 +241,9 @@ The [clock example](../tests/data/observe/clock.quad) admits a path from zero to
 `input T RATE` announces a speed change at tick T. A new announcement for the same time replaces the first. A prediction stops at the first scheduled input. An endpoint condition beyond it needs a new segment. The input withdraws the outstanding prediction before a client can use it. `advance REVISION TIME` requires the current permission. `clock NAME` selects a different timeline.
 
 Set `watch` on a timeline to the name of an observation on which its forecast depends. Changes of that reading, its dependencies or its applicable binding invalidate the forecast. Independent forecasts remain valid. Use `qt_announce`, `qt_valid` and `qt_advance` in the C API. Up to 64 scheduled rate changes fit on one timeline.
+
+### The conservative advance bound
+
+`qt_limit` returns the earliest applicable limit and its producer or observation. It considers a requested horizon, kernel events, scheduled inputs and every unresolved crossing. The same calculation limits the actual world scheduler. `qt_advance` checks the active permission before changing any state. `qw_run` can reach an earlier certified boundary and then report that the next step needs evidence.
+
+`sample T LOW HIGH` supplies observed endpoint evidence instead of a permission to skip. It can reveal a past interior event. An unresolved hit prevents a later skip. A sample cannot span a pending input. Run [the worked trace](../tests/data/observe/clock.trace) with `build/quad run tests/data/observe/clock.quad --trace tests/data/observe/clock.trace --verify`. At tick four, the new speed permits a first hit after 10/3 ticks. Tick seven is safe and tick eight requires more evidence.

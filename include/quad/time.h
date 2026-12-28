@@ -27,6 +27,20 @@ typedef struct {
     bool tentative, sealed;
 } QtEvent;
 
+typedef enum {
+    QT_REQUEST, QT_RATE_CHANGE, QT_POSSIBLE_HIT, QT_UNRESOLVED,
+    QT_KERNEL_HORIZON, QT_KERNEL_EVENT
+} QtReason;
+typedef struct {
+    int64_t time;
+    QtReason reason;
+    uint32_t timeline, observation;
+    QwPhen producer;
+} QtLimit;
+
+const char *qt_reason(QtReason reason);
+QwStatus qt_limit(QWorld *w, int64_t until, QtLimit *out);
+QwStatus qt_sample(QWorld *w, uint32_t timeline, int64_t time, QInterval value);
 const char *qt_verdict(QtVerdict verdict);
 uint32_t qt_find(const QIr *ir, const char *name);
 QwStatus qt_window(QInterval initial, int64_t movement, QInterval endpoint, int64_t level, QtWindow *out);

@@ -197,6 +197,8 @@ void test_kernel_forecast(void)
     uint64_t h=qw_hash(w);
     QwForecast first,second;
     CHECK(!qw_preview(w,0,false) && !qw_forecast(w,0,&first));
+    QtLimit limit;
+    CHECK(!qt_limit(w,10,&limit) && limit.reason==QT_KERNEL_EVENT && limit.producer==0 && limit.time==2);
     CHECK(first.issued==0 && first.window.horizon==2 && first.window.event_lo==2 && first.assumptions==1);
     QwAssumption a;
     CHECK(!qw_assumption(w,&first,0,&a) && a.explicit_range && a.range.lo==1 && a.range.hi==1);
@@ -213,7 +215,8 @@ void test_kernel_forecast(void)
 
     const char *name="predict.quad";
     const char *src="#Counter:#Phenomenon & {input:%count,output:%count,evaluator:\"counter\"}\n"
-                    "p:#Counter & {input:1,output:0}\nnext:#Observe & {path:\"p\",mode:\"forecast\"}\n";
+                    "p:#Counter & {input:1,output:0}\nnext:#Observe & {path:\"p\",mode:\"forecast\"}\n"
+                    "track:#Timeline & {low:0,high:0,rate:1}\nhit:#Crossing & {level:10}\n";
     const QkKernel *kernels[]={&k};
     QiOptions options={.kernels=kernels,.nkernels=1};
     char *diag=NULL;
@@ -225,10 +228,15 @@ void test_kernel_forecast(void)
     QoStream *stream=qo_subscribe(ir,1,2);
     const QoFrame *f=NULL;
     CHECK(!qw_run(w,0) && !qw_preview(w,0,false) && !qo_sample(stream,w,NULL,&f));
-    CHECK(f && f->count==1 && f->changes[0].add.kind==QO_FORECAST);
+    CHECK(f && f->count==2 && f->changes[1].add.kind==QO_FORECAST);
     CHECK(!qw_preview(w,0,true) && !qo_sample(stream,w,NULL,&f));
     CHECK(f && f->count==1 && f->changes[0].remove.forecast.revision==1 &&
           f->changes[0].add.forecast.revision==2 && f->time==0);
+    QtPermit permit;
+    CHECK(!qt_predict(w,0,20,NULL,&permit) && permit.safe==2);
+    CHECK(qt_advance(w,&permit,3)==QW_ETIME && qw_now(w)==0);
+    CHECK(!qt_advance(w,&permit,2) && qw_now(w)==2);
+    CHECK(!qt_limit(w,20,&limit) && limit.time==4 && limit.reason==QT_KERNEL_EVENT);
     qo_unsubscribe(stream);
     qi_free(ir);
     qw_free(w);

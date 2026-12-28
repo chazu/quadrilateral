@@ -2174,6 +2174,26 @@ static QwStatus group_stage(QWorld *w)
     return QW_OK;
 }
 
+QwStatus qw_kernel_limit(QWorld *w, QtLimit *limit)
+{
+    for (size_t i=0; i<w->nphens; i++) for (int which=0; which<2; which++) {
+        Att *a=running(w,i,which);
+        if (!a) continue;
+        if (!a->predicted) {
+            QwStatus st=predict(w,(QwPhen)i,a);
+            if (st) return st;
+        }
+        int64_t b=first_limit(a->pred);
+        if (b<limit->time) {
+            limit->time=b;
+            limit->reason=b==a->pred.event_lo ? QT_KERNEL_EVENT : QT_KERNEL_HORIZON;
+            limit->producer=(QwPhen)i;
+            limit->observation=limit->timeline=QI_NONE;
+        }
+    }
+    return QW_OK;
+}
+
 static QwStatus run_to(QWorld *w, int64_t until)
 {
     if (until < w->now) return fail(w, QW_ETIME, "cannot run back to %lld from %lld", (long long) until, (long long) w->now);
@@ -2182,17 +2202,11 @@ static QwStatus run_to(QWorld *w, int64_t until)
     if ((st = lifecycle(w))) return st;
     if ((st = transitions_step(w))) return st;
     while (w->now < until) {
-        int64_t b = until;
-        for (size_t i = 0; i < w->nphens; i++)
-            for (int which = 0; which < 2; which++) {
-                Att *a = running(w, i, which);
-                if (!a) continue;
-                if (!a->predicted && (st = predict(w, (QwPhen) i, a))) return st;
-                if (a->pred.horizon < b) b = a->pred.horizon;
-                if (a->pred.event_lo < b) b = a->pred.event_lo;
-            }
-
-        if (w->schedule && (st = qt_boundary(w, &b))) return st;
+        QtLimit limit = {.time = until};
+        if ((st = qw_kernel_limit(w, &limit))) return st;
+        int64_t b = limit.time;
+        if (w->schedule && (st = qt_boundary(w, &b)))
+            return fail(w, st, "unresolved interval event or uncertified time at tick %lld", (long long)w->now);
         /* the group finds its step, at most to b, and the other kernels advance to its end */
         if (w->stepper && (st = group_step(w, b, &b))) return st;
         for (size_t i = 0; i < w->nphens; i++)
