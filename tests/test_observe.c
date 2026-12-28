@@ -59,3 +59,36 @@ void test_observe_declared(void)
         qi_free(ir);
     }
 }
+
+void test_observe_subscriptions(void)
+{
+    QIr *ir = program(flag);
+    QWorld *w = NULL;
+    CHECK(ir && qi_instantiate(ir, 1, NULL, &w, NULL) == QW_OK);
+    if (!w) { qi_free(ir); return; }
+    CHECK(qw_run(w, 0) == QW_OK);
+    QoStream *a = qo_subscribe(ir, 1, 3), *b = qo_subscribe(ir, 2, 1);
+    QoReplica *r = qo_replica(ir, 1), *v = qo_replica(ir, 2);
+    const QoFrame *f, *g;
+    CHECK(a && b && r && v && !qo_subscribe(ir, 0, 3));
+    for (unsigned t = 0; t < 128; t++) {
+        if (t % 3 == 1) CHECK(qw_input_set(w, "p.x", 1 + t % 2) == QW_OK);
+        if (t % 4 == 3) CHECK(qw_run(w, t) == QW_OK);
+        bool want[] = {t%4 != 2, t%4 != 0};
+        CHECK(qo_sample(a, w, want, &f) == QW_OK && f->revision == t+1 && f->time == qw_now(w));
+        CHECK(qo_sample(b, w, NULL, &g) == QW_OK && g->snapshot == !t);
+        CHECK(qo_apply(r, g) != QW_OK && qo_revision(r) == t);
+        CHECK(qo_apply(r, f) == QW_OK && qo_apply(v, g) == QW_OK);
+        CHECK(qo_apply(r, f) != QW_OK && qo_revision(r) == t+1);
+        for (uint32_t i = 0; i < 2; i++) {
+            QoValue full;
+            CHECK(qo_read(ir, w, i, &full) == QW_OK && qo_equal(*qo_at(v, i), full));
+            CHECK(want[i] ? qo_equal(*qo_at(r, i), full) : qo_at(r, i)->kind == QO_ABSENT);
+        }
+    }
+    CHECK(qo_sample(b, w, NULL, &f) == QW_OK && !f->count && f->previous == 128);
+    CHECK(qo_apply(v, f) == QW_OK && qo_revision(v) == 129);
+    qo_unsubscribe(a); qo_unsubscribe(b);
+    qo_release(r); qo_release(v);
+    qw_free(w); qi_free(ir);
+}

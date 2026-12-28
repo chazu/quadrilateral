@@ -14,4 +14,31 @@ typedef struct {
 uint32_t qo_find(const QIr *ir, const char *name); /* QI_NONE if absent */
 QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out);
 void qo_format(QoValue value, char *out, size_t size);
+
+typedef struct QoStream QoStream;
+typedef struct QoReplica QoReplica;
+typedef struct { uint32_t field; QoValue remove, add; } QoChange;
+typedef struct {
+    const QIr *ir;
+    uint64_t subscription, lineage, previous, revision;
+    int64_t time;
+    bool snapshot;
+    uint32_t count, reads;
+    const QoChange *changes;
+} QoFrame;
+
+/* The caller assigns a nonzero identity. The IR must outlive the stream
+ * and any replicas. Demand is an array of nobservations flags, or NULL
+ * for all fields. Every successful sample advances the revision. A frame
+ * remains valid until its slot in the history ring is overwritten. */
+QoStream *qo_subscribe(const QIr *ir, uint64_t id, size_t capacity);
+void qo_unsubscribe(QoStream *s);
+QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFrame **out);
+
+QoReplica *qo_replica(const QIr *ir, uint64_t id);
+void qo_release(QoReplica *r);
+QwStatus qo_apply(QoReplica *r, const QoFrame *frame);
+uint64_t qo_revision(const QoReplica *r);
+const QoValue *qo_at(const QoReplica *r, uint32_t index);
+bool qo_equal(QoValue a, QoValue b);
 #endif

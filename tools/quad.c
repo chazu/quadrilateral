@@ -1,4 +1,5 @@
 #include <math.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,7 +49,7 @@ static void usage(void)
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
-          "                        [--laws] [--check-kernels] [--observe NAME,NAME]\n"
+          "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -292,6 +293,32 @@ static bool observations(const QIr *ir, const QWorld *w, const bool *selected, b
     return true;
 }
 
+static bool changes_at(const QIr *ir, QWorld *w, const bool *selected, QoStream *stream)
+{
+    const QoFrame *f;
+    QwStatus status = qo_sample(stream, w, selected, &f);
+    if (status != QW_OK) {
+        fprintf(stderr, "quad: observation failed: %s\n", qw_status_str(status));
+        return false;
+    }
+    printf("@%" PRIu64 " subscription=%" PRIu64 " lineage=%" PRIu64 " previous=%" PRIu64
+           " tick=%" PRId64 " snapshot=%u changes=%u reads=%u\n",
+           f->revision, f->subscription, f->lineage, f->previous, f->time, f->snapshot, f->count, f->reads);
+    for (uint32_t i = 0; i < f->count; i++) {
+        const QoChange *c = &f->changes[i];
+        char value[512];
+        if (c->remove.kind != QO_ABSENT) {
+            qo_format(c->remove, value, sizeof value);
+            printf("- %s %s\n", ir->observations[c->field].name, value);
+        }
+        if (c->add.kind != QO_ABSENT) {
+            qo_format(c->add, value, sizeof value);
+            printf("+ %s %s\n", ir->observations[c->field].name, value);
+        }
+    }
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -310,11 +337,12 @@ int main(int argc, char **argv)
     size_t n = 0, nsw = 0;
     uint64_t seed = 1;
     Switch sw[MAX_INPUTS];
-    bool group = false;
+    bool group = false, changes = false;
     QiOptions options = { 0 };
     options.kernels = qk_standard(&options.nkernels);
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
+        if (run && !strcmp(a, "--changes")) { changes = true; continue; }
         if (run && !strcmp(a, "--group")) {
             group = true;
             continue;
@@ -461,7 +489,24 @@ int main(int argc, char **argv)
     }
     int status = 0;
     char text[512];
-    if (!until_text) {
+    if (changes) {
+        QoStream *stream = qo_subscribe(ir, 1, 1);
+        if (!stream || !ir->nobservations || show) {
+            fprintf(stderr, "quad: --changes needs declared observations and cannot include --show\n");
+            status = 1;
+        }
+        int64_t t = 0;
+        while (!status) {
+            if (!switches_to(ir, w, sw, nsw, t) || qw_run(w, t) != QW_OK ||
+                !changes_at(ir, w, selected, stream)) {
+                status = 1;
+                break;
+            }
+            if (t >= until) break;
+            t += every < until - t ? every : until - t;
+        }
+        qo_unsubscribe(stream);
+    } else if (!until_text) {
         /* the values after propagation, one cell on each line */
         if (qw_run(w, 0) != QW_OK) {
             report(ir, w, 0);

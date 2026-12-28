@@ -15,3 +15,8 @@ printf 'unknown\ntrue\nfalse\n' | cmp - "$d/values"
 if "$quad" run "$dir/basic.quad" --observe missing >"$d/out" 2>&1; then exit 1; fi
 grep -q 'invalid observation' "$d/out"
 echo 'Production CLI: observation checks passed'
+"$quad" run "$dir/basic.quad" --observe signal --changes --until 3s --every 1s \
+    --set flag.active=true@1s --set flag.active=false@2s >"$d/deltas"
+grep -q '^@4 .*previous=3 .*changes=0 ' "$d/deltas"
+grep '^[+-]' "$d/deltas" >"$d/actual"
+printf '+ signal unknown\n- signal unknown\n+ signal true\n- signal true\n+ signal false\n' | cmp - "$d/actual"

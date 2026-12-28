@@ -34,3 +34,9 @@ On success the host joins both histories and replaces the world pointer. It call
 A kernel opts into batches with `QK_ISOLATED`. This contract covers creation, prediction, evaluation, save, restore and destruction. These callbacks must have no effects outside private world state. The host cannot verify arbitrary C side effects. A stateful kernel must provide a read-only save and a matching restore. Its snapshot includes every private value that can affect later decisions. A failed save or restore aborts the batch.
 
 Map kernels and table operations must also be stateless. Unregistered network callbacks and the group stepper are ineligible. The supplied room, conduction, rate and heat operations declare their applicable contracts. Only the public boundary observer may deliver an external notification after publication. Durable delivery and process failures require a separate protocol.
+
+## Subscriptions
+
+Use `--changes` to print a signed frame at each requested sample. The first frame is a snapshot. Each later frame gives the previous revision, the current revision and the valid tick. The CLI emits removals before insertions for a field. Even an empty frame advances the revision. A change of demand can produce a revision without advancing the clock.
+
+For the same operation in C, create a `QoStream` with `qo_subscribe` and a distinct nonzero ID. Pass a Boolean array indexed by `qo_find` to `qo_sample`. A null selection requests all fields. The stream retains the requested number of frames. Apply a frame to a separate `QoReplica` with `qo_apply`. The replica validates the complete packet before changing any value. Inspect its published answers with `qo_at`. Free the stream with `qo_unsubscribe` and the replica with `qo_release` before releasing the IR.

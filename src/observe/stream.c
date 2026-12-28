@@ -1,0 +1,129 @@
+#include "quad/observe.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct QoReplica {
+    const QIr *ir;
+    uint64_t id, lineage, revision;
+    int64_t time;
+    QoValue values[];
+};
+
+typedef struct { QoFrame frame; QoChange *storage; } Entry;
+struct QoStream {
+    QoReplica *head;
+    size_t capacity;
+    QoChange *pending;
+    Entry history[];
+};
+
+bool qo_equal(QoValue a, QoValue b)
+{
+    return a.kind == b.kind && (a.kind == QO_ABSENT || a.truth == b.truth);
+}
+
+static bool valid(const QiObservation *q, QoValue v)
+{
+    if (v.kind == QO_ABSENT) return true;
+    return q->mode == QI_TRUTH && v.kind == QO_TRUTH && v.truth >= QO_FALSE && v.truth <= QO_UNKNOWN;
+}
+
+QoReplica *qo_replica(const QIr *ir, uint64_t id)
+{
+    if (!ir || !id) return NULL;
+    size_t n = ir->nobservations;
+    if (n > (SIZE_MAX - sizeof(QoReplica)) / sizeof(QoValue)) return NULL;
+    QoReplica *r = calloc(1, sizeof *r + n * sizeof *r->values);
+    if (r) { r->ir = ir; r->id = id; }
+    return r;
+}
+
+void qo_release(QoReplica *r) { free(r); }
+
+uint64_t qo_revision(const QoReplica *r) { return r ? r->revision : 0; }
+
+const QoValue *qo_at(const QoReplica *r, uint32_t index)
+{
+    return r && index < r->ir->nobservations ? &r->values[index] : NULL;
+}
+
+/* Check the whole packet before changing any field. A subscription
+ * revision orders otherwise simultaneous changes of selection. */
+QwStatus qo_apply(QoReplica *r, const QoFrame *f)
+{
+    if (!r || !f || f->ir != r->ir || f->subscription != r->id || !f->lineage ||
+        f->count > r->ir->nobservations || (f->count && !f->changes)) return QW_ETYPE;
+    if (f->revision <= r->revision || f->lineage < r->lineage || f->time < 0 ||
+        (f->lineage == r->lineage && f->time < r->time)) return QW_ETIME;
+    if (f->snapshot) {
+        if (f->previous) return QW_ESNAPSHOT;
+    } else if (f->lineage != r->lineage || f->previous != r->revision ||
+               f->revision != f->previous + 1) return QW_ESNAPSHOT;
+    for (uint32_t j = 0; j < f->count; j++) {
+        const QoChange *c = &f->changes[j];
+        if (c->field >= r->ir->nobservations || (j && c->field <= f->changes[j-1].field)) return QW_ENAME;
+        const QiObservation *q = &r->ir->observations[c->field];
+        if (!valid(q, c->remove) || !valid(q, c->add) || qo_equal(c->remove, c->add)) return QW_ETYPE;
+        if (f->snapshot ? c->remove.kind != QO_ABSENT : !qo_equal(c->remove, r->values[c->field]))
+            return QW_ESNAPSHOT;
+    }
+    if (f->snapshot) memset(r->values, 0, r->ir->nobservations * sizeof *r->values);
+    for (uint32_t j = 0; j < f->count; j++) r->values[f->changes[j].field] = f->changes[j].add;
+    r->revision = f->revision;
+    r->lineage = f->lineage;
+    r->time = f->time;
+    return QW_OK;
+}
+
+QoStream *qo_subscribe(const QIr *ir, uint64_t id, size_t capacity)
+{
+    if (!ir || !capacity || capacity > (SIZE_MAX - sizeof(QoStream)) / sizeof(Entry)) return NULL;
+    QoStream *s = calloc(1, sizeof *s + capacity * sizeof(Entry));
+    if (!s) return NULL;
+    s->head = qo_replica(ir, id);
+    s->pending = calloc(ir->nobservations ? ir->nobservations : 1, sizeof *s->pending);
+    if (!s->head || !s->pending) { qo_unsubscribe(s); return NULL; }
+    s->capacity = capacity;
+    return s;
+}
+
+void qo_unsubscribe(QoStream *s)
+{
+    if (!s) return;
+    for (size_t i = 0; i < s->capacity; i++) free(s->history[i].storage);
+    free(s->pending);
+    qo_release(s->head);
+    free(s);
+}
+
+QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFrame **out)
+{
+    if (!s || !w || !out) return QW_ENAME;
+    QoReplica *r = s->head;
+    if (r->revision == UINT64_MAX) return QW_ETIME;
+    QoFrame f = { .ir = r->ir, .subscription = r->id, .lineage = 1, .time = qw_now(w),
+                  .previous = r->revision, .revision = r->revision + 1, .snapshot = !r->revision,
+                  .changes = s->pending };
+    for (uint32_t i = 0; i < r->ir->nobservations; i++) {
+        QoValue fresh = { 0 };
+        if (!demand || demand[i]) {
+            QwStatus st = qo_read(r->ir, w, i, &fresh);
+            if (st) return st;
+            f.reads++;
+        }
+        QoValue old = f.snapshot ? (QoValue){0} : r->values[i];
+        if (!qo_equal(old, fresh)) s->pending[f.count++] = (QoChange){i, old, fresh};
+    }
+    Entry *slot = &s->history[r->revision % s->capacity];
+    QoChange *rows = f.count ? malloc(f.count * sizeof *rows) : NULL;
+    if (f.count && !rows) return QW_ENOMEM;
+    QwStatus st = qo_apply(r, &f);
+    if (st) { free(rows); return st; }
+    if (f.count) memcpy(rows, f.changes, f.count * sizeof *rows);
+    free(slot->storage);
+    slot->storage = rows;
+    f.changes = rows;
+    slot->frame = f;
+    *out = &slot->frame;
+    return QW_OK;
+}
