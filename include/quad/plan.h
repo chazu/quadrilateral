@@ -80,12 +80,19 @@ QwStatus qp_between(const QpHistory *history, uint32_t lane, int64_t from, int64
 typedef struct { uint32_t lane; uint64_t tuples; } QpRow;
 typedef struct { uint32_t lane; uint64_t remove, add; } QpDelta;
 typedef struct {
+    uint64_t step;
+    int64_t time;
+    QpDelta delta;
+} QpRevision;
+typedef struct {
     uint64_t subscription, previous, revision, step;
     int64_t time;
     unsigned old_fields, fields;
     uint32_t count;
     const QpDelta *changes;
     uint64_t work, restored;
+    uint32_t corrections;
+    const QpRevision *revised;     /* signed changes at their original valid times */
 } QpFrame;
 typedef struct {
     unsigned fields;
@@ -104,6 +111,11 @@ QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states);
 /* A successful request replaces the previous frame. Refusal preserves it. */
 QwStatus qp_select(QpMonitor *m, const QpSelection *selection, const QpFrame **out);
 QwStatus qp_advance(QpMonitor *m, const QpInput *input, const QpFrame **out);
+
+/* Replace the reading of a retained lane. A zero known mask withdraws
+ * the reading. A correction cannot change the command or advance time. */
+QwStatus qp_correct(QpMonitor *m, uint64_t step, uint32_t lane, QpBits reading, const QpFrame **out);
+QwStatus qp_recall(const QpMonitor *m, uint64_t step, uint32_t lane, uint64_t *states);
 
 QpReplica *qp_replica(const QiRelation *r, uint64_t subscription);
 void qp_release(QpReplica *v);

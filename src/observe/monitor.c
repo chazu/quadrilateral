@@ -74,6 +74,11 @@ QpMonitor *qp_open(const QIr *ir, uint64_t id)
     m->live=malloc(r->lanes*sizeof *m->live);
     if (!m->history || !m->live) { qp_close(m); return NULL; }
     for (unsigned i=0; i<r->lanes; i++) m->live[i]=r->prior & r->legal;
+    if (r->edits) {
+        m->anchor=malloc(r->lanes*sizeof *m->anchor);
+        if (!m->anchor) { qp_close(m); return NULL; }
+        memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
+    }
     m->frame=(QpFrame){.subscription=id, .fields=qp_fields(r)};
     return m;
 }
@@ -82,6 +87,8 @@ void qp_close(QpMonitor *m)
 {
     if (!m) return;
     qp_history_free(m->history);
+    free(m->anchor);
+    free(m->retro);
     free(m->live);
     free(m->view);
     free(m->delta);
@@ -128,6 +135,8 @@ static QwStatus publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const 
     }
     free(m->view);
     free(m->delta);
+    free(m->retro);
+    m->retro=NULL;
     m->view=view;
     m->count=n;
     m->delta=delta;
@@ -196,8 +205,101 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
         free(next);
         return st;
     }
+    if (m->anchor && m->history->used==m->history->capacity) {
+        const QpRecord *expired=qp_row(m->history,qp_first(m->history));
+        for (uint32_t i=0; i<r->lanes; i++)
+            m->anchor[i]=qp_image(r,m->anchor[i],qp_decode(r,expired,i),&m->frame.work);
+    }
     qp_accept(m->history,row);
     free(m->live);
     m->live=next;
+    return QW_OK;
+}
+
+QwStatus qp_recall(const QpMonitor *m, uint64_t step, uint32_t lane, uint64_t *states)
+{
+    if (!m || !states || lane>=m->law->lanes) return QW_ENAME;
+    if (step==m->history->steps) return qp_state(m,lane,states);
+    uint64_t first=qp_first(m->history);
+    if (step>m->history->steps || step<first-1 || (!m->anchor && first>1)) return QW_ETIME;
+    uint64_t b=m->anchor ? m->anchor[lane] : m->law->prior & m->law->legal;
+    for (uint64_t j=first; j<=step; j++) {
+        const QpRecord *row=qp_row(m->history,j);
+        b=qp_image(m->law,b,qp_decode(m->law,row,lane),NULL);
+    }
+    *states=b;
+    return QW_OK;
+}
+
+static bool same_evidence(QpEvidence a, QpEvidence b)
+{
+    return a.command.known==b.command.known && a.command.value==b.command.value &&
+           a.reading.known==b.reading.known && a.reading.value==b.reading.value;
+}
+
+static QwStatus substitute(const QiRelation *r, const QpRecord *row, uint32_t lane, QpBits reading, QpRecord *next)
+{
+    uint32_t n=row->count<r->lanes ? row->count+1 : r->lanes;
+    QpOverride *patch=malloc(n*sizeof *patch);
+    if (!patch) return QW_ENOMEM;
+    QpInput input={.time=row->after,.base=row->base,.overrides=patch};
+    for (uint32_t i=0; i<r->lanes; i++) {
+        QpEvidence e=qp_decode(r,row,i);
+        if (i==lane) e.reading=reading;
+        if (!same_evidence(e,row->base)) patch[input.count++]=(QpOverride){i,e};
+    }
+    QwStatus st=qp_encode(r,row->before,&input,next);
+    free(patch);
+    return st;
+}
+
+QwStatus qp_correct(QpMonitor *m, uint64_t step, uint32_t lane, QpBits reading, const QpFrame **out)
+{
+    if (!m || !out || lane>=m->law->lanes) return QW_ENAME;
+    const QiRelation *r=m->law;
+    uint64_t last=m->history->steps;
+    if (!step || step>last || last-step>=r->edits || !m->anchor) return QW_ETIME;
+    if (!qp_valid(r,(QpEvidence){.reading=reading})) return QW_ETYPE;
+    const QpRecord *source=qp_row(m->history,step);
+    if (!source) return QW_ETIME;
+    QpFrame f=next_frame(m);
+    QpRecord replacement;
+    QwStatus status=substitute(r,source,lane,reading,&replacement);
+    if (status) return status;
+
+    bool visible=false;
+    for (uint32_t i=0; i<m->count; i++) if (m->view[i].lane==lane) visible=true;
+    QpRevision *changes=visible ? malloc((last-step+1)*sizeof *changes) : NULL;
+    if (visible && !changes) { free(replacement.data); return QW_ENOMEM; }
+    uint64_t old=m->anchor[lane], fresh=old;
+    for (uint64_t i=qp_first(m->history); i<=last; i++) {
+        const QpRecord *row=qp_row(m->history,i);
+        QpEvidence original=qp_decode(r,row,lane);
+        old=qp_image(r,old,original,&f.work);
+        fresh=i<step ? old : qp_image(r,fresh,i==step ? qp_decode(r,&replacement,lane) : original,&f.work);
+        if (!fresh) { status=QW_ECONTRADICTION; break; }
+        if (visible && old!=fresh) {
+            uint64_t a=qp_answers(r,old,f.fields), b=qp_answers(r,fresh,f.fields);
+            if (a!=b) changes[f.corrections++]=(QpRevision){i,row->after,{lane,a&~b,b&~a}};
+        }
+    }
+    if (!status) {
+        /* Build the replacement view without changing the accepted state. */
+        QpRow *view=m->count ? malloc(m->count*sizeof *view) : NULL;
+        if (m->count && !view) status=QW_ENOMEM;
+        else {
+            for (uint32_t i=0; i<m->count; i++) {
+                view[i]=m->view[i];
+                if (view[i].lane==lane) view[i].tuples=qp_answers(r,fresh,f.fields);
+            }
+            f.revised=changes;
+            status=publish(m,f,view,m->count,out);
+            if (status) free(view);
+        }
+    }
+    if (status) { free(changes); free(replacement.data); return status; }
+    m->retro=changes;
+    qp_replace(m->history,step,replacement);
+    m->live[lane]=fresh;
     return QW_OK;
 }

@@ -185,6 +185,18 @@ static QwStatus take_step(Run *run, const QpFrame **out)
     return st;
 }
 
+static QwStatus correct(Run *run, const QpFrame **out)
+{
+    char *when=strtok(NULL,space), *subject=strtok(NULL,space), *v=strtok(NULL,space);
+    int64_t step;
+    uint32_t lane;
+    QpBits reading;
+    const QiRelation *r=run->ir->relation;
+    if (!v || strtok(NULL,space) || !parse_time(when,&step) || !number(subject,strlen(subject),r->lanes-1,&lane) ||
+        !bits(v,strlen(v),r->readings,&reading)) return QW_ETYPE;
+    return qp_correct(run->m,(uint64_t)step,lane,reading,out);
+}
+
 static bool verify_view(const Run *run, const QpFrame *f)
 {
     if (qp_apply(run->replica,f)) return false;
@@ -203,6 +215,11 @@ static void output_frame(const QpFrame *f)
     printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
            " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 "\n",
            f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored);
+    for (uint32_t j=0; j<f->corrections; j++) {
+        const QpRevision *r=&f->revised[j];
+        printf("revise step=%" PRIu64 " tick=%" PRId64 " lane=%u remove=%" PRIx64 " add=%" PRIx64 "\n",
+               r->step,r->time,r->delta.lane,r->delta.remove,r->delta.add);
+    }
     for (unsigned j=0; j<f->count; j++) {
         const QpDelta *d=&f->changes[j];
         if (d->remove) printf("- lane=%u fields=%x tuples=%" PRIx64 "\n",d->lane,f->old_fields,d->remove);
@@ -237,6 +254,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
         const QpFrame *f=NULL;
         if (!strcmp(op,"watch") || !strcmp(op,"fields")) st=select_lanes(&run,&f,*op=='f');
         else if (!strcmp(op,"step")) st=take_step(&run,&f);
+        else if (!strcmp(op,"correct")) st=correct(&run,&f);
         if (st) {
             if (attempt && st==QW_ECONTRADICTION) {
                 if (!opt->quiet) printf("refused line=%zu revision=%" PRIu64 "\n",lineno,run.revision);

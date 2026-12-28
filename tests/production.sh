@@ -53,3 +53,7 @@ printf 'watch 0\ntry step 1:1 130=1:0\nstep 1:1\nstep @5 0:?\n' | \
     "$quad" run "$dir/history.quad" --trace - --verify >"$d/edit"
 grep -q '^refused line=2 revision=1' "$d/edit"
 grep -q '^@3 .*tick=5' "$d/edit"
+printf 'watch 0\nstep @5 ?:?\nstep @7 0:?\nstep @9 1:?\ncorrect 1 0 1\ncorrect 1 0 ?\n' | \
+    "$quad" run "$dir/history.quad" --trace - --verify >"$d/past"
+grep -q '^revise step=3 tick=9 lane=0 remove=2 add=0' "$d/past"
+grep -q '^revise step=3 tick=9 lane=0 remove=0 add=2' "$d/past"

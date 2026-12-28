@@ -6,7 +6,8 @@ struct QpMonitor {
     const QIr *ir;
     const QiRelation *law;
     QpHistory *history;
-    uint64_t *live;
+    uint64_t *live, *anchor;
+    QpRevision *retro;
     QpRow *view;
     uint32_t count;
     QpFrame frame;

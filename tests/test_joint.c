@@ -84,3 +84,79 @@ void test_joint_stream(void)
     }
     qp_close(m); qp_release(replica); qi_free(ir);
 }
+
+static unsigned replay(unsigned steps, const QpBits *reading, unsigned *history)
+{
+    unsigned xs=1;
+    history[0]=xs;
+    for (unsigned i=1; i<=steps; i++) {
+        unsigned next=0;
+        for (unsigned x=0; x<2; x++) if (xs & (1u<<x)) {
+            for (unsigned u=0; u<2; u++) if (i%4==1 || u==(i&1)) {
+                unsigned y=x^u;
+                if (!reading[i].known || reading[i].value==y) next |= 1u<<y;
+            }
+        }
+        history[i]=xs=next;
+    }
+    return xs;
+}
+
+void test_joint_corrections(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/history.quad");
+    if (!ir) return;
+    QpMonitor *m=qp_open(ir,19);
+    QpReplica *v=qp_replica(ir->relation,19);
+    const QpFrame *f;
+    uint32_t last=130;
+    QpSelection demand={.fields=1,.count=1,.lanes=&last};
+    CHECK(!qp_select(m,&demand,&f) && !qp_apply(v,f));
+    QpBits observations[81]={{0}};
+    unsigned old[81]={1}, candidate[81];
+    unsigned refused=0, later=0;
+    for (unsigned i=1; i<=80; i++) {
+        QpInput in={.time=i*5, .base.command={i%4==1 ? 0 : (i&1), i%4!=1}};
+        CHECK(!qp_advance(m,&in,&f) && !qp_apply(v,f));
+        CHECK(replay(i,observations,old)==qp_tuples(v,last));
+        if (i>3) {
+            uint64_t prev=f->revision;
+            CHECK(qp_correct(m,i-3,last,(QpBits){0},&f)==QW_ETIME && f->revision==prev);
+        }
+        for (unsigned delay=0; delay<3 && delay<i; delay++) {
+            unsigned step=i-delay;
+            for (unsigned pass=0; pass<4; pass++) {
+                QpBits saved=observations[step];
+                observations[step]=(QpBits){pass==1 || (pass==3 && (step&1)),pass!=2};
+                unsigned ys=replay(i,observations,candidate);
+                uint64_t rev=f->revision;
+                QwStatus st=qp_correct(m,step,last,observations[step],&f);
+                if (!ys) {
+                    observations[step]=saved;
+                    refused++;
+                    CHECK(st==QW_ECONTRADICTION && rev==f->revision);
+                    CHECK(qp_tuples(v,last)==old[i]);
+                    continue;
+                }
+                CHECK(!st && f->revision==rev+1 && f->step==i && f->time==5*i && !qp_apply(v,f));
+                CHECK(qp_tuples(v,last)==ys);
+                unsigned n=0;
+                for (unsigned j=step; j<=i; j++) {
+                    uint64_t states;
+                    CHECK(!qp_recall(m,j,last,&states) && states==candidate[j]);
+                    if (candidate[j]==old[j]) continue;
+                    CHECK(n<f->corrections);
+                    if (n>=f->corrections) continue;
+                    QpRevision d=f->revised[n++];
+                    CHECK(d.step==j && d.time==5*j && d.delta.lane==last);
+                    CHECK(d.delta.remove==(old[j]&~candidate[j]) && d.delta.add==(candidate[j]&~old[j]));
+                    later+=j>step;
+                }
+                CHECK(n==f->corrections);
+                memcpy(old,candidate,(i+1)*sizeof *old);
+            }
+        }
+    }
+    CHECK(refused && later);
+    qp_close(m); qp_release(v); qi_free(ir);
+}

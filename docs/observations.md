@@ -122,3 +122,9 @@ Try this trace with [the correlation program](../tests/data/observe/joint.quad).
 Use `watch all` or a sorted list of lane numbers after `watch`. A step supplies a default packet followed by sorted exceptions such as `130=1:0`. A step advances one tick unless an explicit successor time precedes the packet, as in `step @5 0:?`. Prefix a step with `try` to continue after contradictory evidence. Every lane must accept the command before any lane advances.
 
 Use `qp_open`, `qp_select` and `qp_advance` from C. `qp_apply` validates the ordered changes against a separate replica. Each successful call replaces the previous borrowed frame. The IR outlives monitors and readers. A monitor evaluates possible histories and has no authority to choose a physical successor.
+
+### Edits to past evidence
+
+Set `edits` on the population to allow corrections to the most recent steps. It cannot exceed `history`. Use `correct STEP LANE READING` or `qp_correct`. A question mark withdraws a reading. A correction leaves the original commands and world clock alone. It publishes signed replacements at the affected valid times for the selected projection, followed by the current view change.
+
+The monitor advances a prefix checkpoint before expiring a frame. It replays all intervening evidence from that checkpoint. A contradiction in a later reading rejects the entire edit. `qp_recall` returns the possible states at a retained step. A query outside the editable or retained window gives an explicit time error.
