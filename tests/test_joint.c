@@ -39,3 +39,48 @@ void test_joint_projection(void)
     qw_free(w);
     qi_free(ir);
 }
+
+void test_joint_stream(void)
+{
+    QIr *ir = t_fixture("tests/data/observe/joint.quad");
+    if (!ir) return;
+    QpMonitor *m=qp_open(ir,11);
+    QpReplica *replica=qp_replica(ir->relation,11);
+    uint32_t lane=17;
+    QpSelection v={.fields=3,.count=1,.lanes=&lane};
+    const QpFrame *f;
+    CHECK(m && replica);
+    CHECK(!qp_select(m,&v,&f) && !qp_apply(replica,f) && qp_tuples(replica,lane)==15);
+    for (unsigned t=1; t<=48; t++) {
+        QpInput in={.time=t, .base.command={t&1,1}};
+        CHECK(!qp_advance(m,&in,&f) && !qp_apply(replica,f));
+        CHECK(qp_tuples(replica,lane)==(t%2 ? 6u:9u));
+        for (unsigned j=1; j<=2; j++) {
+            v.fields=j;
+            CHECK(!qp_select(m,&v,&f) && !qp_apply(replica,f));
+            CHECK(f->time==t && qp_tuples(replica,lane)==(j==1 ? 3u:5u));
+            CHECK(qp_apply(replica,f)!=QW_OK);
+        }
+        v.fields=3;
+        CHECK(!qp_select(m,&v,&f) && !qp_apply(replica,f));
+        CHECK(f->time==t && qp_tuples(replica,lane)==(t%2 ? 6u:9u));
+    }
+    qp_close(m); qp_release(replica); qi_free(ir);
+    ir=t_fixture("tests/data/observe/history.quad");
+    if (!ir) return;
+    m=qp_open(ir,7);
+    replica=qp_replica(ir->relation,7);
+    v=(QpSelection){.fields=1,.all=true};
+    CHECK(!qp_select(m,&v,&f) && !qp_apply(replica,f));
+    for (unsigned t=1; t<=32; t++) {
+        QpOverride last={130,{{1,1},{1-t%2,1}}};
+        QpInput in={.time=2*t,.base={{1,1},{t%2,1}},.count=1,.overrides=&last};
+        uint64_t old=f->revision;
+        CHECK(qp_advance(m,&in,&f)==QW_ECONTRADICTION);
+        CHECK(f->revision==old && qp_steps(qp_history(m))==t-1);
+        last.data.reading.value=t%2;
+        CHECK(!qp_advance(m,&in,&f) && !qp_apply(replica,f));
+        for (unsigned i=0; i<131; i++) CHECK(qp_tuples(replica,i)==(1u<<(t%2)));
+    }
+    qp_close(m); qp_release(replica); qi_free(ir);
+}

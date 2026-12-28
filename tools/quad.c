@@ -52,6 +52,7 @@ static void usage(void)
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
+          "       quad run FILE... --trace FILE|- [--verify] [--quiet]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -341,6 +342,8 @@ int main(int argc, char **argv)
     options.kernels = qk_standard(&options.nkernels);
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
+        if (run && !strcmp(a, "--verify")) { plan.verify = true; continue; }
+        if (run && !strcmp(a, "--quiet")) { plan.quiet = true; continue; }
         if (run && !strcmp(a, "--joint")) { plan.joint = true; continue; }
         if (run && !strcmp(a, "--scan")) { scan = changes = true; continue; }
         if (run && !strcmp(a, "--changes")) { changes = true; continue; }
@@ -361,7 +364,8 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
-        if (!strcmp(a, "--from")) plan.from = argv[++i];
+        if (!strcmp(a, "--trace")) plan.trace = argv[++i];
+        else if (!strcmp(a, "--from")) plan.from = argv[++i];
         else if (!strcmp(a, "--to")) plan.to = argv[++i];
         else if (!strcmp(a, "--input")) plan.input = argv[++i];
         else if (!strcmp(a, "--until")) until_text = argv[++i];
@@ -428,8 +432,9 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (plan.joint || plan.from || plan.to || plan.input) {
-        bool bad = !plan.joint || nsw || until_text || every_text || show || observe || changes || group;
+    if (plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.verify || plan.quiet) {
+        bool bad = (plan.trace ? (plan.joint || plan.from || plan.to || plan.input) :
+                    (!plan.joint || plan.verify || plan.quiet)) || nsw || until_text || every_text || show || observe || changes || group;
         if (bad) usage();
         int result = bad ? 2 : plan_run(ir,&plan);
         qi_free(ir);

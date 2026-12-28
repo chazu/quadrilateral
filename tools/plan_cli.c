@@ -2,6 +2,8 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <errno.h>
 
 static bool number(const char *s, size_t n, uint32_t max, uint32_t *out)
 {
@@ -60,10 +62,13 @@ static void tuples(const QIr *ir, uint64_t rows, unsigned fields)
     }
 }
 
+static int trace(const QIr *ir, const PlanArgs *opt);
+
 int plan_run(const QIr *ir, const PlanArgs *opt)
 {
     const QiRelation *r = ir->relation;
     if (!r) { fprintf(stderr,"quad: joint evaluation requires a declared relation\n"); return 1; }
+    if (opt->trace) return trace(ir,opt);
     uint64_t from = r->prior, to = qp_universe(r);
     QpEvidence evidence = {0};
     if (!states(r,opt->from,&from) || !states(r,opt->to,&to) ||
@@ -78,4 +83,190 @@ int plan_run(const QIr *ir, const PlanArgs *opt)
            p.count,p.before,p.commands,p.after,p.answers);
     tuples(ir,p.answers,fields);
     return 0;
+}
+
+typedef struct {
+    const QIr *ir;
+    QpMonitor *m;
+    QpReplica *replica;
+    unsigned fields;
+    uint64_t revision, steps, work, changes;
+    int64_t time;
+    const PlanArgs *opt;
+} Run;
+
+static const char *space = " \t\r\n";
+
+static bool parse_time(const char *s, int64_t *out)
+{
+    if (!s || *s<'0' || *s>'9') return false;
+    errno=0;
+    char *end;
+    intmax_t t=strtoimax(s,&end,10);
+    if (*end || errno || t>INT64_MAX) return false;
+    *out=t;
+    return true;
+}
+
+static QwStatus select_lanes(Run *run, const QpFrame **out, bool fields)
+{
+    const QiRelation *r=run->ir->relation;
+    char *arg=strtok(NULL,space);
+    if (!arg) return QW_ETYPE;
+    QpSelection v={.fields=run->fields};
+    uint32_t *list=NULL, cap=0;
+    if (fields) {
+        v.fields=0;
+        if (!strcmp(arg,"*")) { v.fields=(1u<<r->outputs)-1; arg=strtok(NULL,space); }
+        while (arg) {
+            unsigned i=0;
+            while (i<r->outputs && strcmp(run->ir->observations[r->field[i]].name,arg)) i++;
+            if (i==r->outputs || (v.fields & (1u<<i))) return QW_ETYPE;
+            v.fields |= 1u<<i;
+            arg=strtok(NULL,space);
+        }
+        const QpRow *rows=qp_view(run->m,&v.count);
+        if (v.count == r->lanes) { v.all=true; v.count=0; }
+        if (v.count) {
+            list=malloc(v.count*sizeof *list);
+            if (!list) return QW_ENOMEM;
+            for (unsigned j=0; j<v.count; j++) list[j]=rows[j].lane;
+        }
+    } else if (!strcmp(arg,"all") || !strcmp(arg,"none")) {
+        v.all=!strcmp(arg,"all");
+        if (strtok(NULL,space)) return QW_ETYPE;
+    } else {
+        do {
+            uint32_t lane;
+            if (v.count==r->lanes || !number(arg,strlen(arg),r->lanes-1,&lane)) { free(list); return QW_ETYPE; }
+            if (v.count==cap) {
+                cap=cap ? cap*2 : 16;
+                void *next=realloc(list,cap*sizeof *list);
+                if (!next) { free(list); return QW_ENOMEM; }
+                list=next;
+            }
+            list[v.count++]=lane;
+        } while ((arg=strtok(NULL,space)));
+    }
+    v.lanes=list;
+    QwStatus st=qp_select(run->m,&v,out);
+    free(list);
+    return st;
+}
+
+static QwStatus take_step(Run *run, const QpFrame **out)
+{
+    const QiRelation *r=run->ir->relation;
+    char *arg=strtok(NULL,space);
+    if (!arg || run->time==INT64_MAX) return QW_ETIME;
+    QpInput input={.time=run->time+1};
+    if (*arg=='@') {
+        if (!parse_time(arg+1,&input.time) || !(arg=strtok(NULL,space))) return QW_ETYPE;
+    }
+    if (!packet(r,arg,&input.base)) return QW_ETYPE;
+    QpOverride *overrides=NULL;
+    uint32_t cap=0;
+    while ((arg=strtok(NULL,space))) {
+        char *sep=strchr(arg,'=');
+        QpOverride patch;
+        if (!sep || input.count==r->lanes || !number(arg,(size_t)(sep-arg),r->lanes-1,&patch.lane) ||
+            !packet(r,sep+1,&patch.data)) { free(overrides); return QW_ETYPE; }
+        if (input.count==cap) {
+            cap=cap ? cap*2 : 16;
+            void *next=realloc(overrides,cap*sizeof *overrides);
+            if (!next) { free(overrides); return QW_ENOMEM; }
+            overrides=next;
+        }
+        overrides[input.count++]=patch;
+    }
+    input.overrides=overrides;
+    QwStatus st=qp_advance(run->m,&input,out);
+    free(overrides);
+    return st;
+}
+
+static bool verify_view(const Run *run, const QpFrame *f)
+{
+    if (qp_apply(run->replica,f)) return false;
+    uint32_t n=0, j=0;
+    const QpRow *rows=qp_view(run->m,&n);
+    for (uint32_t i=0; i<run->ir->relation->lanes; i++) {
+        uint64_t expected=0;
+        if (j<n && rows[j].lane==i) expected=rows[j++].tuples;
+        if (expected!=qp_tuples(run->replica,i)) return false;
+    }
+    return j==n;
+}
+
+static void output_frame(const QpFrame *f)
+{
+    printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
+           " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 "\n",
+           f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored);
+    for (unsigned j=0; j<f->count; j++) {
+        const QpDelta *d=&f->changes[j];
+        if (d->remove) printf("- lane=%u fields=%x tuples=%" PRIx64 "\n",d->lane,f->old_fields,d->remove);
+        if (d->add) printf("+ lane=%u fields=%x tuples=%" PRIx64 "\n",d->lane,f->fields,d->add);
+    }
+}
+
+static int trace(const QIr *ir, const PlanArgs *opt)
+{
+    FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
+    if (!in) { perror(opt->trace); return 2; }
+    Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
+    run.m=qp_open(ir,1);
+    if (opt->verify) run.replica=qp_replica(ir->relation,1);
+    size_t capacity=0, lineno=0;
+    char *line=NULL;
+    int rc=0;
+    if (!run.m || (opt->verify && !run.replica)) {
+        fprintf(stderr,"quad: no feasible prior or cannot allocate observation plan\n");
+        rc=1;
+    }
+    ssize_t len;
+    while (!rc && (len=getline(&line,&capacity,in))>=0) {
+        lineno++;
+        if (memchr(line,0,len)) { rc=2; break; }
+        line[strcspn(line,"#")]=0;
+        char *op=strtok(line,space);
+        if (!op) continue;
+        bool attempt=!strcmp(op,"try");
+        if (attempt && !(op=strtok(NULL,space))) { rc=2; break; }
+        QwStatus st=QW_ETYPE;
+        const QpFrame *f=NULL;
+        if (!strcmp(op,"watch") || !strcmp(op,"fields")) st=select_lanes(&run,&f,*op=='f');
+        else if (!strcmp(op,"step")) st=take_step(&run,&f);
+        if (st) {
+            if (attempt && st==QW_ECONTRADICTION) {
+                if (!opt->quiet) printf("refused line=%zu revision=%" PRIu64 "\n",lineno,run.revision);
+                continue;
+            }
+            fprintf(stderr,"quad: trace line %zu: %s\n",lineno,qw_status_str(st));
+            rc=1;
+            break;
+        }
+        if (run.replica && !verify_view(&run,f)) {
+            fprintf(stderr,"quad: delivery mismatch on line %zu\n",lineno);
+            rc=1;
+            break;
+        }
+        if (!opt->quiet) output_frame(f);
+        run.fields=f->fields;
+        run.revision=f->revision;
+        run.steps=f->step;
+        run.time=f->time;
+        run.work+=f->work;
+        run.changes+=f->count;
+    }
+    if (ferror(in)) rc=2;
+    if (!rc) printf("revisions=%" PRIu64 " steps=%" PRIu64 " changes=%" PRIu64
+                    " work=%" PRIu64 " history_bytes=%zu verified=%s\n",
+                    run.revision,run.steps,run.changes,run.work,qp_history_bytes(qp_history(run.m)),
+                    opt->verify?"yes":"no");
+    free(line);
+    if (in!=stdin) fclose(in);
+    qp_release(run.replica);
+    qp_close(run.m);
+    return rc;
 }

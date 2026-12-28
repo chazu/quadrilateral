@@ -44,3 +44,12 @@ grep -q '^rows=8 before=f commands=2 after=6 answers=6$' "$d/query"
 sed 's/path: "gate.left"/path: "gate.u"/' "$dir/joint.quad" >"$d/foreign"
 if "$quad" check "$d/foreign" >"$d/err" 2>&1; then exit 1; fi
 grep -q 'outside the current state' "$d/err"
+printf 'watch 0\nstep 0\nstep 1\nfields left\nfields *\nwatch none\n' | \
+    "$quad" run "$dir/joint.quad" --trace - --verify >"$d/joint"
+grep -q '^+ lane=0 fields=3 tuples=9' "$d/joint" && exit 1
+grep -q '^+ lane=0 fields=3 tuples=6' "$d/joint"
+grep -q '^+ lane=0 fields=1 tuples=3' "$d/joint"
+printf 'watch 0\ntry step 1:1 130=1:0\nstep 1:1\nstep @5 0:?\n' | \
+    "$quad" run "$dir/history.quad" --trace - --verify >"$d/edit"
+grep -q '^refused line=2 revision=1' "$d/edit"
+grep -q '^@3 .*tick=5' "$d/edit"

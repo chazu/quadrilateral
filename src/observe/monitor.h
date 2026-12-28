@@ -1,0 +1,15 @@
+#ifndef QUAD_MONITOR_H
+#define QUAD_MONITOR_H
+#include "observe/finite.h"
+
+struct QpMonitor {
+    const QIr *ir;
+    const QiRelation *law;
+    QpHistory *history;
+    uint64_t *live;
+    QpRow *view;
+    uint32_t count;
+    QpFrame frame;
+    QpDelta *delta;
+};
+#endif

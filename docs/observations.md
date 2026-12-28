@@ -103,3 +103,22 @@ build/quad run tests/data/observe/impossible.quad --joint
 The compiler follows connected Boolean laws and preserves shared cell identity. It narrows each small constraint and branches on remaining alternatives. It hides private alternatives only after finding a witness for the entire public row. An inconsistent relation has zero rows. A settled network alone need not have a witness.
 
 The finite compiler admits six output bits, 192 local Boolean variables, 512 factors and 1,048,576 search nodes. A limit or unsupported law gives a diagnostic. Each query and reading in this profile must depend only on the current registers. A terminal state requires direct register projections.
+
+## Joint subscriptions
+
+Use `quad run FILE --trace TRACE --verify`. A dash reads standard input. A trace starts with all fields and no selected lanes.
+
+```text
+watch 0
+step 0
+step 1
+fields left
+fields *
+watch none
+```
+
+Try this trace with [the correlation program](../tests/data/observe/joint.quad). Tuple masks of 9 and 6 distinguish equal pairs from opposite pairs. Each individual field remains unknown. The verifier reconstructs the selected view from signed rows.
+
+Use `watch all` or a sorted list of lane numbers after `watch`. A step supplies a default packet followed by sorted exceptions such as `130=1:0`. A step advances one tick unless an explicit successor time precedes the packet, as in `step @5 0:?`. Prefix a step with `try` to continue after contradictory evidence. Every lane must accept the command before any lane advances.
+
+Use `qp_open`, `qp_select` and `qp_advance` from C. `qp_apply` validates the ordered changes against a separate replica. Each successful call replaces the previous borrowed frame. The IR outlives monitors and readers. A monitor evaluates possible histories and has no authority to choose a physical successor.

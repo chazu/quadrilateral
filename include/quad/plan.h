@@ -73,4 +73,40 @@ QwStatus qp_event(const QpHistory *history, uint64_t step, uint32_t lane, QpEven
  * A range extending before the retained prefix returns QW_ETIME. */
 QwStatus qp_between(const QpHistory *history, uint32_t lane, int64_t from, int64_t through,
                     bool (*visit)(const QpEvent *, void *), void *ctx);
+
+/* A joint subscription. An empty selection withdraws all answers.
+ * A field change withdraws the previous schema before inserting the new
+ * tuples, even if their integer encodings coincide. */
+typedef struct { uint32_t lane; uint64_t tuples; } QpRow;
+typedef struct { uint32_t lane; uint64_t remove, add; } QpDelta;
+typedef struct {
+    uint64_t subscription, previous, revision, step;
+    int64_t time;
+    unsigned old_fields, fields;
+    uint32_t count;
+    const QpDelta *changes;
+    uint64_t work, restored;
+} QpFrame;
+typedef struct {
+    unsigned fields;
+    bool all;
+    uint32_t count;
+    const uint32_t *lanes;
+} QpSelection;
+typedef struct QpMonitor QpMonitor;
+typedef struct QpReplica QpReplica;
+
+QpMonitor *qp_open(const QIr *ir, uint64_t subscription);
+void qp_close(QpMonitor *m);
+const QpHistory *qp_history(const QpMonitor *m);
+const QpRow *qp_view(const QpMonitor *m, uint32_t *count);
+QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states);
+/* A successful request replaces the previous frame. Refusal preserves it. */
+QwStatus qp_select(QpMonitor *m, const QpSelection *selection, const QpFrame **out);
+QwStatus qp_advance(QpMonitor *m, const QpInput *input, const QpFrame **out);
+
+QpReplica *qp_replica(const QiRelation *r, uint64_t subscription);
+void qp_release(QpReplica *v);
+QwStatus qp_apply(QpReplica *v, const QpFrame *f);
+uint64_t qp_tuples(const QpReplica *v, uint32_t lane);
 #endif
