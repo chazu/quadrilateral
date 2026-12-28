@@ -1,4 +1,4 @@
-#include "plan.h"
+#include "relate.h"
 
 /* Each row is a bit set of possible partners after two runs received
  * the same evidence. Keep diagonal pairs since branching can split them. */
@@ -190,7 +190,7 @@ static unsigned depth(Proof *p,Edge *path,unsigned *last)
 bool analyze(const Model *m,Proof *p)
 {
     *p=(Proof){.fields=(1u<<m->outputs)-1};
-    if (!reachable(m,p)) return false;
+    if (!reachable(m,p) || !admit_rules(m,p)) return false;
     minimize(p);
     p->recovery=depth(p,NULL,NULL);
     unique(m,false,&p->blind,&p->blind_requested);
@@ -278,6 +278,7 @@ void explain(const Model *m,const Proof *p,FILE *out)
     bound(out,"replay",p->window[p->fields]);
     fputc('\n',out);
     fprintf(out,"effective_inputs=%u packed_bits=%u\n",p->codes,p->code_bits);
+    explain_rules(m,out);
     fprintf(out,"validation=%s\n",p->conditional ? "check before eviction":"independent of prefix");
 }
 

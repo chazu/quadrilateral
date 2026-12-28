@@ -1,9 +1,11 @@
 #include "reference.h"
+#include "relate.h"
 
 /* Ground the real propagator network independently of the projected
  * tables. The reference keeps all feasible states of every lane. */
 struct Reference {
     const Model *m;
+    RelationState *derived;
     uint64_t post[STATES][COMMANDS], value[STATES], filter[2];
     uint64_t *states,*published;
     bool *enabled;
@@ -68,6 +70,7 @@ Reference *start_reference(const Model *m)
     r->m=m;
     r->fields=(1u<<m->outputs)-1;
     if (!ground(r)) { free(r); return NULL; }
+    r->derived=new_relations(m);
     r->states=calloc(m->lanes,sizeof *r->states);
     r->published=calloc(m->lanes,sizeof *r->published);
     r->enabled=calloc(m->lanes,sizeof *r->enabled);
@@ -79,6 +82,7 @@ Reference *start_reference(const Model *m)
 void stop_reference(Reference *r)
 {
     if (!r) return;
+    free(r->derived);
     free(r->states);
     free(r->published);
     free(r->enabled);
@@ -130,5 +134,6 @@ void compare_reference(Reference *r,const Request *in,const Engine *e,const Fram
             CHECK(r->published[i]==answer);
         }
     }
+    if (r->derived) check_relations(r->derived,e,frame,in->step);
     CHECK(k==frame->count && j==in->count && visible==count);
 }

@@ -64,7 +64,7 @@ bool lower_rule(Front *f,const char *name,Rule *rule)
     return true;
 }
 
-/* The harness bounds input weights by two. Joins of signed changes
+/* The finite sweep bounds input weights by two. Joins of signed changes
  * use the same bilinear map. Threshold only consolidated counts. */
 Weights join_counts(const Rule *rule,Weights left,Weights right)
 {
@@ -119,7 +119,7 @@ static void edits(const Rule *r,bool common)
             if (j==2*ARCS) b=decode(19682-i);
             else {
                 int amount=j%2 ? 1:-1;
-                int *n=&b.n[j/2];
+                int64_t *n=&b.n[j/2];
                 if (*n+amount<0 || *n+amount>2) continue;
                 *n+=amount;
             }

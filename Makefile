@@ -152,8 +152,9 @@ $(INTERFACE_BENCH): $(BUILD)/interfaces
 	QUAD_INTERFACE_BENCH=1 ./$(BUILD)/interfaces $(patsubst %-bench,%,$@)
 
 # Source-driven observation planner. The production CLI is independent.
-PLANNER := $(wildcard proto/plan/*.c) proto/interfaces/projection.c proto/observations/source.c
-PLAN_HEADERS := $(wildcard proto/plan/*.h) proto/interfaces/projection.h proto/interfaces/lab.h proto/observations/check.h \
+PLANNER := $(wildcard proto/plan/*.c) proto/interfaces/projection.c proto/observations/source.c \
+           proto/interfaces/rules.c proto/interfaces/recursion.c
+PLAN_HEADERS := $(wildcard proto/plan/*.h) proto/interfaces/projection.h proto/interfaces/rules.h proto/interfaces/lab.h proto/observations/check.h \
                 $(BUILD)/plan_schema.h
 
 # Carry the role declarations with the executable. An input program
@@ -177,6 +178,7 @@ $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/test.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/compose.sh ./$(BUILD)/quad-plan
+	sh proto/plan/tests/rules.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
 
 .PHONY: plan-bench

@@ -156,3 +156,5 @@ The [first workloads](bench.sh) exercise local edits, changing inputs, sparse re
 The revised selector retains live state until consecutive estimated savings can pay for one reconstruction at the certified depth. It also stops collecting replay frames when broad demand rules out replay at the current prices. The alternating trace then took 1,048,576 transitions. This is a heuristic. It can delay a useful switch. On the short `switch.trace` it used 10,251 transitions instead of the previous 7,197. The selector still has to collect a complete contiguous suffix after any gap.
 
 [Compositional planning](COMPOSITION.md) adds `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
+
+[Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.

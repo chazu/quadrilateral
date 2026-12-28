@@ -12,7 +12,10 @@ typedef struct { unsigned lane, symbol; } Patch;
 typedef struct { bool step, all; unsigned base, count, fields; Patch *patch; } Request;
 typedef struct { unsigned lane; uint64_t tuples; } Row;
 typedef struct { unsigned lane; uint64_t remove, add; } Delta;
+typedef struct { const char *name; unsigned arc; int64_t change; } RuleChange;
 typedef struct {
+    unsigned nrelations;
+    const RuleChange *relations;
     uint64_t tick, revision, transitions, restored, validations, guard_work;
     Policy policy;
     unsigned parts[POLICIES];

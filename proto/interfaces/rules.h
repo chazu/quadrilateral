@@ -7,7 +7,7 @@
 enum { NODES=3, ARCS=9, SETS=1<<ARCS };
 typedef enum { COUNTED, DISTINCT, RECURSIVE, DELAYED } RuleMode;
 typedef struct { RuleMode mode; unsigned out[ARCS][ARCS]; } Rule;
-typedef struct { int n[ARCS]; } Weights;
+typedef struct { int64_t n[ARCS]; } Weights;
 
 bool evidence(Front *f,const char *key,unsigned *arc);
 void early(void);

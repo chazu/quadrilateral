@@ -1,0 +1,9 @@
+watch 0
+step 0 0=3 1=1
+watch 0 1
+step 0 0=3
+fields y
+fields *
+step 0 0=2
+step 0
+watch none

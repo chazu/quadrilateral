@@ -15,6 +15,7 @@ typedef struct {
 } Field;
 
 typedef struct {
+    struct Rules *rules;
     Front *front;
     QIr *ir;
     unsigned lanes, capacity, bits, controls, outputs, readings;

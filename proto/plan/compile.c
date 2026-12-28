@@ -1,4 +1,4 @@
-#include "plan.h"
+#include "relate.h"
 
 static const char profile[] =
 #include "plan_schema.h"
@@ -80,8 +80,8 @@ static int compare(const void *a,const void *b)
 
 static bool roles(Model *m,const InstInfo **order)
 {
-    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, N };
-    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon"};
+    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, FACT, RULE, N };
+    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon","#Fact","#Rule"};
     Front *f=m->front;
     unsigned type[N];
     for (unsigned i=0;i<N;i++) {
@@ -104,6 +104,7 @@ static bool roles(Model *m,const InstInfo **order)
         if (role==N) return refuse(in->name,"unrecognized instance in this profile");
         if (!structural_only(f,in))
             return refuse(in->name,"put equations on the phenomenon, not on role declarations");
+        if (role==RULE || role==FACT) continue;
         Field *axis=NULL;
         switch (role) {
         case SIZE:
@@ -240,7 +241,7 @@ bool compile_source(Model *m,const char *file,const char *src)
     }
     const InstInfo **order=calloc(m->front->insts.n+1,sizeof *order);
     CHECK(order);
-    bool ok=m->ir && roles(m,order) && project_law(m);
+    bool ok=m->ir && roles(m,order) && project_law(m) && compile_rules(m,order);
     free(order);
     if (ok) return true;
     free_model(m);
@@ -249,6 +250,7 @@ bool compile_source(Model *m,const char *file,const char *src)
 
 void free_model(Model *m)
 {
+    free(m->rules);
     qi_free(m->ir);
     qf_free(m->front);
 }

@@ -1,4 +1,5 @@
 #include "compose.h"
+#include "relate.h"
 
 const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred","composed"};
 
@@ -8,6 +9,7 @@ typedef struct { unsigned base,count; void *data; } Entry;
 struct Engine {
     const Proof *proof;
     Network *net;
+    RelationState *derived;
     unsigned n;
     Policy mode;
     uint8_t *state;
@@ -54,6 +56,7 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
     e->n=m->lanes;
     e->words=(e->n+63)/64;
     e->proof=p;
+    e->derived=new_relations(m);
     e->packed_bytes=(m->lanes*p->code_bits+7)/8;
     e->fields=p->fields;
     if (mode==COMPOSED) {
@@ -84,6 +87,7 @@ void stop_engine(Engine *e)
     discard(e);
     for (unsigned i=0;i<e->length;i++) free(e->log[i].data);
     free(e->log);
+    free(e->derived);
     free(e->view);
     free(e->delta);
     free(e);
@@ -100,7 +104,7 @@ size_t retained(const Engine *e)
 
 size_t allocated(const Engine *e)
 {
-    return sizeof *e+(e->net ? network_overhead():0)+retained(e)+e->demand*sizeof(Row)+e->room*sizeof(Delta);
+    return sizeof *e+(e->derived ? relation_size():0)+(e->net ? network_overhead():0)+retained(e)+e->demand*sizeof(Row)+e->room*sizeof(Delta);
 }
 
 const Row *current_view(const Engine *e,unsigned *count)
@@ -553,6 +557,7 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
     e->frame.demand=e->demand;
     e->frame.history=e->net ? network_history(e->net):e->used;
     e->frame.packed=e->packed;
+    if (e->derived) publish_relations(e->derived,e,&e->frame,in->step);
     *out=e->frame;
     return true;
 }

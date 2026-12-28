@@ -6,3 +6,15 @@
 #Command: #Field
 #Reading: #Field
 #Observe: #Field
+
+// Each selected true field contributes one fact per visible lane.
+#Arc: { source: text, target: text }
+#Join: { left: #Arc, right: #Arc, result: #Arc }
+#Follow: #Join & {
+    right: {source: .left.target}
+    result: {source: .left.source, target: .right.target}
+}
+#Fact: {field: text, row: #Arc}
+#Rule: {body: #Join, timing: text, support: text}
+// A pipe consumes the membership of another declared result.
+#Pipe: #Rule & { from: text }

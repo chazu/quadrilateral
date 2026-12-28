@@ -113,6 +113,10 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes,bool decision
     if (f->policy==COMPOSED)
         printf("  groups continuous=%u incremental=%u deferred=%u\n",
                f->parts[CONTINUOUS],f->parts[INCREMENTAL],f->parts[DEFERRED]);
+    if (!decisions) for (unsigned i=0;i<f->nrelations;i++) {
+        RuleChange d=f->relations[i];
+        printf("rule=%s %c->%c delta=%+" PRId64 "\n",d.name,'a'+d.arc/3,'a'+d.arc%3,d.change);
+    }
     if (decisions) return;
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
