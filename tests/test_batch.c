@@ -60,3 +60,121 @@ void test_batch_publish(void)
     qw_free(w);
     qw_free(ref);
 }
+
+/* The test kernel has a private recurrence and consumes an event-indexed
+ * random stream. Either missing state changes the next public result. */
+struct QkInstance {
+    const QkHost *host;
+    uint64_t state;
+};
+
+static int fault;
+static unsigned executed;
+
+static QkResult open_counter(const QkKernel *k, const QkHost *host, QkCall *call, QkInstance **out)
+{
+    (void)k;
+    (void)call;
+    *out = calloc(1, sizeof **out);
+    if (!*out) return QK_ERROR;
+    (*out)->host = host;
+    return QK_OK;
+}
+
+static void close_counter(QkInstance *inst) { free(inst); }
+
+static QkResult predict_counter(QkInstance *inst, QkCall *call, QkPrediction *out)
+{
+    int64_t next = inst->host->now(call) + 2;
+    *out = (QkPrediction){next, next, next};
+    QInterval drive = inst->host->read(call, 0);
+    return inst->host->assume(call, 0, drive) ? QK_ERROR : QK_OK;
+}
+
+static QkResult step_counter(QkInstance *inst, QkCall *call, int64_t to)
+{
+    executed++;
+    QRCursor draw = inst->host->random(call, "step");
+    inst->state = inst->state * 101 + qr_next(&draw) + to;
+    if (fault == 3) return QK_ERROR;
+    return inst->host->write(call, 1, (int64_t)(inst->state >> 8)) ? QK_ERROR : QK_OK;
+}
+
+static size_t save_counter(QkInstance *i, void *dst, size_t size)
+{
+    if (dst && size == sizeof i->state) {
+        if (fault == 1) return 0;
+        memcpy(dst, &i->state, size);
+    }
+    return sizeof i->state;
+}
+
+static QkResult restore_counter(QkInstance *i, const void *src, size_t size)
+{
+    if (fault == 2 || size != sizeof i->state) return QK_ERROR;
+    memcpy(&i->state, src, size);
+    return QK_OK;
+}
+
+static QWorld *counter(const QkKernel *k)
+{
+    QWorld *w = qw_new(4711, 0);
+    QwKind kind;
+    QwPhen id;
+    CHECK(qw_kind(w, "count", "", 0, false, &kind) == QW_OK);
+    CHECK(qw_phenomenon(w, "counter", &id) == QW_OK);
+    CHECK(qw_cell(w, "counter.input", kind, qi_point(1), NULL) == QW_OK);
+    CHECK(qw_cell(w, "counter.output", kind, qi_point(0), NULL) == QW_OK);
+    CHECK(qw_attach(w, id, k) == QW_OK);
+    return w;
+}
+
+void test_batch_kernel(void)
+{
+    static const QkSlot slots[] = {
+        {"input", QK_IN, "", 0, {Q_NINF, Q_INF}},
+        {"output", QK_STATE, "", 0, {Q_NINF, Q_INF}}
+    };
+    QkKernel k = {
+        .abi_version=QK_ABI_VERSION, .size=sizeof k, .qr_version=QR_VERSION,
+        .flags=QK_EVOLVE | QK_ISOLATED, .name="counter", .slots=slots, .nslots=2,
+        .create=open_counter, .destroy=close_counter, .predict=predict_counter, .advance=step_counter,
+        .save=save_counter, .restore=restore_counter
+    };
+    QWorld *w = counter(&k), *ref = counter(&k);
+    CHECK(qw_run(w, 5) == QW_OK && qw_run(ref, 5) == QW_OK);
+    uint64_t digest = qw_hash(w);
+    unsigned sent = 0;
+    qw_on_boundary(w, count_boundary, &sent);
+    QwCall cmd[] = {
+        {.kind=QW_CALL_RUN, .time=7},
+        {.kind=QW_CALL_INPUT, .time=7, .target="counter.input", .value={2,2}},
+        {.kind=QW_CALL_RUN, .time=11}
+    };
+    for (int mode = 0; mode < 3; mode++) {
+        QkKernel unsupported = k;
+        if (!mode) unsupported.flags &= ~QK_ISOLATED;
+        if (mode == 1) unsupported.save = NULL;
+        if (mode == 2) unsupported.restore = NULL;
+        unsigned n = executed;
+        CHECK(qw_batch(&w, counter(&unsupported), cmd, 3, NULL) == QW_EKERNEL);
+        CHECK(n == executed && !sent && qw_hash(w) == digest);
+    }
+    for (fault = 1; fault <= 3; fault++) {
+        size_t failed;
+        CHECK(qw_batch(&w, counter(&k), cmd, 3, &failed) == QW_EKERNEL);
+        CHECK(failed == (fault == 3 ? 0 : 3));
+        CHECK(!sent && qw_now(w) == 5 && qw_hash(w) == digest);
+    }
+    fault = 0;
+    CHECK(qw_batch(&w, counter(&k), cmd, 3, NULL) == QW_OK);
+    CHECK(sent == 1 && qw_replay(ref, cmd, 3) == QW_OK);
+    for (int t = 11; t < 41; t += 3) {
+        CHECK(qw_hash(w) == qw_hash(ref));
+        CHECK(qw_predicts(w, 0) == qw_predicts(ref, 0));
+        CHECK(qw_get(w, "counter.output").lo == qw_get(ref, "counter.output").lo);
+        CHECK(qw_run(w, t) == QW_OK && qw_run(ref, t) == QW_OK);
+    }
+    qw_free(w);
+    qw_free(ref);
+}

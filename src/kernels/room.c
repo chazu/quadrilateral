@@ -145,7 +145,7 @@ static QkResult d_advance(QkInstance *inst, QkCall *call, int64_t to)
 QkKernel *qk_diffusion_new(unsigned n)
 {
     if (n < 1 || n > 100000) return NULL;
-    Gen *g = gen_new("native.diffusion", n, 3 * n + 2, n - 1, QK_EVOLVE | QK_STATELESS | QK_PORTABLE);
+    Gen *g = gen_new("native.diffusion", n, 3 * n + 2, n - 1, QK_EVOLVE | QK_STATELESS | QK_PORTABLE | QK_ISOLATED);
     if (!g) return NULL;
     uint32_t nm = 0;
     for (unsigned i = 0; i < n; i++) {
@@ -205,7 +205,7 @@ static QkResult r_map(QkInstance *inst, QkCall *call)
 QkKernel *qk_refine_new(unsigned n)
 {
     if (n < 1 || n > 100000) return NULL;
-    Gen *g = gen_new("native.room.refine", n, 2 * n + 2, n, QK_MAP | QK_STATELESS | QK_PORTABLE);
+    Gen *g = gen_new("native.room.refine", n, 2 * n + 2, n, QK_MAP | QK_STATELESS | QK_PORTABLE | QK_ISOLATED);
     if (!g) return NULL;
     uint32_t nm = 0;
     set_slot(g, R_FROM, "from.energy", QK_STOCK, "J", S_E, ANY);
@@ -235,7 +235,7 @@ static QkResult a_map(QkInstance *inst, QkCall *call)
 QkKernel *qk_abstract_new(unsigned n)
 {
     if (n < 1 || n > 100000) return NULL;
-    Gen *g = gen_new("native.room.abstract", n, n + 1, n, QK_MAP | QK_STATELESS | QK_PORTABLE);
+    Gen *g = gen_new("native.room.abstract", n, n + 1, n, QK_MAP | QK_STATELESS | QK_PORTABLE | QK_ISOLATED);
     if (!g) return NULL;
     uint32_t nm = 0;
     for (unsigned i = 0; i < n; i++) {

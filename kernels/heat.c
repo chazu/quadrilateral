@@ -50,7 +50,7 @@ static const QkKernel heat = {
     .size = sizeof(QkKernel),
     .qr_version = QR_VERSION,
     .name = "heat",
-    .flags = QK_RATES | QK_STATELESS | QK_PORTABLE,
+    .flags = QK_RATES | QK_STATELESS | QK_PORTABLE | QK_ISOLATED,
     .ops = operations,
     .nops = sizeof operations / sizeof operations[0],
 };

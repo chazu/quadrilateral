@@ -28,3 +28,9 @@ Existing world calls publish at boundaries. A failed settlement can leave an upd
 The host checks the layout and seed before restoring into the private world. It executes the supplied `QwCall` records in order. A command other than a run must name the current valid time. An error discards the private world. The current world keeps its time, bases, logs and callback count. The return status and failed index identify the failure.
 
 On success the host joins both histories and replaces the world pointer. It calls the existing boundary observer once for the complete nonempty batch. Reacquire pointers into the world. The caller owns the new world. The host consumes the private world even on failure. The API assumes one writer and no concurrent readers. It provides in-process isolation and cannot undo external effects.
+
+### Native effects
+
+A kernel opts into batches with `QK_ISOLATED`. This contract covers creation, prediction, evaluation, save, restore and destruction. These callbacks must have no effects outside private world state. The host cannot verify arbitrary C side effects. A stateful kernel must provide a read-only save and a matching restore. Its snapshot includes every private value that can affect later decisions. A failed save or restore aborts the batch.
+
+Map kernels and table operations must also be stateless. Unregistered network callbacks and the group stepper are ineligible. The supplied room, conduction, rate and heat operations declare their applicable contracts. Only the public boundary observer may deliver an external notification after publication. Durable delivery and process failures require a separate protocol.

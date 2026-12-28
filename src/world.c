@@ -3307,13 +3307,21 @@ QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
                                 p->name, a->k->name);
                 }
                 need = a->k->save(a->inst, NULL, 0);
+                if (!need && (a->k->flags & QK_ISOLATED)) {
+                    free(o.p);
+                    return fail(w, QW_EKERNEL, "%s: empty kernel snapshot", p->name);
+                }
             }
             put(&o, need);
             if (need) {
                 void *buf = malloc(need);
                 if (!buf) o.oom = true;
                 else {
-                    a->k->save(a->inst, buf, need);
+                    if (a->k->save(a->inst, buf, need) != need) {
+                        free(buf);
+                        free(o.p);
+                        return fail(w, QW_EKERNEL, "%s: kernel snapshot changed size", p->name);
+                    }
                     put_bytes(&o, buf, need);
                     free(buf);
                 }
@@ -3614,13 +3622,27 @@ uint64_t qw_hash(const QWorld *w)
 
 /* A batch uses private storage. A successful destructive transfer of the
  * two history prefixes is the last operation before publication. */
+static bool isolated_kernel(const QkKernel *k, bool temporary)
+{
+    if (!k) return true;
+    if (!(k->flags & QK_ISOLATED)) return false;
+    if (k->flags & QK_STATELESS) return true;
+    return !temporary && k->create && k->save && k->restore;
+}
+
 static bool isolatable(const QWorld *w)
 {
-    if (w->nopctx || w->nnctx || w->stepper) return false;
+    if (w->stepper) return false;
+    for (size_t i = 0; i < w->nopctx; i++)
+        if (!isolated_kernel(w->opctx[i]->k, true)) return false;
     for (size_t i = 0; i < w->nphens; i++) {
         const Phen *p = &w->phens[i];
-        if (p->base.k || p->start_map || p->end_map || p->ntrans) return false;
-        for (size_t j = 0; j < p->nmodels; j++) if (p->models[j].att.k) return false;
+        if (!isolated_kernel(p->base.k, false) || !isolated_kernel(p->start_map, true) ||
+            !isolated_kernel(p->end_map, true)) return false;
+        for (size_t j = 0; j < p->nmodels; j++)
+            if (!isolated_kernel(p->models[j].att.k, false)) return false;
+        for (size_t j = 0; j < p->ntrans; j++)
+            if (!isolated_kernel(p->trans[j].map, true)) return false;
     }
     return true;
 }
@@ -3631,7 +3653,8 @@ QwStatus qw_stage_world(QWorld *w, QWorld *b)
         !isolatable(w) || !isolatable(b))
         return fail(w, QW_EKERNEL, "the batch requires an isolated, snapshot-capable world");
     if (w->seed != b->seed || w->tick != b->tick || structure_hash(w) != structure_hash(b) ||
-        !qn_same_layout(w->net, b->net, 0))
+        w->nnctx != b->nnctx || w->nopctx != b->nopctx ||
+        !qn_same_layout(w->net, b->net, w->nopctx + w->nnctx))
         return fail(w, QW_ESNAPSHOT, "the batch requires the same world, seed and laws");
     for (size_t i = 0; i < w->ncells; i++) {
         const CellInfo *p = &w->cells[i], *q = &b->cells[i];

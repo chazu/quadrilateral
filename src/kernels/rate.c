@@ -1329,7 +1329,7 @@ QkKernel *qk_rate_new_gains(const QkSlot *slots, uint32_t nslots, const QkRateTr
         .size = sizeof(QkKernel),
         .qr_version = QR_VERSION,
         .name = "native.rate",
-        .flags = QK_EVOLVE | QK_PORTABLE,
+        .flags = QK_EVOLVE | QK_PORTABLE | QK_ISOLATED,
         .slots = g->slots,
         .nslots = nslots,
         .transfers = g->transfers,

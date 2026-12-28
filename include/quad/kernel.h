@@ -60,6 +60,9 @@ enum {
     QK_RATES     = 8,    /* model exchange: the kernel has operations that report rates (ADR 0029) */
     QK_STATELESS = 16,
     QK_PORTABLE  = 32,
+    /* All callbacks, including save, restore and destroy, have no external
+     * effects. Save is read-only and captures all decision-relevant state. */
+    QK_ISOLATED  = 64,
 };
 
 typedef enum { QK_OK = 0, QK_INAPPLICABLE, QK_ERROR } QkResult;
