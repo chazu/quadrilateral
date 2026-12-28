@@ -127,15 +127,25 @@ static void pressure(void)
     for (unsigned i=0;i<5;i++) CHECK(apply(e,ref,step).policy==DEFERRED);
     Frame f=apply(e,ref,(Request){.step=true,.patch=patch,.count=200});
     CHECK(f.policy==CONTINUOUS && f.restored==m.lanes && !strcmp(f.reason,"log-budget"));
-    for (unsigned i=1;i<=3;i++) {
+    for (unsigned i=1;i<=6;i++) {
         step.base=i%2;
         f=apply(e,ref,step);
-        CHECK((f.policy==DEFERRED)==(i==3));
+        if (i<p.recovery) CHECK(f.policy!=DEFERRED);
     }
+    CHECK(f.policy==DEFERRED);
     f=apply(e,ref,(Request){.all=true});
     CHECK(f.restored==m.lanes && f.policy==CONTINUOUS);
     f=apply(e,ref,step);
     CHECK(!f.restored);
+    /* Temporary sparse demand cannot repay one full recovery. */
+    for (unsigned i=0;i<40;i++) {
+        apply(e,ref,(Request){.patch=patch,.count=1});
+        f=apply(e,ref,(Request){.step=true,.base=1});
+        CHECK(f.policy!=DEFERRED);
+        f=apply(e,ref,(Request){.all=true});
+        CHECK(!f.restored);
+        apply(e,ref,(Request){.step=true});
+    }
     stop_reference(ref);
     stop_engine(e);
     free_model(&m);

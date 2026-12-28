@@ -10,6 +10,7 @@ struct Engine {
     uint8_t *state;
     uint64_t *again;
     unsigned words, active, previous;
+    uint64_t credit;
     Entry *log;
     unsigned length, used, head;
     bool headers_fit;
@@ -220,42 +221,57 @@ static Row *find_row(Engine *e,unsigned lane)
     return low<e->demand && e->view[low].lane==lane ? &e->view[low]:NULL;
 }
 
-/* Prefer maintaining a small changing frontier over discarding it.
- * Estimate replay from current demand and the retained frame sizes.
- * These are work estimates, not a promise about elapsed time. */
+/* Price sparse work using the candidate frontier and the exception
+ * counts in the next replay window. These estimates are not timings. */
 static Policy select_step(Engine *e,const Request *in,bool store,const char **reason)
 {
     const Proof *p=e->proof;
     if (e->mode!=AUTO) { *reason="forced"; return e->mode; }
+    if (!p->recovery) { *reason="constant"; return DEFERRED; }
     bool local=e->state && e->previous==p->symbol[in->base];
     uint64_t dirty=local ? e->active+in->count:e->n;
     uint64_t incremental=e->words+4*dirty;
-    bool complete=e->used+1>=e->length || e->used==e->frame.tick;
-    if (!p->blocked && store && complete) {
-        if (!p->recovery) { *reason="constant"; return DEFERRED; }
-        uint64_t lookups=e->used;
-        for (unsigned i=0;i<e->used;i++) {
-            if (e->used==e->length && i==e->head) continue;
-            for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
+    Policy live=incremental<e->n ? INCREMENTAL:CONTINUOUS;
+    *reason=live==INCREMENTAL ? "small-frontier":"bulk";
+    if (!store || p->blocked) {
+        e->credit=0;
+        if (!store) *reason="log-budget";
+        return live;
+    }
+    uint64_t lookups=e->length;
+    for (unsigned i=0;i<e->used;i++) {
+        if (e->used==e->length && i==e->head) continue;
+        for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
+    }
+    for (unsigned k=in->count;k;k>>=1) lookups++;
+    uint64_t sparse=(lookups+1)*e->demand;
+    if (p->conditional) {
+        uint64_t groups=1+e->patches+in->count;
+        sparse+=groups*(1+lookups)*p->classes;
+    }
+    uint64_t work=live==INCREMENTAL ? incremental:e->n;
+    if (sparse>=work) {
+        e->credit=0;
+        if (!e->state) *reason="recover-all";
+        return live;
+    }
+    /* One cheap step cannot justify repeated reconstruction. Accumulate
+     * potential savings while demand stays sparse. Never use this
+     * estimate to bypass the separate completeness test. */
+    if (e->state) {
+        e->credit+=work-sparse;
+        if (e->used+1<e->length && e->used!=e->frame.tick) {
+            *reason="refill";
+            return live;
         }
-        if (e->used<e->length) lookups++;
-        if (e->length) for (unsigned k=in->count;k;k>>=1) lookups++;
-        uint64_t sparse=(lookups+1)*e->demand;
-        if (p->conditional) {
-            uint64_t groups=1+e->patches+in->count;
-            sparse+=groups*(1+lookups)*p->classes;
-        }
-        if (sparse<e->n && sparse<incremental) {
-            *reason="sparse-demand";
-            return DEFERRED;
+        if (e->credit<(uint64_t)e->length*e->n) {
+            *reason="rebuild-cost";
+            return live;
         }
     }
-    if (incremental<e->n) {
-        *reason="small-frontier";
-        return INCREMENTAL;
-    }
-    *reason=!store ? "log-budget":!complete ? "refill":e->state ? "bulk":"recover-all";
-    return CONTINUOUS;
+    e->credit=0;
+    *reason="sparse-demand";
+    return DEFERRED;
 }
 
 /* The membership request changes no simulated state. Keep previous
@@ -263,6 +279,7 @@ static Policy select_step(Engine *e,const Request *in,bool store,const char **re
 static void watch(Engine *e,const Request *in)
 {
     unsigned count=in->all ? e->n:in->count;
+    if (2*count>=e->n) e->credit=0;
     if (e->mode==AUTO && !e->state && e->length && 2*count>=e->n) {
         recover_all(e);
         e->frame.reason="widen";
@@ -330,15 +347,16 @@ static void advance(Engine *e,const Request *in,bool sparse)
 
 static void step(Engine *e,const Request *in)
 {
-    bool store=fits_log(e,in);
-    if (!store) {
+    bool broad=e->mode==AUTO && e->state && e->length && (e->length+1)*e->demand>=e->n;
+    bool store=broad || fits_log(e,in);
+    if (!store || broad) {
         if (!e->state) recover_all(e);
-        forget_log(e);
+        if (e->used) forget_log(e);
     }
     Policy mode=select_step(e,in,store,&e->frame.reason);
     e->frame.policy=mode;
     e->frame.tick++;
-    if (store) remember(e,in);
+    if (store && !broad) remember(e,in);
     if (mode==DEFERRED) discard(e);
     else if (e->state) {
         advance(e,in,mode==INCREMENTAL);
