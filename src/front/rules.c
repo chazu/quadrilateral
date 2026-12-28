@@ -104,6 +104,28 @@ static bool ground(Front *f, QIr *ir, const QfNode *body, QiRule *rule)
     return true;
 }
 
+static uint32_t key(QiMatch m, unsigned axis)
+{
+    return axis==0 ? m.left : axis==1 ? m.right : m.result;
+}
+
+static QiMatchIndex build_index(QIr *ir, const QiRule *rule, unsigned axis)
+{
+    QiMatchIndex index={0};
+    uint32_t n=ir->relations->keys;
+    index.begin=qf_alloc(ir->mem,(n+1)*sizeof *index.begin);
+    if (rule->length) index.terms=qf_alloc_raw(ir->mem,rule->length*sizeof *index.terms);
+    for (unsigned j=0; j<rule->length; j++) index.begin[key(rule->terms[j],axis)+1]++;
+    for (unsigned j=0; j<n; j++) index.begin[j+1]+=index.begin[j];
+    uint32_t *cursor=qf_xcalloc(n,sizeof *cursor);
+    for (unsigned j=0; j<rule->length; j++) {
+        unsigned k=key(rule->terms[j],axis);
+        index.terms[index.begin[k]+cursor[k]++]=j;
+    }
+    free(cursor);
+    return index;
+}
+
 bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
 {
     uint32_t n=0;
@@ -121,18 +143,24 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
         const char *timing=qi_string(f,ir,in->node,"timing"), *support=qi_string(f,ir,in->node,"support");
         const QfNode *body=qi_field(f,in->node,"body");
         bool admit;
-        if (!body || !timing || !support || strcmp(timing,"once") || (strcmp(support,"presence") && strcmp(support,"count")) ||
+        bool immediate=timing && !strcmp(timing,"once");
+        bool closure=timing && !strcmp(timing,"closure");
+        bool counted=support && !strcmp(support,"count");
+        if (!body || !support || (!immediate && !closure) || (strcmp(support,"presence") && !(immediate && counted)) ||
             !strcmp(in->name,"facts") || !guards(f,in,&admit)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: unsupported relation timing, support, name or guard",in->name);
             return false;
         }
         QiRule *rule=&s->rules[s->tables++ - 1];
         rule->name=qi_keep_string(ir,in->name);
-        rule->mode=!strcmp(support,"count") ? QREL_COUNT : QREL_PRESENT;
+        rule->mode=closure ? QREL_CLOSURE : counted ? QREL_COUNT : QREL_PRESENT;
         if (admit && !ground(f,ir,body,rule)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: join exceeds the finite match budget",in->name);
             return false;
         }
+        rule->left=build_index(ir,rule,0);
+        rule->right=build_index(ir,rule,1);
+        rule->result=build_index(ir,rule,2);
     }
     return true;
 }

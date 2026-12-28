@@ -154,7 +154,11 @@ static QwStatus evaluate(const QrelStore *s, int64_t *fresh, bool reset, bool ad
     (void)advance;
     const int64_t *old=reset ? NULL : s->counts;
     for (uint32_t t=1; t<s->schema->tables; t++) {
-        QwStatus st=join(s->schema,s->schema->rules+t-1,old,fresh,t,out);
+        const QiRule *rule=s->schema->rules+t-1;
+        unsigned n=s->schema->keys;
+        QwStatus st=rule->mode==QREL_CLOSURE ?
+            qrel_closure(rule,n,old,old ? old+n*t : NULL,fresh,fresh+n*t,out) :
+            join(s->schema,rule,old,fresh,t,out);
         if (st) return st;
     }
     return changes(s->schema,fresh,old,out);

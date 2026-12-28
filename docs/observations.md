@@ -197,3 +197,9 @@ The compiler unifies ground triples against the declared pattern. It evaluates i
 An immediate join declares `timing:"once"` and `support:"count"` or `support:"presence"`. With two witnesses a counted result has value two and a distinct result has value one. Only the final removal retracts membership. Simultaneous changes to both operands include their cross term. Counts use nonnegative signed 64-bit integers. A negative result or overflow rejects the complete request.
 
 A C caller can use `qrel_new` and `qrel_revise` to supply base edits directly. The same declaration runs on a scalar subscription or a joint monitor. A lane contributes only if every selected tuple makes the fact true. Read the result with `qp_support` or consume the signed rows from the frame. See [the population example](../tests/data/observe/counts.quad).
+
+### Positive closure
+
+A rule with `timing:"closure"` starts with its input and repeatedly joins its current results with that input. It exposes membership. Counting unrestricted recursive proofs could diverge. Deletions mark affected proofs, discard circular support and insert rows that still have a finite proof. Only the final membership changes become public. The frame reports compatibility probes, invalidated rows and rederived rows.
+
+The exhaustive test compares every ordered pair of three-node graphs with an independent transitive closure. It also checks the signed changes. Deleting an edge into a self-loop leaves an unrelated loop untouched.

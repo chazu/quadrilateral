@@ -120,3 +120,6 @@ printf 'watch all\nstep 0 0=3 130=1\nstep 0 0=3\nstep 0\n' | \
     "$quad" run "$dir/counts.quad" --trace - --verify >"$d/counts"
 grep -q '^relation=paths source=a target=c delta=+17161' "$d/counts"
 test "$(grep -c '^relation=pairs source=a target=c ' "$d/counts")" = 2
+sed 's/timing:"closure",support:"presence"/timing:"closure",support:"count"/' "$dir/counts.quad" >"$d/count-cycle"
+if "$quad" check "$d/count-cycle" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'unsupported relation' "$d/log"

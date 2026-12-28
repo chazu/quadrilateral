@@ -12,11 +12,13 @@ typedef struct {
 } QiFact;
 typedef struct { uint32_t left, right, result; } QiMatch;
 typedef enum { QREL_COUNT, QREL_PRESENT, QREL_CLOSURE, QREL_NEXT } QiRuleMode;
+typedef struct { uint32_t *begin, *terms; } QiMatchIndex;
 typedef struct {
     const char *name;
     QiRuleMode mode;
     uint32_t input, length;
     QiMatch *terms;
+    QiMatchIndex left, right, result;
 } QiRule;
 
 typedef struct QiRelations {
@@ -34,7 +36,7 @@ typedef struct {
 typedef struct {
     uint32_t count;
     const QrelChange *changes;
-    uint64_t probes;
+    uint64_t probes, invalidated, rederived;
 } QrelFrame;
 
 uint32_t qrel_key(const QiRelations *schema, const char *source, const char *target);

@@ -15,4 +15,6 @@ QwStatus qrel_sample(const QrelStore *s, const QoValue *old, const QoFrame *fram
                      bool advance, QrelFrame *result);
 QwStatus qrel_snapshot(const QrelStore *s, QrelFrame *out);
 void qrel_dispose(QrelFrame *out);
+QwStatus qrel_closure(const QiRule *r, unsigned n, const int64_t *before, const int64_t *old,
+                      const int64_t *base, int64_t *result, QrelFrame *stats);
 #endif

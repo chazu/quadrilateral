@@ -129,3 +129,66 @@ void test_relations_signed(void)
     qp_close(m); qp_release(reader);
     qi_free(ir);
 }
+
+static unsigned reach3(unsigned edges)
+{
+    for (unsigned k=0; k<3; k++)
+        for (unsigned i=0; i<3; i++)
+            for (unsigned j=0; j<3; j++)
+                if ((edges&(1u<<(3*i+k))) && (edges&(1u<<(3*k+j)))) edges|=1u<<(3*i+j);
+    return edges;
+}
+
+static bool replace3(QrelStore *store, unsigned old, unsigned next, unsigned table, unsigned truth,
+                     const QrelFrame **frame)
+{
+    QrelChange edits[9];
+    unsigned n=0;
+    for (unsigned i=0; i<9; i++) {
+        int64_t a=(old>>i)&1, b=(next>>i)&1;
+        if (a!=b) edits[n++]=(QrelChange){0,i,b-a};
+    }
+    if (qrel_revise(store,edits,n,false,frame)!=QW_OK) return false;
+    for (unsigned i=0; i<9; i++)
+        if (qrel_support(store,table,i)!=((truth>>i)&1)) return false;
+    return true;
+}
+
+void test_relations_closure(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/counts.quad");
+    if (!ir) return;
+    const QiRelations *s=ir->relations;
+    unsigned table=qrel_find(s,"reach");
+    CHECK(table!=QI_NONE);
+    QrelStore *store=qrel_new(s);
+    const QrelFrame *f;
+    unsigned truth[512];
+    for (unsigned n=0; n<512; n++) truth[n]=reach3(n);
+    unsigned last=0, tested=0;
+    for (unsigned old=0; old<512; old++) for (unsigned next=0; next<512; next++) {
+        CHECK(replace3(store,last,old,table,truth[old],&f));
+        CHECK(replace3(store,old,next,table,truth[next],&f));
+        unsigned result=truth[old];
+        for (unsigned i=0; i<f->count; i++) if (f->changes[i].table==table) {
+            unsigned bit=1u<<f->changes[i].key;
+            if (f->changes[i].delta==1) result|=bit;
+            else if (f->changes[i].delta==-1) result&=~bit;
+            else CHECK(false);
+        }
+        CHECK(result==truth[next]);
+        last=next;
+        tested++;
+    }
+    CHECK(tested==262144);
+    /* b and c have unrelated loops. Removing a->b must leave both
+     * loops alone and cannot let b->b justify its own incoming edge. */
+    unsigned loops=(1u<<4)|(1u<<8);
+    CHECK(replace3(store,last,loops|2,table,loops|2,&f));
+    CHECK(replace3(store,loops|2,loops,table,loops,&f));
+    CHECK(f->invalidated==1 && f->rederived==0 && f->probes);
+    CHECK(replace3(store,loops,loops,table,loops,&f));
+    CHECK(f->invalidated==0 && f->rederived==0 && !f->count);
+    qrel_free(store);
+    qi_free(ir);
+}
