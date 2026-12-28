@@ -16,7 +16,7 @@ struct Engine {
     bool headers_fit;
     size_t patches;
     Row *view;
-    unsigned demand;
+    unsigned demand, fields;
     Delta *delta;
     unsigned room;
     Frame frame;
@@ -50,6 +50,7 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
     e->n=m->lanes;
     e->words=(e->n+63)/64;
     e->proof=p;
+    e->fields=p->fields;
     e->mode=mode;
     e->headers_fit=mode!=AUTO || p->blocked ||
         p->recovery*sizeof(Entry)<=e->n+e->words*sizeof *e->again;
@@ -128,17 +129,19 @@ static unsigned lookup(const Entry *slot,unsigned lane)
 /* A short log still begins at the real prior. Otherwise at least one
  * reachable class accepts the retained suffix. All successful starts
  * end in the same class. A failed candidate is not a failed history. */
-static uint8_t recover(const Engine *e,unsigned lane,uint64_t *work)
+static uint8_t recover(const Engine *e,unsigned lane,unsigned depth,uint64_t *work)
 {
     const Proof *p=e->proof;
     CHECK(!p->blocked && e->length==p->recovery);
     CHECK(e->used==e->length || e->used==e->frame.tick);
-    unsigned candidates=p->conditional && e->frame.tick>e->used ? p->count:1;
+    CHECK(depth<=e->length);
+    unsigned n=depth<e->used ? depth:e->used;
+    unsigned candidates=p->conditional && e->frame.tick>n ? p->count:1;
     for (unsigned start=1;start<=candidates;start++) {
         if (p->rep[start]!=start) continue;
         uint8_t state=start;
-        unsigned i=e->used==e->length ? e->head:0;
-        for (unsigned j=0;j<e->used && state;j++) {
+        unsigned i=e->head>=n ? e->head-n:e->head+e->length-n;
+        for (unsigned j=0;j<n && state;j++) {
             unsigned a=lookup(&e->log[i],lane);
             state=p->next[state][a];
             (*work)++;
@@ -150,17 +153,17 @@ static uint8_t recover(const Engine *e,unsigned lane,uint64_t *work)
     return 0;
 }
 
-static uint8_t replay(Engine *e,unsigned lane)
+static uint8_t replay(Engine *e,unsigned lane,unsigned depth)
 {
     e->frame.restored++;
-    return recover(e,lane,&e->frame.transitions);
+    return recover(e,lane,depth,&e->frame.transitions);
 }
 
 static void recover_all(Engine *e)
 {
     CHECK(!e->state && (e->used==e->length || e->used==e->frame.tick));
     allocate_live(e);
-    for (unsigned i=0;i<e->n;i++) e->state[i]=replay(e,i);
+    for (unsigned i=0;i<e->n;i++) e->state[i]=replay(e,i,e->length);
     e->frame.policy=CONTINUOUS;
 }
 
@@ -187,19 +190,22 @@ static void forget_log(Engine *e)
 
 static uint64_t result(Engine *e,unsigned lane)
 {
-    return e->proof->result[e->state ? e->state[lane]:replay(e,lane)];
+    const Proof *p=e->proof;
+    unsigned i=e->state ? e->state[lane]:replay(e,lane,p->window[e->fields]);
+    return e->fields==p->fields ? p->result[i]:project_tuples(p->result[i],e->fields);
 }
 
 static void emit(Engine *e,unsigned lane,uint64_t old,uint64_t fresh)
 {
-    if (old==fresh) return;
+    bool replace=e->frame.previous_fields!=e->fields;
+    if (!replace && old==fresh) return;
     unsigned i=e->frame.count++;
     if (i==e->room) {
         e->room=e->room ? 2*e->room:16;
         e->delta=realloc(e->delta,e->room*sizeof *e->delta);
         CHECK(e->delta);
     }
-    e->delta[i]=(Delta){lane,old&~fresh,fresh&~old};
+    e->delta[i]=(Delta){lane,replace ? old:old&~fresh,replace ? fresh:fresh&~old};
 }
 
 static void refresh(Engine *e,Row *row)
@@ -238,16 +244,17 @@ static Policy select_step(Engine *e,const Request *in,bool store,const char **re
         if (!store) *reason="log-budget";
         return live;
     }
-    uint64_t lookups=e->length;
-    for (unsigned i=0;i<e->used;i++) {
-        if (e->used==e->length && i==e->head) continue;
+    unsigned depth=p->window[e->fields];
+    uint64_t lookups=depth;
+    for (unsigned j=1;j<depth && j<=e->used;j++) {
+        unsigned i=e->head>=j ? e->head-j:e->head+e->length-j;
         for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
     }
-    for (unsigned k=in->count;k;k>>=1) lookups++;
-    uint64_t sparse=(lookups+1)*e->demand;
+    if (depth) for (unsigned k=in->count;k;k>>=1) lookups++;
+    uint64_t sparse=depth ? (lookups+1)*e->demand:0;
     if (p->conditional) {
         uint64_t groups=1+e->patches+in->count;
-        sparse+=groups*(1+lookups)*p->classes;
+        sparse+=groups*(1+e->length)*p->classes;
     }
     uint64_t work=live==INCREMENTAL ? incremental:e->n;
     if (sparse>=work) {
@@ -345,9 +352,20 @@ static void advance(Engine *e,const Request *in,bool sparse)
     if (!sparse) for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
 }
 
+static void fields(Engine *e,unsigned selected)
+{
+    e->frame.reason="fields";
+    if (selected==e->fields) return;
+    e->fields=selected;
+    e->frame.fields=selected;
+    e->credit=0;
+    for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
+}
+
 static void step(Engine *e,const Request *in)
 {
-    bool broad=e->mode==AUTO && e->state && e->length && (e->length+1)*e->demand>=e->n;
+    unsigned depth=e->proof->window[e->fields];
+    bool broad=e->mode==AUTO && e->state && e->length && depth && (depth+1)*e->demand>=e->n;
     bool store=broad || fits_log(e,in);
     if (!store || broad) {
         if (!e->state) recover_all(e);
@@ -365,7 +383,7 @@ static void step(Engine *e,const Request *in)
         /* The log includes this step. Do not advance those values twice. */
         recover_all(e);
     }
-    if (!e->proof->recovery) return;
+    if (!depth) return;
     for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
 }
 
@@ -393,7 +411,7 @@ static bool validate_readings(const Engine *e,const Request *in,Frame *f,char *w
         }
         unsigned a=in->base;
         if (j<in->count && in->patch[j].lane==i) a=in->patch[j++].symbol;
-        unsigned old=e->state ? e->state[i]:recover(e,i,&f->guard_work);
+        unsigned old=e->state ? e->state[i]:recover(e,i,e->length,&f->guard_work);
         f->validations++;
         if (!e->proof->next[old][a]) {
             snprintf(why,length,"reading contradicts history for lane %u",i);
@@ -407,6 +425,10 @@ static bool validate_readings(const Engine *e,const Request *in,Frame *f,char *w
 static bool validate(const Engine *e,const Request *in,Frame *f,char *why,size_t length)
 {
     const Proof *p=e->proof;
+    if (in->fields && (in->step || in->all || in->count || in->fields>p->fields)) {
+        snprintf(why,length,"invalid field selection");
+        return false;
+    }
     if (in->base>=p->letters || (in->all && (in->step || in->count)) ||
         in->count>e->n || (in->count && !in->patch)) {
         snprintf(why,length,"invalid default or selection");
@@ -437,6 +459,7 @@ static bool validate(const Engine *e,const Request *in,Frame *f,char *why,size_t
 bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
 {
     Frame f={.revision=e->frame.revision+1,.tick=e->frame.tick,
+             .previous_fields=e->fields,.fields=e->fields,
              .policy=e->frame.policy,.reason="demand"};
     if (!validate(e,in,&f,why,length)) return false;
     e->frame=f;
@@ -459,7 +482,8 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
         }
         step(e,&effective);
         free(small);
-    } else watch(e,in);
+    } else if (in->fields) fields(e,in->fields);
+    else watch(e,in);
     e->frame.changes=e->delta;
     *out=e->frame;
     return true;

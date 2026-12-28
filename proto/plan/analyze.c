@@ -116,7 +116,18 @@ static unsigned successor(const Proof *p,unsigned pair,unsigned a)
     return x<y ? x*BELIEFS+y:y*BELIEFS+x;
 }
 
-static unsigned depth(const Proof *p)
+/* At removal round h this pair survives some h-1 input suffix and
+ * none of length h. A query needs to distinguish it only when the
+ * two projected answers differ. Unremoved pairs survive forever. */
+static void distinguish(Proof *p,unsigned pair,unsigned h)
+{
+    uint64_t a=p->result[pair/BELIEFS], b=p->result[pair%BELIEFS];
+    if (a==b) return;
+    for (unsigned f=1;f<=p->fields;f++) if (p->window[f]<h)
+        if (project_tuples(a,f)!=project_tuples(b,f)) p->window[f]=h;
+}
+
+static unsigned depth(Proof *p)
 {
     if (p->classes==1) return 0;
     unsigned size=(p->count+1)*BELIEFS;
@@ -133,6 +144,7 @@ static unsigned depth(const Proof *p)
         unsigned stop=tail;
         while (head<stop) {
             unsigned pair=queue[head++];
+            distinguish(p,pair,h+1);
             for (unsigned a=0;a<p->letters;a++) {
                 unsigned y=successor(p,pair,a);
                 if (y && !--degree[y]) queue[tail++]=y;
@@ -140,14 +152,17 @@ static unsigned depth(const Proof *p)
         }
         h++;
     }
+    bool infinite=tail!=p->classes*(p->classes-1)/2;
+    if (infinite) for (unsigned i=1;i<size;i++)
+        if (degree[i]) distinguish(p,i,UNBOUNDED);
     free(queue);
     free(degree);
-    return tail==p->classes*(p->classes-1)/2 ? h:UNBOUNDED;
+    return infinite ? UNBOUNDED:h;
 }
 
 bool analyze(const Model *m,Proof *p)
 {
-    *p=(Proof){0};
+    *p=(Proof){.fields=(1u<<m->outputs)-1};
     if (!reachable(m,p)) return false;
     minimize(p);
     p->recovery=depth(p);
@@ -227,5 +242,13 @@ void explain(const Model *m,const Proof *p,FILE *out)
     fprintf(out,"\nreachable_sets=%u predictive_classes=%u",p->count,p->classes);
     bound(out,"replay",p->recovery);
     fprintf(out," deferred=%s\n",p->blocked ? p->blocked:"eligible");
+    for (unsigned i=0;i<m->outputs;i++) {
+        fprintf(out,"field %s",m->observe[i].name);
+        bound(out,"replay",p->window[1u<<i]);
+        fputc('\n',out);
+    }
+    fputs("joint",out);
+    bound(out,"replay",p->window[p->fields]);
+    fputc('\n',out);
     fprintf(out,"validation=%s\n",p->conditional ? "check before eviction":"independent of prefix");
 }

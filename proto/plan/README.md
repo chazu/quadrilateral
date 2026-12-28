@@ -45,6 +45,14 @@ For replay, build a graph of distinct predictive class pairs. Follow the same va
 
 A finite replay bound concerns exact sets, even when no actual hidden state is identifiable. Conversely, a reading can distinguish states but still require validation against an earlier prefix. The planner detects this condition by comparing input validity across all reachable classes.
 
+### Narrowing and widening the request
+
+The planner derives the minimum suffix for each nonempty subset of the declared fields. In the pair graph a node removed in round h has an incoming path of length h−1 and none of length h. A remaining node has arbitrarily long incoming paths. For a particular query take the maximum removal round among pairs with different projected answers. Use zero if none differ and infinity if a distinguishing pair survives.
+
+The deferred reader can answer from that shorter suffix. It keeps the longer class history for later input validation and arbitrary widening. In [the shift example](examples/refine.trace) `latest` needs one step and `oldest` needs three. In [the branching example](examples/narrow.trace) neither marginal requires history. Each always returns both possibilities. Their joint answer needs the most recent command because the command determines whether the two bits agree.
+
+Changing the field set can therefore cost work without advancing the clock. A smaller view does not license deleting history needed for a later, wider request. A second check propagates pairs of unminimized beliefs to verify each field subset on the example programs.
+
 ### Validity across eviction
 
 Validate the next frame before evicting the oldest one. Check against the live class when available. Otherwise reconstruct the previous class first. Before the log fills, replay starts at the declared prior. Once older entries expire, try reachable classes until one accepts the suffix. Such a class exists because the accepted prefix was valid. All successful starts give the same class by the suffix proof. A new reading must be valid there. This induction permits online validation without checking all expired entries again.
@@ -58,6 +66,7 @@ The [checked example](examples/checked.trace) shows why the declared initial sta
 ```sh
 p=proto/plan/examples
 build/quad-plan run "$p/shift.quad" "$p/switch.trace" --verify --quiet
+build/quad-plan run "$p/shift.quad" "$p/refine.trace" --verify
 build/quad-plan run "$p/correlation.quad" "$p/correlation.trace" --verify
 build/quad-plan run "$p/identified.quad" "$p/identified.trace" --policy deferred --verify
 printf 'watch 1 7\nstep 0 7=1\nstep 1\n' | build/quad-plan run "$p/ports.quad" --verify
@@ -65,9 +74,12 @@ printf 'watch 1 7\nstep 0 7=1\nstep 1\n' | build/quad-plan run "$p/ports.quad" -
 
 The stream starts with no demand. Supply one request per line on standard input or in a trace file. Use `#` for comments.
 
+- `fields latest` projects the query onto that observation. List several names to request them together. `fields *` restores the whole declared tuple.
 - `watch none`, `watch all` or `watch 2 7 11` replaces the subscription at the current tick.
 - `step 1 2=0 7=0` advances every lane once with command 1 except lanes 2 and 7. An exception lasts for one step.
 - With a declared reading, every step supplies a command and the following reading, as in `step 1:0 2=0:1`. The producer supplies evidence for all lanes, including unobserved ones.
+
+Initially the query contains every declared observation. Changing the field set retracts the old tuples and publishes the new ones at the same tick. Column names belong to the key. Repeating an unchanged selection publishes an empty difference.
 
 A command is a decimal number. Bit i specifies the i-th command in `explain`. Lane numbers start at zero. List lanes in strictly increasing order. Every accepted request increments the revision, even if the view stays equal. Only `step` advances time. A malformed request or impossible reading ends the CLI run with an error before the offending revision.
 

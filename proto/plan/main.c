@@ -9,6 +9,7 @@ static int usage(FILE *out)
                 "                     [--policy auto|continuous|incremental|deferred]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
+                "       fields NAME ... | fields *\n"
                 "       step INPUT [LANE=INPUT ...]\n"
                 "INPUT is a decimal command, followed by :0 or :1 when a reading is declared.\n"
                 "Use zero-based, increasing lane numbers. A watch takes effect at the current time.\n");
@@ -47,6 +48,19 @@ static bool parse(char *op,const Model *m,Request *in)
     const char *spaces=" \t\r\n";
     char *arg=strtok(NULL,spaces);
     if (!arg) return false;
+    if (!strcmp(op,"fields")) {
+        if (!strcmp(arg,"*")) {
+            in->fields=(1u<<m->outputs)-1;
+            return !strtok(NULL,spaces);
+        }
+        for (;arg;arg=strtok(NULL,spaces)) {
+            unsigned i=0;
+            while (i<m->outputs && strcmp(arg,m->observe[i].name)) i++;
+            if (i==m->outputs || (in->fields&(1u<<i))) return false;
+            in->fields|=1u<<i;
+        }
+        return true;
+    }
     if (!strcmp(op,"step")) {
         in->step=true;
         if (!symbol(arg,m,&in->base)) return false;
@@ -77,12 +91,13 @@ static bool parse(char *op,const Model *m,Request *in)
     return true;
 }
 
-static void tuples(const Model *m,unsigned lane,char sign,uint64_t mask)
+static void tuples(const Model *m,unsigned fields,unsigned lane,char sign,uint64_t mask)
 {
     while (mask) {
         unsigned value=take_bit(&mask);
         printf("%c lane=%u",sign,lane);
-        for (unsigned j=0;j<m->outputs;j++) printf(" %s=%u",m->observe[j].name,value>>j&1);
+        for (unsigned j=0;j<m->outputs;j++) if (fields&(1u<<j))
+            printf(" %s=%u",m->observe[j].name,value>>j&1);
         putchar('\n');
     }
 }
@@ -96,8 +111,8 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes)
            f->validations,f->guard_work,bytes,f->count);
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
-        tuples(m,d->lane,'-',d->remove);
-        tuples(m,d->lane,'+',d->add);
+        tuples(m,f->previous_fields,d->lane,'-',d->remove);
+        tuples(m,f->fields,d->lane,'+',d->add);
     }
 }
 
@@ -114,7 +129,7 @@ static int read_action(FILE *file,const Model *m,char **line,size_t *capacity,Ac
         char *op=strtok(*line," \t\r\n");
         if (!op) continue;
         if (parse(op,m,&a->request)) return 1;
-        fprintf(stderr,"line %u refused: invalid command, reading or lane\n",a->line);
+        fprintf(stderr,"line %u refused: invalid command, field, reading or lane\n",a->line);
         free(a->request.patch);
         return -1;
     }

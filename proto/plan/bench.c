@@ -50,7 +50,7 @@ static bool trial(const Model *m,const Proof *p,const Action *actions,size_t cou
         if (work>sample->burst) sample->burst=work;
         if (retained(e)>sample->state) sample->state=retained(e);
         if (allocated(e)>sample->allocated) sample->allocated=allocated(e);
-        sample->digest=sample->digest*31+f.tick+f.count;
+        sample->digest=sample->digest*31+f.tick+f.count+f.fields;
         for (unsigned j=0;j<f.count;j++) {
             Delta d=f.changes[j];
             sample->digest=sample->digest*31+d.lane;

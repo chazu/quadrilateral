@@ -8,6 +8,7 @@ struct Reference {
     uint64_t *states,*published;
     bool *enabled;
     uint64_t tick,revision;
+    unsigned fields;
 };
 
 static unsigned pack(uint64_t row,const Field *fields,unsigned n)
@@ -65,6 +66,7 @@ Reference *start_reference(const Model *m)
     Reference *r=calloc(1,sizeof *r);
     CHECK(r);
     r->m=m;
+    r->fields=(1u<<m->outputs)-1;
     if (!ground(r)) { free(r); return NULL; }
     r->states=calloc(m->lanes,sizeof *r->states);
     r->published=calloc(m->lanes,sizeof *r->published);
@@ -89,6 +91,10 @@ void compare_reference(Reference *r,const Request *in,const Engine *e,const Fram
     r->revision++;
     r->tick+=in->step;
     CHECK(frame->tick==r->tick && frame->revision==r->revision);
+    CHECK(frame->previous_fields==r->fields);
+    bool replace=in->fields && in->fields!=r->fields;
+    if (in->fields) r->fields=in->fields;
+    CHECK(frame->fields==r->fields);
     unsigned count=0, j=0, k=0, visible=0;
     const Row *view=current_view(e,&count);
     for (unsigned i=0;i<m->lanes;i++) {
@@ -101,20 +107,25 @@ void compare_reference(Reference *r,const Request *in,const Engine *e,const Fram
                 if (r->states[i]&bit(x)) after|=r->post[x][u];
             r->states[i]=after&r->filter[a>>m->controls];
             CHECK(r->states[i]);
-        } else r->enabled[i]=in->all || listed;
+        } else if (!in->fields) r->enabled[i]=in->all || listed;
         if (listed) j++;
         uint64_t answer=0;
         if (r->enabled[i]) {
             for (unsigned x=0;x<(1u<<m->bits);x++)
-                if (r->states[i]&bit(x)) answer|=r->value[x];
+                if (r->states[i]&bit(x)) {
+                    unsigned tuple=0;
+                    for (unsigned j=0;j<m->outputs;j++)
+                        if ((r->fields&(1u<<j)) && (m->value[x]&(1u<<j))) tuple|=1u<<j;
+                    answer|=bit(tuple);
+                }
             CHECK(visible<count && view[visible].lane==i && view[visible].tuples==answer);
             visible++;
         }
         uint64_t prior=r->published[i];
-        if (prior!=answer) {
+        if (prior!=answer || (replace && prior)) {
             CHECK(k<frame->count);
             Delta d=frame->changes[k++];
-            CHECK(d.lane==i && d.remove==(prior&~answer) && d.add==(answer&~prior));
+            CHECK(d.lane==i && d.remove==(replace ? prior:prior&~answer) && d.add==(replace ? answer:answer&~prior));
             r->published[i]=(prior&~d.remove)|d.add;
             CHECK(r->published[i]==answer);
         }

@@ -1,0 +1,14 @@
+# Only one of the two outputs is needed at first.
+fields latest
+watch 0
+step 1
+step 1
+step 0
+step 0
+# Reconstruct the wider tuple at this same tick.
+fields *
+fields oldest
+step 1
+fields latest
+step 0
+watch none

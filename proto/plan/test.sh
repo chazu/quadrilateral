@@ -20,12 +20,17 @@ refuse() {
 "$exe" explain "$examples/shift.quad" >"$scratch/out"
 expect 'answer[0] latest depends on c'
 expect 'answer[1] oldest depends on a'
+expect 'field latest replay=1'
+expect 'field oldest replay=3'
 expect 'reachable_sets=16 predictive_classes=8 replay=3 deferred=eligible'
 "$exe" explain "$examples/ports.quad" >"$scratch/out"
 expect 'answer[0] report depends on rx tx'
 expect 'predictive commands data'
 "$exe" explain "$examples/correlation.quad" >"$scratch/out"
 expect 'successor depends on mode'
+expect 'field left replay=0'
+expect 'field right replay=0'
+expect 'joint replay=1'
 expect 'reachable_sets=3 predictive_classes=3 replay=1 deferred=eligible'
 "$exe" explain "$examples/identified.quad" >"$scratch/out"
 expect 'unique from any start: state_commands=never answer_commands=never state_evidence=2 answer_evidence=2'
@@ -60,7 +65,7 @@ run() {
     # Preserve empty revisions and tuple ordering, ignoring method counters.
     sed -e 's/ policy=.*//' -e '/^revisions=/d' "$scratch/out" >"$scratch/result"
 }
-for pair in "shift switch" "correlation correlation" "identified identified" "rotation rotation" "checked checked"; do
+for pair in "shift switch" "shift refine" "correlation correlation" "correlation narrow" "identified identified" "rotation rotation" "checked checked"; do
     set -- $pair
     run "$1" "$2" continuous
     cp "$scratch/result" "$scratch/full"
@@ -72,6 +77,12 @@ done
 run shift switch auto
 grep -Eq 'continuous=[1-9][0-9]* incremental=[1-9][0-9]* deferred=[1-9][0-9]* ' "$scratch/out"
 grep -q 'tick=10 policy=continuous reason=widen' "$scratch/out"
+run shift refine auto
+expect '+ lane=0 latest=0 oldest=1'
+grep -q '^@6 tick=4 .* transitions=1 ' "$scratch/out"
+grep -q '^@7 tick=4 .* transitions=3 ' "$scratch/out"
+run correlation narrow auto
+grep -q '^@4 tick=2 .* transitions=0 .* changed=0' "$scratch/out"
 run correlation correlation auto
 expect '+ lane=0 left=1 right=0'
 expect '- lane=0 left=1 right=1'
@@ -85,7 +96,7 @@ refuse 'reading contradicts history for lane 0' run "$examples/rotation.quad" "$
 refuse 'reading contradicts history for lane 0' run "$examples/rotation.quad" "$scratch/input" --verify --policy deferred
 grep -q '^@3 tick=2' "$scratch/out"
 if grep -q '^@4 ' "$scratch/out"; then exit 1; fi
-for bad in 'step 0' 'step 0:2' 'step 2:1' 'step 0:1 4=1:1 4=0:0' 'watch 256' 'watch all none' 'watch 1 0' 'step 0:0 1=missing'; do
+for bad in 'fields previous previous' 'fields bogus' 'fields * previous' 'fields' 'step 0' 'step 0:2' 'step 2:1' 'step 0:1 4=1:1 4=0:0' 'watch 256' 'watch all none' 'watch 1 0' 'step 0:0 1=missing'; do
     echo "$bad" >"$scratch/input"
     refuse 'line 1 refused' run "$examples/identified.quad" "$scratch/input"
     test ! -s "$scratch/out"

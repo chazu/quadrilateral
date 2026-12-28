@@ -187,3 +187,48 @@ void proof_checks(void)
     printf("Planner proofs: %u relations, %u finite observer bounds, %u require prefix validation\n",
            tested,sync,guarded);
 }
+
+/* Recompute every query window by advancing pairs of concrete beliefs.
+ * This avoids the quotient and the elimination order in analyze.c. */
+void field_checks(const Model *m,const Proof *p)
+{
+    unsigned n=p->count;
+    CHECK(n<=64);
+    unsigned next[64][LETTERS]={0};
+    uint64_t answers[64][1<<OUTPUTS]={0};
+    for (unsigned i=0;i<n;i++) {
+        for (unsigned a=0;a<p->letters;a++) {
+            uint64_t dest=0;
+            for (unsigned x=0;x<(1u<<m->bits);x++) if (p->belief[i+1]&bit(x)) {
+                unsigned u=a%(1u<<m->controls);
+                dest|=m->post[x][u]&m->filter[a>>m->controls];
+            }
+            unsigned k=0;
+            while (k<=n && p->belief[k]!=dest) k++;
+            CHECK(k<=n);
+            next[i][a]=k;
+        }
+        for (unsigned mask=1;mask<=p->fields;mask++)
+            for (unsigned x=0;x<(1u<<m->bits);x++) if (p->belief[i+1]&bit(x))
+                answers[i][mask]|=bit(m->value[x]&mask);
+    }
+    uint64_t partners[64]={0};
+    for (unsigned i=0;i<n;i++) partners[i]=n==64 ? UINT64_MAX:bit(n)-1;
+    unsigned expected[1<<OUTPUTS];
+    for (unsigned i=1;i<=p->fields;i++) expected[i]=UNBOUNDED;
+    for (unsigned h=0;;h++) {
+        uint64_t after[64]={0};
+        bool bad[1<<OUTPUTS]={0};
+        for (unsigned i=0;i<n;i++) for (unsigned j=0;j<n;j++) if (partners[i]&bit(j)) {
+            for (unsigned f=1;f<=p->fields;f++) bad[f]|=answers[i][f]!=answers[j][f];
+            for (unsigned a=0;a<p->letters;a++) {
+                unsigned x=next[i][a], y=next[j][a];
+                if (x && y) after[x-1]|=bit(y-1);
+            }
+        }
+        for (unsigned f=1;f<=p->fields;f++) if (!bad[f] && expected[f]==UNBOUNDED) expected[f]=h;
+        if (!memcmp(after,partners,sizeof after)) break;
+        memcpy(partners,after,sizeof after);
+    }
+    for (unsigned f=1;f<=p->fields;f++) CHECK(p->window[f]==expected[f]);
+}

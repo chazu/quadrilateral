@@ -1,0 +1,8 @@
+watch 0
+fields left
+step 0
+step 1
+fields *
+step 0
+fields right
+fields *

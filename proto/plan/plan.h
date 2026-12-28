@@ -33,6 +33,7 @@ typedef struct {
     /* Entry zero denotes impossible evidence. The initial entry is one. */
     uint8_t next[BELIEFS][LETTERS], rep[BELIEFS], symbol[LETTERS];
     unsigned full, requested, blind, blind_requested, recovery;
+    unsigned fields, window[1<<OUTPUTS];
     bool branching, conditional;
     const char *blocked;
 } Proof;
@@ -43,6 +44,15 @@ static inline unsigned take_bit(uint64_t *set)
     unsigned i=(unsigned)__builtin_ctzll(*set);
     *set&=*set-1;
     return i;
+}
+
+/* Keep the original bit positions. Distinct tuples that project to the
+ * same value contribute one membership fact. */
+static inline uint64_t project_tuples(uint64_t tuples,unsigned fields)
+{
+    uint64_t result=0;
+    while (tuples) result|=bit(take_bit(&tuples)&fields);
+    return result;
 }
 
 bool compile_model(Model *m,const char *file);

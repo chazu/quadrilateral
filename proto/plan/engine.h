@@ -9,14 +9,14 @@ extern const char *const policy_name[POLICIES];
 typedef struct { unsigned lane, symbol; } Patch;
 /* The default plus exceptions represents one full simultaneous input.
  * On a watch line only the lane column matters. */
-typedef struct { bool step, all; unsigned base, count; Patch *patch; } Request;
+typedef struct { bool step, all; unsigned base, count, fields; Patch *patch; } Request;
 typedef struct { unsigned lane; uint64_t tuples; } Row;
 typedef struct { unsigned lane; uint64_t remove, add; } Delta;
 typedef struct {
     uint64_t tick, revision, transitions, restored, validations, guard_work;
     Policy policy;
     const char *reason;
-    unsigned count;
+    unsigned count, previous_fields, fields;
     const Delta *changes;
 } Frame;
 

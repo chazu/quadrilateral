@@ -1,5 +1,6 @@
 #include "reference.h"
 void proof_checks(void);
+void field_checks(const Model *m,const Proof *p);
 
 static uint32_t draw(uint32_t *s)
 {
@@ -23,6 +24,7 @@ static unsigned stress(const char *file)
     Model m;
     Proof p;
     CHECK(compile_model(&m,file) && analyze(&m,&p));
+    field_checks(&m,&p);
     unsigned tests=0;
     const unsigned sizes[]={1,7,63,64,65,257};
     for (unsigned size=0;size<sizeof sizes/sizeof *sizes;size++) {
@@ -41,7 +43,9 @@ static unsigned stress(const char *file)
             for (unsigned t=0;t<256;t++) {
                 Patch patch[257];
                 Request in={.patch=patch};
-                if (t%3==0) {
+                if (t%13==1) {
+                    in.fields=1+draw(&seed)%p.fields;
+                } else if (t%3==0) {
                     in.all=t%15==0;
                     if (!in.all && t%15!=3)
                         for (unsigned i=0;i<m.lanes;i++)
