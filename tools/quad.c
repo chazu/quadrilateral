@@ -500,6 +500,7 @@ int main(int argc, char **argv)
         if (bad) usage();
         int result;
         if (bad) result = 2;
+        else if (plan.trace && ir->affine) result=symbolic_trace(ir,&plan);
         else if (plan.trace && ir->ntimelines && !ir->relation) {
             QWorld *world = NULL;
             result = qi_instantiate(ir,seed,&options,&world,NULL) ? 1 : time_trace(ir,world,&plan);

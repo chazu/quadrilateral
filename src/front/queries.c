@@ -23,6 +23,7 @@ const char qi_query_prelude[] =
     "#Representation: {keep:text,cost:%count,owner:text,model:text,when:text}\n"
     "#ScheduleCheck: {command:text,keep:text,modes:%count,dwell:%count,recorded:bool,map0:text,map1:text}\n"
     "#Invariant: {field:text}\n"
+    "#AffinePlan: {law:text}\n"
     "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count,corrections:%count}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
@@ -348,7 +349,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
         if (t->dependency==QI_NONE || ir->observations[t->dependency].mode==QI_CROSSING)
             qf_diag(f,true,order[0]->decls.v[0]->loc,"%s: invalid timeline dependency %s",t->name,t->watch);
     }
-    bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
+    bool ok = !f->nerrors && qi_compile_affine(f,ir,order) && qi_compile_relation(f, ir, order);
     if (ok) ok = qi_compile_authority(f, ir, order) && qi_compile_fidelity(f,ir,order);
     if (ok) ok = qi_compile_facts(f, ir, order) && qi_compile_rules(f, ir, order) && qi_feedback(f, ir, order);
     free(order);

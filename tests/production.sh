@@ -217,3 +217,20 @@ if grep -Eq '^model=(recent|coarse)' "$d/hold"; then exit 1; fi
 sed 's/cost:1,owner/cost:1,when:"",owner/' "$dir/models.quad" >"$d/bad-guard.quad"
 if "$quad" check "$d/bad-guard.quad" >"$d/bad-guard" 2>&1; then exit 1; fi
 grep -q 'invalid empty or embedded zero in when' "$d/bad-guard"
+"$quad" explain "$dir/chain.quad" >"$d/affine"
+grep -q '^affine .*bits=32 .*blind=never target=16 full=31' "$d/affine"
+"$quad" run "$dir/chain.quad" --trace "$dir/chain.trace" --verify >"$d/chain"
+grep -q 'tick=15 free=16 target=unknown' "$d/chain"
+grep -q 'tick=16 free=15 target=0' "$d/chain"
+grep -q 'tick=31 free=0 target=1 state=1718048085' "$d/chain"
+grep -q 'revisions=32 work=560 .*verified=yes' "$d/chain"
+sed '32s/:1/:?/' "$dir/chain.trace" | "$quad" run "$dir/chain.quad" --trace - --verify >"$d/omit"
+grep -q 'tick=31 free=1 target=1$' "$d/omit"
+if printf 'read 0\nread 1\n' | "$quad" run "$dir/chain.quad" --trace - --verify >"$d/conflict" 2>&1; then exit 1; fi
+grep -q 'inconsistent affine evidence' "$d/conflict"
+sed 's/\.y0 == \.x1/.y0 == (.x1 \&\& .x0)/' "$dir/chain.quad" >"$d/nonlinear.quad"
+if "$quad" check "$d/nonlinear.quad" >"$d/invalid" 2>&1; then exit 1; fi
+grep -q 'unit.step0: non-affine equation' "$d/invalid"
+sed 's/\.y0 == \.x1/.x0 == .command/' "$dir/chain.quad" >"$d/filter.quad"
+if "$quad" check "$d/filter.quad" >"$d/invalid" 2>&1; then exit 1; fi
+grep -q 'unsupported guard' "$d/invalid"

@@ -340,3 +340,33 @@ The test compares every recovered state and signed answer after every revision.
 One local run measured 96 promotions per automatic trace. The two packed models and evidence together peaked at 1,256 and 2,000 bytes during switches.
 Retained bytes include the monitor, history and delivery buffers. They exclude the immutable law, allocator overhead and verifier. This fixture uses no physical world.
 The conversion reuses adjacent identical histories. Dense edits defeat that reuse. Frequent switching saves steady memory here and loses time.
+
+## Affine Boolean relations
+
+```sh
+p=tests/data/observe/chain
+build/quad explain "$p.quad"
+build/quad run "$p.quad" --trace "$p.trace" --verify
+```
+
+An affine law combines bits by exclusive OR, possibly with a constant. Declare `run: #AffinePlan & {law:"unit"}`.
+The name is optional with one phenomenon. Its consecutive Boolean fields `x0` through `xN` and `y0` through `yN` describe old and new state.
+The scalar `command` enters the step. The fields `reading` and `target` must depend only on the current state.
+
+The compiler checks each projected truth table against an affine equation. It preserves the original propagators.
+It accepts up to 60 bits and 256 equations with ten gates and ten cells per equation.
+A shared temporary, nonlinear equation, physical port, kernel or guard that restricts the input stops certification.
+Output choices can be correlated. Each independent choice changes an entire vector.
+
+Use `read 0` at the current boundary or `step 1:0` to advance with command one and then observe zero.
+Either bit can be `?`. The observer starts with every possible state. A conflicting reading leaves its revision unchanged.
+In [quad/symbolic.h](../include/quad/symbolic.h), call `qx_begin`, `qx_update`, then `qx_target`. The full state is `point` when `diff.n` is zero.
+Use `qx_contains` to check membership. A horizon from `qx_horizon` assumes the specified inputs at every boundary.
+The runtime checks actual omissions separately.
+
+The [32-bit chain](../tests/data/observe/chain.quad) needs 16 steps for its target and 31 for full recovery with complete evidence.
+The 32 requests visit 560 prior points or generators. The belief takes 520 bytes on the test host.
+This count excludes the immutable law and the optional verifier. A known state takes four bytes.
+Verification eliminates prior states and choices in a separate system of equations.
+The C tests also compare all reachable beliefs in a two-bit family and all 81,920 horizon decisions with enumeration.
+See [the derivation](../proto/observations/AFFINE.md).

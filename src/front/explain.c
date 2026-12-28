@@ -44,6 +44,7 @@ char *qp_explain(const QIr *ir, unsigned fields)
         qf_buf_printf(&text," %s",ir->cells[r->reg[i].before.cell].path);
     if (!required) qf_buf_puts(&text," constant");
     qf_buf_putc(&text,'\n');
+    qi_affine_text(&text,ir);
     qi_relation_text(&text,ir);
     const QpRecovery *p=&r->recovery;
     qf_buf_puts(&text,"complete suffix for this projection: ");

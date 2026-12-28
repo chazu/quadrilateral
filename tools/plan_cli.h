@@ -12,4 +12,5 @@ int plan_run(const QIr *ir, const PlanArgs *opt);
 void print_relations(const QiRelations *s, const QrelFrame *f);
 int time_trace(const QIr *ir, QWorld *w, const PlanArgs *args);
 int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanArgs *args);
+int symbolic_trace(const QIr *ir, const PlanArgs *args);
 #endif
