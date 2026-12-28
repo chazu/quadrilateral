@@ -1,6 +1,8 @@
 # 2. Computational primitives from declarations
 
-The [example](examples/rules.quad) runs six typed queries over one subscription. Use the existing `quad-plan` executable.
+The [research example](examples/rules.quad) runs six typed queries over one subscription with `quad-plan`.
+The [production rules](../../docs/observations.md#typed-relations) support scalar and joint observations.
+Use [`#Entail`](../../docs/observations.md#positive-feedback) for positive feedback into a world constraint.
 
 ```sh
 make plan

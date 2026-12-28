@@ -1,6 +1,8 @@
 # 3. Symbolic and quantitative plans
 
-Run `make plan`. The same front end now recognizes three arithmetic profiles. Each declares what the host means by a step. A file selects one profile. Each evaluator has its own observation contract. They cannot exchange arbitrary units or silently mix clocks.
+Run `make plan` for the three research profiles. Each program selects one profile with its own step and observation contract.
+The production CLI supports [mixed traces](../../docs/cli.md#mixed-traces).
+A typed predicate can supply a finite command while affine and word components advance on the same clock.
 
 ```sh
 p=proto/plan/examples/symbolic

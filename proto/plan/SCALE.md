@@ -1,4 +1,7 @@
-# Scaling the observation planner
+# Scaling the research observation planner
+
+The 164 configurations here use `build/quad-plan`.
+See [production costs](../../docs/reports/production-performance.md) for the 166 configurations that use `libquad` and the production policies.
 
 **Choose the cheapest certified serial method first.** A large independent update can benefit from workers. A small query can cost less than the barrier alone. Recovery introduces delays that a throughput average can hide.
 
@@ -84,4 +87,4 @@ Payload includes live state, dirty bits and replay storage. Engine bytes add vie
 2. Keep component splitting selectable for sparse coupled demand. Compare it against whole evaluation when the reader widens.
 3. Require a promotion budget before discarding detail. Treat input locality and actual input changes as separate signals.
 4. Use workers only for sufficiently expensive independent partitions. Preserve ordered output and the global rule barrier.
-5. Keep automatic fidelity and authoritative rollback in the research executable. These trials do not justify a production default or a distributed runtime.
+5. Request [automatic fidelity](../../docs/observations.md#automatic-selection) or [authoritative replay](../../docs/observations.md#authority-over-a-successor) explicitly. The measurements cover local execution.

@@ -1,21 +1,51 @@
-# Regression cases
+# Whole-world regression checks
 
-These cases check that a change of the runtime keeps the results of whole runs. The unit tests are in `tests/*.c`.
+Run the script from the repository root. It builds a runner and compares its output with the tracked results.
+Each run exercises 70 cases with the rate kernel and the same 70 with the [group stepper](../../docs/adr/0027-the-host-steps-a-group-of-stocks.md).
 
-    tests/regress/run.sh                 # build in build/regress, run, compare
-    tests/regress/run.sh build/x         # the same in another build directory
-    tests/regress/run.sh build/x --update   # write the expected files
+```sh
+bash tests/regress/run.sh build
+QUAD_CHECK=1 bash tests/regress/run.sh build
+QUAD_LAWS=1 bash tests/regress/run.sh build
+```
 
-Each case runs twice: with the rate kernel, and with the group step (ADR 0027). A line of the output has the end values, the count of the steps (`boundaries`), each stock that was below zero at a step, and the hash of the world.
+The optional directory argument defaults to `build/regress`.
+Set `TMO` to change the per-case timeout from 120 seconds on systems with `timeout` or `gtimeout`.
 
-- `runner.c`: the program that runs one case.
-- `in/`: the inputs. They come from the checks of 2026-11-24 to 2026-11-27. The examples in `examples/` are cases also: the plant, and the four examples in other domains (`predators`, `reactor`, `satellite`, `tribe`).
-- `expected-kernel.txt`, `expected-group.txt`: the expected lines.
+| Mode | Evaluation |
+| --- | --- |
+| Default | Use the standard kernels and declared operations. |
+| `QUAD_CHECK=1` | Compare operations against the source laws, as with `quad run --check-kernels`. |
+| `QUAD_LAWS=1` | Use the source laws in place of library operations, as with `quad run --laws`. |
 
-A change that is only faster must give no difference. A change of a result needs a reason, and then `--update` writes the new lines in the same commit.
+The `-heat` cases and `heat-rooms` exercise the library operations in [ADR 0029](../../docs/adr/0029-a-library-law-names-a-kernel-operation.md).
+See [the production suite](../../docs/build.md#choose-a-test-scope) for observation delivery, model changes, corrections, worker isolation and CLI compatibility.
 
-The runner knows the standard kernels of `kernels/` (ADR 0029). The cases with `-heat` in their names, and `heat-rooms`, have library types that name a kernel operation. `QUAD_LAWS=1` in the environment runs each such law with no kernel, and `QUAD_CHECK=1` compares each kernel operation with its law. With `QUAD_LAWS=1` these cases give the same lines.
+## Read a result
 
-Five cases have a stock below zero by design: their stocks have a sign (`dhd-charge`, `dhd-osc`, `dhd-minus1`, `dhd-sc18`, and the place in the orbit of `satellite`).
+The [runner](runner.c) compiles [test inputs](in/) and [examples](../../examples/).
+It reports final values, sampled minima and maxima, the number of simulation boundaries, negative stock minima and the world hash.
+Five cases use signed stocks by design. They are `dhd-charge`, `dhd-osc`, `dhd-minus1`, `dhd-sc18` and the position in `satellite`.
 
-A run takes about 40 s.
+With `build` as the directory, inspect `build/regress-kernel.txt` and `build/regress-group.txt`.
+The matching `.diff` files show differences from [the kernel results](expected-kernel.txt) and [the group results](expected-group.txt).
+
+## Repeat one case
+
+After the script builds the runner in `build`, run a single program directly.
+
+```sh
+build/regress-runner examples/tank.quad --until 1200 --every 120 \
+    --from 600 --show tank.volume,tank.outflow
+```
+
+The runner takes times in seconds. `--from` sets the start of the range statistics.
+Use `--set CELL=VALUE@SECONDS` for an input and `QUAD_GROUP=1` to select the group stepper.
+The [production CLI](../../docs/cli.md#query-a-finite-relation) uses `--from` for a predecessor state in a joint query.
+
+## Maintain the reference files
+
+A performance optimization must preserve the expected results.
+For an intentional change in behavior, inspect both diffs and explain the numerical or semantic reason.
+The command `bash tests/regress/run.sh build --update` overwrites both tracked reference files.
+Commit those files with the change that justifies the results.

@@ -2,6 +2,10 @@
 
 [Milestone 5](../../docs/milestones.md#5-automatic-fidelity-management) gives a single finite law several physical representations. The automatic policy changes the active representation at a revision boundary. A change takes no simulation time.
 
+This study measures packed projections in `quad-plan`.
+For [physical model maps](../../docs/observations.md#real-model-changes), run `quad` with `--policy fidelity` for explicit switches or `--policy auto` for selection by demand.
+The [production comparison](../../docs/reports/production-performance.md#latency-and-memory) accounts for recovery bursts.
+
 ```sh
 make plan-test
 p=proto/plan/examples/fidelity

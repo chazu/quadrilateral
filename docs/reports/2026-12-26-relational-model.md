@@ -1,6 +1,7 @@
 # Four answers for Quadrilateral
 
-Research recommendation, 2026-12-26. The experiments use the existing front end, unifier, network and world. They add no language syntax or production runtime behavior.
+Research conclusions, 2026-12-26. The experiments exercise the front end, unifier, network and world.
+For executable syntax, see [the observation guide](../observations.md). For implementation limits and policy choices, see [the production guide](../production.md).
 
 **Keep typed feature structures as the common description. Give relations, observations and history explicit operations.** A law describes the admissible histories of a phenomenon. Each reader specifies which distinctions matter. Each evaluator must justify the answers and commitments it can make from the information it receives.
 
@@ -69,7 +70,7 @@ reach: recursive & { body: #Follow }
 advance: delayed & { body: #Follow }
 ```
 
-For two compatible paths, `paths` returns two supports while `pairs` keeps one membership fact. Removing one support changes only the count. The `reach` query derives every finite path now. The `advance` query takes one step from the previous state. Treating these last two as interchangeable changed [341 of 512 first steps](../../proto/interfaces/PRIMITIVES.md#positive-recursion-and-time).
+For two compatible paths, `paths` returns two supports while `pairs` keeps one membership fact. Removing one support changes only the count. The `reach` query derives every finite path at the current boundary. The `advance` query takes one step from the previous state. Treating these last two as interchangeable changed [341 of 512 first steps](../../proto/interfaces/PRIMITIVES.md#positive-recursion-and-time).
 
 Keep the distinction between a declared primitive and the code implementing it. Lower a recognized equality join to an [indexed matrix product](../../proto/interfaces/SHAPE.md). Use the complete finite matcher for other supported patterns. Reject an evaluator that cannot justify every obligation. A [numerical guard](../../proto/interfaces/PRIMITIVES.md#why-a-specialization-must-account-for-every-declared-law) also ruled out 27 matches that structural unification accepted. The implementation must account for every constraint.
 
@@ -85,8 +86,9 @@ For a [64-label join](../../proto/interfaces/SHAPE.md#when-is-a-signed-update-ch
 
 Run `make research` for the combined research harnesses. Run `make precision` for the full coefficient sweep. The [research index](../../RESEARCH.md) links individual tests, benchmark commands, assumptions and falsifying examples.
 
-The four answers give criteria for accepting or rejecting an evaluator. They do not promise efficient inference for unrestricted laws, general rollback, a distributed delivery protocol or a universal automatic model selector. The existing C runtime remains one implementation under test.
+The four answers give criteria for accepting or rejecting an evaluator. They do not promise efficient inference for unrestricted laws, general rollback, a distributed delivery protocol or a universal automatic model selector. The [production measurements](production-performance.md) compare the supported evaluators under declared workloads.
 
 ### Verification
 
-The research suites and 310 runtime tests passed with Apple Clang 21, GCC 16.2 and Clang's address and undefined-behavior sanitizers. Each runtime run reported 1,893,031 checks. The GCC build used the installed Xcode SDK for its system headers. The full 65,536-law sweep passed. The whole-run regression script reported no differences in 70 kernel and 70 group cases in each of three modes. These were the default, `QUAD_CHECK=1` and `QUAD_LAWS=1`.
+The [production test record](../production.md#recorded-results) covers the runtime, public clients and executable.
+For the 2026-12-26 experiment, the research suites and 310 runtime tests passed with Apple Clang 21, GCC 16.2 and Clang's address and undefined-behavior sanitizers. Each runtime run reported 1,893,031 checks. The GCC build used the installed Xcode SDK for its system headers. The full 65,536-law sweep passed. The whole-run regression script reported no differences in 70 kernel and 70 group cases in each of three modes. These were the default, `QUAD_CHECK=1` and `QUAD_LAWS=1`.

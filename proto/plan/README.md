@@ -1,18 +1,54 @@
-# Observation-driven execution
+# Research planner for observation-driven execution
 
-Run `make plan-demo` at the repository root. It builds `build/quad-plan`, explains a program and checks both switching and changing correlations.
+`build/quad-plan` runs the research experiments. The [production CLI](../../docs/cli.md) is `build/quad`.
+Each executable has its own command syntax, supported declarations and defaults.
+
+```sh
+make plan
+build/quad-plan --help
+make plan-demo
+```
+
+| Operation | Research planner | Production CLI |
+| --- | --- | --- |
+| Inspect a program | `quad-plan explain PROGRAM` | `quad explain FILE... [--observe NAMES]` |
+| Inspect a counterexample | `quad-plan witness PROGRAM` | `quad explain FILE...` includes available witnesses |
+| Read a trace | `quad-plan run PROGRAM [TRACE]` | `quad run FILE... --trace TRACE` |
+| Commit choices | `quad-plan commit PROGRAM [JOURNAL]` | `quad run FILE... --commit JOURNAL` |
+| Compare costs | `quad-plan bench` or `quad-plan scale` | [Production benchmark targets](../../docs/build.md#measure-production-execution) |
+| Finite default | `auto`, one worker | `incremental`, one worker |
+
+## Command syntax
+
+```text
+quad-plan explain PROGRAM
+quad-plan witness PROGRAM
+quad-plan run PROGRAM [TRACE] [--verify] [--quiet | --decisions] [--policy NAME] [--workers N]
+quad-plan commit PROGRAM [JOURNAL] [--verify] [--quiet]
+quad-plan bench PROGRAM [TRACE]
+quad-plan scale PROGRAM [TRACE] [--workers N] [--budget-us N] [--budget-bytes N]
+```
+
+Use `-` or omit the trace or journal to read standard input.
+`run` accepts `auto`, `continuous`, `incremental`, `deferred` and `composed` for finite programs, subject to admission.
+`--decisions` prints planning decisions without tuple rows. `--quiet` suppresses per-request output.
+`--verify` checks results against the applicable reference.
+
+The worker count is 1 through 16 with at least one lane per worker. `scale` defaults to four workers.
+The two scale budgets count misses against a time in microseconds and a storage size in bytes.
+An omitted or zero budget disables that comparison. These flags measure costs. The production [promotion reserve](../../docs/observations.md#replay-reserve-and-measurement-scope) limits replay work.
 
 The planner builds one evaluator from a Quad relation and a set of requested Boolean fields. Each lane is an independent replica of the same law. Each lane receives a command and, optionally, a reading from an external producer. At any settled boundary the reader can change the lanes and fields it requests.
 
 [Results and costs](RESULTS.md) show how the three execution methods compare on ten workloads. [Run a subscription](#run-a-subscription) gives the input grammar.
 
-## Extensions
+## Evaluation contracts
 
-The [seven milestones](../../docs/milestones.md) give the research questions, acceptance criteria and decisions. The rest of this guide describes the original finite observation profile.
+The [seven milestones](../../docs/milestones.md) give the research questions, acceptance criteria and decisions. The finite observation profile below uses the embedded research schema.
 
-[Compositional planning](COMPOSITION.md) adds `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
+[Compositional planning](COMPOSITION.md) uses `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
 
-[Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.
+[Typed computational primitives](RULES.md) support counted, recursive and delayed queries over the same signed observation stream.
 
 [Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.
 
@@ -33,7 +69,7 @@ The [seven milestones](../../docs/milestones.md) give the research questions, ac
 3. Compare every published tuple and transition against an independent continuous evaluator. Include branching, correlation, external readings, inadequate history, invalid evidence and switches under changing demand.
 4. Measure the complete plan against fixed strategies on identical traces. Report retained state, recovery work and costs even when selection loses.
 
-Keep this prototype separate from the production kernel interface. Replicas are independent. Coupled coordinates within each replica share one joint relation.
+The research planner has its own evaluator. Replicas are independent. Coupled coordinates within each replica share one joint relation.
 
 ## Compile a plan
 
@@ -134,7 +170,7 @@ An empty difference does not mean the world stood still. This is a single local 
 
 ## Choosing the work
 
-`--policy auto` is the default. The three fixed policies exercise the same interface. A forced deferred run requires a recovery proof and sufficient declared history.
+`--policy auto` is the default. The fixed and composed policies exercise the same interface. A forced deferred run requires a recovery proof and sufficient declared history.
 
 - `continuous` advances the predictive class for every lane.
 - `incremental` retains all classes and a bit set. Revisit each lane whose class changed or which had an exception. Include the new exceptions. When the effective default changes, visit all lanes. Every skipped lane kept its previous class under the same effective input, so it remains fixed.
@@ -144,9 +180,9 @@ Automatic execution prices a full pass at the lane count and a sparse pass at on
 
 ### Choosing a representation for history
 
-The compiler groups commands and readings by their effect on every predictive class. A code therefore preserves simultaneous changes, refusals and future behavior. The reader removes exceptions that denote the default class transition. Each retained frame uses the smaller of a sorted exception list and a packed code vector.
+The research compiler groups commands and readings by their effect on every predictive class. A code therefore preserves simultaneous changes, refusals and future behavior. The reader removes exceptions that denote the default class transition. Each retained frame uses the smaller of a sorted exception list and a packed code vector.
 
-The vector uses one, two or four bits per lane. The width is the smallest of those choices that represents all distinct effects. This is a storage choice rather than an information lower bound.
+The vector uses one, two or four bits per lane. The vector uses the smallest width that represents all distinct effects. This storage choice gives no information lower bound.
 
 On the 1,024-lane shift workload with 128 exceptions per tick, the original sparse representation used 3,120 bytes for three frames. Its peak automatic payload reached 2,224 bytes when the planner switched to live state. Packing brought the log to 432 bytes and kept automatic execution deferred. The measured median on this trace fell from 1.899 to 0.358 µs per revision on Darwin arm64 with Apple Clang 21 at `-O2`. The benchmark excludes parsing and generating the input.
 
@@ -156,7 +192,7 @@ The automatic policy budgets at most the payload of one incremental vector for i
 
 The [proof oracle](tests/proofs.c) checks all 65,536 deterministic two-bit updates with one command bit and 81 total branching one-bit relations. It varies the prior with the relation and observes the high bit while requesting the low bit. It follows families of possible sets for uniqueness. For suffix recovery it marks distinguishable prefixes by future responses and pulls disagreements backward. These checks are independent of the planner's pair elimination and partition numbering.
 
-Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. With sufficient capacity, every finite case now runs through two complete windows plus four steps. The test tries a contradictory packet before each valid step when possible. It observed 277,104 refusals with a successful retry and no extra revision.
+Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. With sufficient capacity, every finite case runs through two complete windows plus four steps. The test tries a contradictory packet before each valid step when possible. It observed 277,104 refusals with a successful retry and no extra revision.
 
 The [execution test](tests/accept.c) checks 53,760 revisions in nine programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.
 
@@ -171,6 +207,8 @@ The benchmark consumes the same trace as `run`. It verifies each admitted method
 
 `steps` gives the numbers of continuous, incremental and deferred advances. `work` adds class transitions, evidence checks and validation replay lookups. `max_work` is the largest such total in one revision. These counts exclude scheduling, indexing and emission. `peak_state` covers the strategy payload. `peak_engine` additionally includes the engine record, cached view and reserved delivery capacity. Both measure allocations retained at revision boundaries. Neither counts temporary buffers, compiled tables, external input storage or the allocator.
 
-The [first workloads](bench.sh) exercise local edits, changing inputs, sparse reads and changes of demand. On the first automatic policy the alternating trace cost 2,097,661 units of work. Continuous evaluation cost 1,048,576. Each short period of sparse demand discarded the vector before a broad read needed it again. This falsifies the claim that choosing the cheapest estimated current step suffices.
+The [workloads](bench.sh) exercise local edits, changing inputs, sparse reads and changes of demand.
+On the alternating trace, a policy that chooses the cheapest estimated step costs 2,097,661 units of work.
+Continuous evaluation costs 1,048,576. Each short period of sparse demand discards the vector before a broad read needs it again.
 
-The revised selector retains live state until consecutive estimated savings can pay for one reconstruction at the certified depth. It also stops collecting replay frames when broad demand rules out replay at the current prices. The alternating trace then took 1,048,576 transitions. This is a heuristic. It can delay a useful switch. On the short `switch.trace` it used 10,251 transitions instead of the previous 7,197. The selector still has to collect a complete contiguous suffix after any gap.
+The automatic selector retains live state until consecutive estimated savings can pay for one reconstruction at the certified depth. It also stops collecting replay frames when broad demand rules out replay at the current prices. The alternating trace takes 1,048,576 transitions. This heuristic can delay a useful switch. The short `switch.trace` costs 10,251 transitions with this policy and 7,197 with the per-step estimate. The selector still has to collect a complete contiguous suffix after any gap.

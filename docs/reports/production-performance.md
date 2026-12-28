@@ -13,8 +13,8 @@ make -s profile-bench >build/profiles.csv
 ```
 
 The [scale run](production-scale.csv) used an Apple M3, Darwin arm64, Apple Clang 21, C11 and `-O2`.
-The final measurements used commit `6cbec09`. A second clean run reproduced all 166 configurations on the deterministic columns.
-The [first run](production-control.csv) used commit `f761bd8` before sharing identical states.
+The measurements use commit `6cbec09`. Two clean runs agree on the deterministic columns for all 166 configurations.
+The [independent-state control](production-control.csv) uses commit `f761bd8`. Each lane retains its own live state when the policy requires one.
 The [profile measurements](production-profiles.csv) cover independent contracts. The [scalar baseline](production-serial.csv) measures ordinary world subscriptions.
 
 The [generator](../../tools/plan_workload.c) reproduces 18 research cases with 128 commands each.
@@ -30,11 +30,13 @@ Percentiles use nearest ranks across all five trials. Timing includes validation
 It excludes generation, compilation, verification, setup, printing and teardown.
 The comparison script requires the same build layout. It ignores times and late requests. It checks operation counts, memory, request shapes, delivery counts and digests.
 
-## What changed
+## State sharing and demand
 
-Each entry gives microseconds per revision with one worker. The two rightmost columns compare automatic selection before and after state sharing.
+Each entry gives microseconds per revision with one worker.
+The two rightmost columns compare automatic selection in the independent-state control and the build that can share identical lane states.
+The continuous and incremental columns use the same build as the sharing policy.
 
-| Workload | Lanes | Continuous | Incremental | Initial auto | Final auto |
+| Workload | Lanes | Continuous | Incremental | Auto, independent | Auto, sharing eligible |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Persistent, sparse demand | 262144 | 627.99 | 0.34 | 557.69 | 0.33 |
 | Shift, three lanes | 65536 | 156.97 | 0.13 | 0.17 | 0.17 |
@@ -42,7 +44,7 @@ Each entry gives microseconds per revision with one worker. The two rightmost co
 | Clustered updates | 65536 | 325.21 | 15.06 | 345.36 | 16.25 |
 | Scattered updates | 65536 | 346.88 | 20.22 | 372.74 | 21.61 |
 | Dense updates | 65536 | 373.73 | 392.09 | 192.35 | 191.06 |
-| Same inputs, new encoding | 65536 | 375.39 | 393.32 | 191.38 | 191.14 |
+| Same inputs, different encoding | 65536 | 375.39 | 393.32 | 191.38 | 191.14 |
 | Repeated widening | 65536 | 219.66 | 74.34 | 190.80 | 202.22 |
 | Shared readings | 65536 | 196.87 | 201.14 | 0.18 | 0.18 |
 | Coupled, three lanes | 65536 | 159.13 | 0.14 | 139.33 | 0.14 |
@@ -51,7 +53,7 @@ Each entry gives microseconds per revision with one worker. The two rightmost co
 
 The persistent case starts every lane in the same state. A changing default and one exception per tick leave at most 128 exceptional lanes.
 The automatic policy made 8,384 transitions instead of 33,554,432. A longer trace can accumulate many more exceptions.
-The packed and dense controls do different amounts of allocation. The initial and final runs took place at different times.
+The packed and dense controls allocate different amounts of memory. Each build has its own set of trials.
 Use within-run controls and work counts when interpreting differences. Very short timings approach clock resolution.
 
 A hidden bit toggles in the shift case. A test for an unchanged whole state cannot skip it.
@@ -64,7 +66,7 @@ Decoding and storing the input still cost time even when only three lanes needed
 
 Eight automatic promotions on repeated widening had a worst time of 1,640.54 µs.
 The p99 was 1,554.92 µs, against 451.83 µs for fixed incremental execution.
-Automatic selection exceeded 1 ms on 80 of 725 requests with one worker and 0 with four workers.
+Automatic selection exceeds 1 ms on 80 of 725 requests with one worker and none with four workers.
 The fixed serial incremental policy missed no time targets. Its peak storage exceeded 1 MiB at 40 of the 145 boundaries.
 These targets describe this experiment. They do not configure the planner.
 

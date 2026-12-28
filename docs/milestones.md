@@ -1,8 +1,12 @@
 # Seven milestones for Quadrilateral
 
-The [research conclusions](reports/2026-12-26-relational-model.md) describe what an evaluator must preserve. The first [executable planner](../proto/plan/README.md) already changes execution strategy for one finite law. It runs independent replicas and publishes the joint set of possible answers. These milestones extend that result to interacting phenomena and authoritative changes.
+The [research conclusions](reports/2026-12-26-relational-model.md) describe what an evaluator must preserve.
+The seven milestones test those guarantees on interacting phenomena, changing observations and authoritative commands.
+The [evidence ledger](#evidence-ledger) links the proofs, counterexamples and limits.
 
-All seven milestones now have executable checks. The [evidence ledger](#evidence-ledger) links each result to its proof, counterexamples and limits. The research executable remains separate from the production runtime. The [production adoption record](production.md) describes the implementations in the normal toolchain and world.
+The [research planner](../proto/plan/README.md) runs these experiments.
+The [production guide](production.md) describes the corresponding contracts in the compiler, C library and [`quad` CLI](cli.md).
+Use the [build guide](build.md) for the test and benchmark targets of each executable.
 
 **Recommendation.** Derive the information a reader needs before choosing how to compute it. Keep a joint reference when a proposed split loses information. Before discarding detail, prove that the retained history can answer every allowed later request. Then measure the cost of recovering that detail.
 
@@ -100,7 +104,7 @@ All seven milestones now have executable checks. The [evidence ledger](#evidence
 
 **Objective.** Establish where the combined execution model pays for itself, where it loses and where parallel evaluation is legal.
 
-**Gain.** The project can decide which mechanisms merit integration and which should remain specialized experiments. An explicit budget exposes costs that disappear in average throughput.
+**Gain.** The measurements guide [policy selection](production.md#execution-defaults) and identify workloads where a specialization loses. An explicit budget exposes costs that disappear in average throughput.
 
 **Success criteria**
 
@@ -113,7 +117,7 @@ All seven milestones now have executable checks. The [evidence ledger](#evidence
 
 ## Evidence ledger
 
-Each result applies to the program class in its linked report. A successful test of a specialized evaluator does not establish a general algorithm for arbitrary laws.
+Each result applies to the research program class in its linked report. A successful test of a specialized evaluator does not establish a general algorithm for arbitrary laws.
 
 1. [Compositional planning](../proto/plan/COMPOSITION.md) passed for the deterministic finite split, with a joint fallback. The sparse coupled case improved. Broad demand favored the whole evaluator.
 2. [Typed computational primitives](../proto/plan/RULES.md) passed for counted and distinct joins, projection, positive closure, previous-boundary advance and membership pipes. Five policies produced identical signed rows.
@@ -133,40 +137,29 @@ Each result applies to the program class in its linked report. A successful test
 | Require separate authority and publication contracts. | A legal path can require future knowledge. A failed call can leave a changed private world. |
 | Keep continuous evaluation as a measured control. | Deferral, partitioning and smaller representations each lost on some workloads. |
 
-The [combined check](../proto/plan/PARALLEL.md#combined-check) exercises typed ports, exact projections, signed joins and a delayed pipe. It compares four policies with one, three and four workers. The other arithmetic profiles and the authoritative world use separate execution contracts. The series does not establish a mixed numerical scheduler or general rollback of external effects.
+The [research integration check](../proto/plan/PARALLEL.md#combined-check) exercises typed ports, exact projections, signed joins and a delayed pipe.
+It compares four policies with one, three and four workers.
+The [production test](observations.md#combined-acceptance-case) covers six policies with the same worker counts.
+[Mixed execution](observations.md#mixed-boundaries) connects quantity predicates to a finite command and samples independent affine and word laws on one clock.
+[Authoritative replay](observations.md#scheduled-authoritative-inputs) uses a separate contract for isolated effects.
 
 ## Verification
 
-Clean archives passed the research checks and all 310 runtime tests with Apple Clang 21, GCC 16.2 and Clang's address and undefined behavior sanitizers. Each runtime run reported 1,893,031 checks and zero failures. The 65,536-law precision sweep passed. All three regression modes matched the expected results for 70 kernel cases and 70 group cases each.
-
-ThreadSanitizer passed the planner, partition, integration and scale tests. The [repeat run](../proto/plan/SCALE.md#repeatability) matched all 164 configurations on work, storage and output counts. Elapsed time varies with host load.
+The [research scale comparison](../proto/plan/SCALE.md#repeatability) checks 164 configurations over 18 workloads.
+The [production comparison](reports/production-performance.md) checks 166 configurations over those workloads, including two fixed packed controls.
+It also measures 26 symbolic and temporal configurations under their own contracts.
+The [verification record](production.md#recorded-results) gives the test counts, compilers and sanitizer scope for the production build.
 
 ## Reproduction
 
-Run the checks from the repository root. The first command includes the planner checks. The precision sweep and the benchmarks run separately.
+Run the correctness checks from the repository root. The full precision sweep and timing comparisons have separate targets.
 
 ```sh
 make -j6 test
-make precision
-make scale-bench
+make -j6 precision
+make standalone-test
 ```
 
-To check a clean copy, use a temporary directory. This excludes untracked examples and local build products.
-
-```sh
-dir=$(mktemp -d)
-git archive HEAD | tar -x -C "$dir"
-cd "$dir"
-make -j6 test
-make -j6 asan
-bash tests/regress/run.sh build
-QUAD_CHECK=1 bash tests/regress/run.sh build
-QUAD_LAWS=1 bash tests/regress/run.sh build
-```
-
-The [parallel report](../proto/plan/PARALLEL.md#evidence) includes the ThreadSanitizer commands. The GCC 16.2 build on this Mac used the installed Xcode SDK.
-
-```sh
-sdk=$(xcrun --show-sdk-path)
-make -j6 CC=gcc-16 BUILD=build/gcc CFLAGS="-O2 -g -isysroot $sdk -isystem $sdk/usr/include" test
-```
+Use `make scale-bench` for the research planner.
+Use `make production-bench` and `make profile-bench` for the production evaluators.
+The [build guide](build.md) lists the focused experiments, regression checks and sanitizer commands.

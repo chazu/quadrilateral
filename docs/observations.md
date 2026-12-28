@@ -1,8 +1,13 @@
 # Observations in Quadrilateral
 
-Use the production compiler, library and executable. Build with `make all`. Run `make production-test` for the C and CLI tests.
+A reader asks for an observation at a settled boundary. Its contract determines what information must survive a change of detail.
+A reading supplies evidence. A revision describes a published answer. Revisions can advance at the same simulated time.
 
-For the production defaults, resource limits and test commands, see [the adoption record](production.md).
+Build with `make all`. Run `make production-test` for the C and CLI tests.
+Use the [command reference](cli.md) for options and trace syntax.
+For authoring, start with [source declarations](#source-declarations), [observation modes](#observation-modes) and [evidence budgets](#evidence-budgets).
+
+For defaults, resource limits and public C headers, see [the production guide](production.md).
 Try the [C client](../examples/observer.c) with `make observer-example`. It consumes signed revisions from an editable command history.
 
 ## A Boolean observation
@@ -22,15 +27,75 @@ build/quad run "$p" --observe signal --until 2s --every 1s \
     --set flag.active=true@1s --set flag.active=false@2s
 ```
 
-The output gives unknown, true and false. The compiler resolves an inherited path once. An observation has a stable name. Use `qo_find` to get its index and `qo_read` to read the settled world. The observation does not change the world hash. Without a selection, the executable prints declared observations. Programs without observations retain the original cell display. Use `--show` to request cells explicitly.
+The output gives unknown, true and false. The compiler resolves an inherited path once. An observation has a stable name. Use `qo_find` to get its index and `qo_read` to read the settled world. The observation does not change the world hash. Without a selection, the executable prints declared observations. Programs without observations print the public cells. Use `--show` to request cells explicitly.
+
+## Source declarations
+
+The [compiler prelude](../src/front/queries.c) defines these types in package `quad`.
+A source instance gives a declaration its public name. For example, `signal: #Observe & {path:"flag.active"}` names the observation `signal`.
+If a local type has the same name as a built-in type, use the qualified form, such as `quad.#Observe`.
+
+| Declaration | Fields and meaning |
+| --- | --- |
+| `#Observe` | `path` identifies a cell, port or subject. `mode` defaults to `"truth"`. Optional `lifetime` names a subject that controls visibility. |
+| `#Lifetime` | Optional `when` names a Boolean guard. Without a guard, the host starts and ends the subject. |
+| `#Population` | `lanes` counts independent replicas. `history`, `edits` and `proof` set the evidence and analysis budgets. |
+| `#Register` | `before` and `after` name Boolean cells. `initial` is a Boolean. Omit it to allow both values. |
+| `#Command`, `#Reading` | `path` names a Boolean cell. `source` identifies the evidence producer and defaults to the declaration name. Commands precede a transition. Readings describe its successor. |
+| `#Arc`, `#Fact` | An arc names `source` and `target`. A fact links a truth observation named by `field` to an arc in `row`. |
+| `#Join`, `#Follow` | `left`, `right` and `result` are arcs. Shared paths constrain a match. `#Follow` matches the left target to the right source. |
+| `#Rule`, `#Pipe` | `body` gives the join. `timing` selects `"once"`, `"closure"` or `"next"`. `support` selects `"presence"` or, for immediate results, `"count"`. A pipe names its input in `from`. |
+| `#Entail` | A positive `row` in table `from` narrows the Boolean cell at `path` to true. |
+| `#Timeline`, `#Crossing` | A timeline declares `low`, `high`, `rate` and optional `history`, `watch` and `ahead`. A crossing names a `level` and, for multiple timelines, a `timeline`. |
+| `#Representation`, `#Invariant` | A representation declares `keep` and `cost`. Optional `when` guards its use. Supply `owner` and `model` together for a physical binding. An invariant names a required `field`. |
+| `#ScheduleCheck` | `command` selects the mode bit. `keep` and `recorded` specify retained evidence. Optional `modes`, `dwell`, `map0` and `map1` constrain the schedule. |
+| `#AffinePlan` | `law` names a Boolean phenomenon with current and successor coordinates. Omit the name when the program has only one phenomenon. |
+| `#Word32`, `#Tap`, `#WordPlan` | A recurrence relates `next` to `drive` and tap values. Each tap declares its `offset`. The plan names the `law` and `sites`, with optional `seed` and `history`. |
+| `#EvidencePort` | `from` names a quantity predicate of the declared `kind`. `to` names a finite command. The contract requires `timing:"before"` and `rights:"observe"`. |
+| `#Authority` | `inputs` and optional `allowed` restrict commands. `reads`, `choose` and `publish` specify the [choice contract](#authority-over-a-successor). `corrections` limits journal edits. |
+| `#CommitInput`, `#CommitSwitch` | At successor tick `at`, replace a typed input at `path` with `value` or move an `owner` to the named `model`. |
+
+### Observation modes
+
+| `mode` | What `path` names | Answer |
+| --- | --- | --- |
+| `"truth"` | Boolean cell | False, true or unknown |
+| `"model"` | Phenomenon with models | Name of the active model |
+| `"binding"` | Port | The port's current binding |
+| `"alive"` | Subject | Existence and lifetime identity |
+| `"quanta"` | Quantity cell | Inclusive integer interval at the named `kind`'s scale |
+| `"decimal"` | Quantity cell | Decimal enclosure in coherent units |
+| `"at_least"` | Quantity cell | Truth of the comparison against a typed `threshold` |
+| `"forecast"` | Evolving phenomenon | A tentative kernel prediction and its identity |
+
+All three quantity modes require `kind`. For example, the [quantity program](../tests/data/observe/quantity.quad) declares `kind:"%span"` and `threshold:%span & 1mm`.
+A `#Crossing` is a separate observation with its own name. An absent observation differs from a present field whose truth is unknown.
+
+### Evidence budgets
+
+| Owner | Field | Default | Unit and limit |
+| --- | --- | ---: | --- |
+| `#Population` | `lanes` | 1 | 1 to 1,048,576 replicas |
+| `#Population` | `history` | 64 | 0 to 4,096 steps. An authority uses this capacity for journal rows and needs a positive value. |
+| `#Population` | `edits` | 0 | Most recent steps open to reading corrections, up to `history` |
+| `#Population` | `proof` | 256 | Up to 1,024 reachable state sets. Zero disables the finite recovery search. |
+| `#Authority` | `corrections` | Journal capacity | Editable rows, including starts and ends when counting positions. Only commands can change. |
+| `#Timeline` | `history` | 64 | 0 to 4,096 records, including scheduler boundaries without measurements |
+| `#Timeline` | `ahead` | 0 | Up to 1,000,000 ticks for an authority's forecast. Zero disables that request. |
+| `#WordPlan` | `history` | 0 | 0 to 64 commands for exact replay |
+| `#WordPlan` | `seed` | 0 | Unsigned 32-bit initial value at site zero |
+
+A recovery horizon answers a different question from an edit window.
+Three commands may determine the current answer even when a reader needs more history to validate corrections.
+See the [history client](../examples/observer.c) for an editable window and [the reserve calculation](#replay-reserve-and-measurement-scope) for replay cost.
 
 ## Atomic application calls
 
-Existing world calls publish at boundaries. A failed settlement can leave an updated base and clock. Use `qw_batch` when a group of calls must publish together. Call it at a settled boundary with a pointer to the current world and a fresh private world from the same constructor.
+Individual world calls publish at boundaries. A failed settlement can leave an updated base and clock. Use `qw_batch` when a group of calls must publish together. Call it at a settled boundary with a pointer to the current world and a fresh private world from the same constructor.
 
 The host checks the layout and seed before restoring into the private world. It executes the supplied `QwCall` records in order. A command other than a run must name the current valid time. An error discards the private world. The current world keeps its time, bases, logs and callback count. The return status and failed index identify the failure.
 
-On success the host joins both histories and replaces the world pointer. It calls the existing boundary observer once for the complete nonempty batch. Reacquire pointers into the world. The caller owns the new world. The host consumes the private world even on failure. The API assumes one writer and no concurrent readers. It provides in-process isolation and cannot undo external effects.
+On success the host joins both histories and replaces the world pointer. It calls the boundary observer once for the complete nonempty batch. Reacquire pointers into the world. The caller owns the replacement world. The host consumes the private world even on failure. The API assumes one writer and no concurrent readers. It provides in-process isolation and cannot undo external effects.
 
 ### Native effects
 
@@ -48,7 +113,7 @@ For the same operation in C, create a `QoStream` with `qo_subscribe` and a disti
 
 A Boolean observation follows aliases, connected ports and the active model. A path explicitly under an inactive model has no published value. Use `mode:"model"` with a phenomenon name or `mode:"binding"` with a port path to observe structure itself. These changes can occur without a base write.
 
-An instance of `#Lifetime` declares a named subject. The optional `when` field names a Boolean guard. Without a guard, the application uses `qw_start` and `qw_end`. Use `mode:"alive"` to observe its existence. Set `lifetime` on a field observation to withdraw it when the subject ends. A live instance carries a lifetime number within its world lineage. A restart changes that number even if the value stays the same. World snapshots with instances preserve those numbers. The reader also accepts older snapshots and assigns a fresh lineage on restore.
+An instance of `#Lifetime` declares a named subject. The optional `when` field names a Boolean guard. Without a guard, the application uses `qw_start` and `qw_end`. Use `mode:"alive"` to observe its existence. Set `lifetime` on a field observation to withdraw it when the subject ends. A live instance carries a lifetime number within its world lineage. A restart changes that number even if the value stays the same. World snapshots with instances preserve those numbers. The reader accepts snapshots without lifetime numbers. A restore starts a distinct publication lineage.
 
 See [the lifecycle example](../tests/data/observe/lifetime.quad).
 
@@ -78,15 +143,15 @@ Normal execution publishes the law answer, even if the audit fails. `--check-ker
 
 Run `make serial-bench`. The [generator](../tools/observer_bench.c) creates ordinary source for independent and connected Boolean fields. It compares incremental delivery with a full scan of the same compiled handles. Use `--scan` on `quad run` to force that control. A negative test changes an expected answer and must fail.
 
-Each workload has 128 revisions. Two untimed passes check world hashes and every replica against an independent truth function. Five trials alternate method order. The [first measurements](reports/production-serial.csv) report the median trial with compilation and world setup separate. Stepping includes input validation and propagation. Sampling includes dependency checks and frame creation. Delivery includes validating a signed replica and consuming the ordered changes. The latency percentiles span all five trials. Stream bytes include the stream, its cached view and two retained frames. They exclude the world, compiler, second replica and allocator.
+Each workload has 128 revisions. Two untimed passes check world hashes and every replica against an independent truth function. Five trials alternate method order. The [serial measurements](reports/production-serial.csv) report the median trial with compilation and world setup separate. Stepping includes input validation and propagation. Sampling includes dependency checks and frame creation. Delivery includes validating a signed replica and consuming the ordered changes. The latency percentiles span all five trials. Stream bytes include the stream, its cached view and two retained frames. They exclude the world, compiler, second replica and allocator.
 
 On the Apple M3 with Clang 21 and `-O2`, changing one of 512 independent fields reduced reads from 65,536 to 639. The mean fell from 10.43 to 9.49 microseconds per revision. For 64 clustered edits on 512 connected pairs, the scan took 279.66 microseconds and incremental evaluation took 284.43. The extra checks can outweigh the saved reads. A clean build without research sources reproduced all 24 combinations on work, reads, output counts and storage.
 
 ## Finite evidence
 
-[The history example](../tests/data/observe/history.quad) pairs each register's current and successor paths. The initial truth domain gives a prior over complete states. Each command belongs to the previous boundary. Each reading reports the successor's current field. An observation asks for an answer. It cannot provide evidence for itself.
+[The history example](../tests/data/observe/history.quad) pairs each register's current and successor paths. The initial truth domains specify the possible starting states, called the prior. Each command applies to the state before the transition. Each reading reports the successor's current field. An observation asks for an answer. It cannot provide evidence for itself.
 
-Use `quad ir` to inspect signal positions and sources. The compiler assigns bits in name order within each role. The finite profile admits six registers, three command bits and three readings. A population sets its independent lane count and its history and edit capacities in steps.
+Use `quad ir` to inspect signal positions and sources. The compiler assigns bits in name order within each role. The finite profile admits up to six registers, three command bits and three readings. A population sets its independent lane count and its history and edit capacities in steps.
 
 In C, `qp_history_new` creates a bounded log for the compiled relation. `qp_append` accepts a simultaneous input with sorted, distinct lane overrides. Each signal has a value and a mask of known bits. Bits outside the mask must be zero. A zero mask means absent evidence. The log preserves gaps in valid time and raw evidence through sparse or packed storage. It checks shape and ordering. Admissibility requires evaluating the relation.
 
@@ -122,9 +187,9 @@ watch none
 
 Try this trace with [the correlation program](../tests/data/observe/joint.quad). Tuple masks of 9 and 6 distinguish equal pairs from opposite pairs. Each individual field remains unknown. The verifier reconstructs the selected view from signed rows.
 
-Use `watch all` or a sorted list of lane numbers after `watch`. A step supplies a default packet followed by sorted exceptions such as `130=1:0`. A step advances one tick unless an explicit successor time precedes the packet, as in `step @5 0:?`. Prefix a step with `try` to continue after contradictory evidence. Every lane must accept the command before any lane advances.
+Use `watch all`, `watch none` or a strictly increasing list of zero-based lane numbers after `watch`. A step supplies a default packet followed by sorted exceptions such as `130=1:0`. A step advances one tick unless an explicit successor time precedes the packet, as in `step @5 0:?`. Prefix a step with `try` to continue after contradictory evidence. Every lane must accept the command before any lane advances.
 
-Use `qp_open`, `qp_select` and `qp_advance` from C. `qp_apply` validates the ordered changes against a separate replica. Each successful call replaces the previous borrowed frame. The IR outlives monitors and readers. A monitor evaluates possible histories and has no authority to choose a physical successor.
+The [history client](../examples/observer.c) uses `qp_open`, `qp_select` and `qp_advance`. `qp_apply` validates the ordered changes against a separate replica. Each successful call replaces the previous borrowed frame. The IR outlives monitors and readers. A monitor evaluates possible histories and has no authority to choose a physical successor.
 
 ### Edits to past evidence
 
@@ -142,7 +207,7 @@ Replay has a separate guarantee. Enumerate the possible sets of states after eve
 
 ### Execution policies
 
-`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. A finite CLI trace uses incremental evaluation by default. Replay and model selection require an explicit policy. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
+`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. The [finite policies](cli.md#evaluation-policies) are `continuous`, `incremental`, `deferred`, `composed`, `fidelity` and `auto`. A finite CLI trace uses incremental evaluation by default. Replay and model selection require an explicit policy. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
 
 A stable lane can skip a repeated input if it previously kept the same state set. Deferred evaluation drops the live vector. Before the first full window, it uses the actual prior. Later it tries reachable prefixes until one accepts the complete suffix. The certificate proves agreement on future answers and refusals for every successful start. Current projections can use a shorter bound. A request for the detailed state from `qp_state` can still return `QW_EINAPPLICABLE` when the retained histories disagree.
 
@@ -150,7 +215,7 @@ A missing packet can break the suffix guarantee. The evaluator restores live sta
 
 ### Checkpoints
 
-Use `mark` and `restore` on a trace. A checkpoint belongs to one immutable program and subscription. It stores the selection, retained packets and any necessary validation state. A restore replaces the published view against its current revision, advances the lineage and can move valid time backward. Reapply the returned frame to update a replica. The checkpoint remains reusable. These are in-memory checkpoints.
+Use `mark` and `restore` on a trace. A checkpoint belongs to one immutable program and subscription. It stores the selection, retained packets and any necessary validation state. A restore replaces the published view against its current revision, advances the lineage and can move valid time backward. Apply the returned frame once to each replica. The checkpoint remains reusable. These are in-memory checkpoints.
 
 `qp_retention` reports the predictive horizon and editable window. With complete packets, a suffix needs both the replay depth and the editable window to reconstruct the state before the earliest edit. Omissions may require a longer prefix. For editable histories the implementation always keeps a validation checkpoint immediately before the retained log. The saved copy reconstructs the current vector from that checkpoint. An append-only deferred checkpoint needs no live vector. Use `qp_checkpoint_bytes` to measure both cases.
 
@@ -168,7 +233,7 @@ The [coupled trace](../tests/data/observe/coupled.trace) uses all three methods 
 
 ### Shared subscriptions
 
-`qp_family_open` creates one monitor for several subscribers. Use increasing identities when adding new readers with `qp_family_select`. A reader can move or change fields under its existing identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. The family rejects any retired identity. Use separate monitors for rule-bearing programs.
+`qp_family_open` creates one monitor for several subscribers. Use increasing identities when registering readers with `qp_family_select`. A reader can change lanes or fields under its own identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. The family rejects any retired identity. Use separate monitors for rule-bearing programs.
 
 Run `QUAD_MEASURE_SHARED=1 build/test observe_family` for the comparison. Two stationary readers requested 2,048 lane answers across 128 steps. They required 1,024 distinct lane reads. Shared replay used 4,048 transition lookups against 8,096 independently. Moving the readers apart and together required 1,408 distinct reads and 6,736 lookups against 8,576 independently. Selection changes count toward work. Sharing retains a union view and separate delivery buffers. Inspect the reported peak bytes at revision boundaries alongside work. Sharing can use more space.
 
@@ -223,21 +288,25 @@ The compiler rejects delayed and counted feedback, unknown targets and feedback 
 
 A pure equality join over N names with a two-field projection has exactly N³ matching triples. The compiler checks inclusion and that cardinality against the typed match table before using the index. A residual guard or extra restriction can invalidate the shape. Such a program still runs through its complete matcher.
 
-`qrel_method` selects automatic, scan or indexed updates. The automatic policy compares the number of affected terms with a full traversal. `qrel_point` evaluates one immediate output from a supplied input bag. `qrel_index_bytes` measures the three indexes. The current compiler admits up to 64 names in a join and checks at most 1,048,576 candidate triples per rule.
+`qrel_method` selects automatic, scan or indexed updates. The automatic policy compares the number of affected terms with a full traversal. `qrel_point` evaluates one immediate output from a supplied input bag. `qrel_index_bytes` measures the three indexes. The compiler admits up to 64 names in a join and checks at most 1,048,576 candidate triples per rule.
 
 Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check.
-The first M3 run built the program and indexes in 18.68 milliseconds. The indexes used 405,516 bytes.
-The sparse trace includes a dense initial load. Over 128 updates, automatic selection averaged 6.28 µs. Scanning averaged 37.48 µs.
+On the test host, an Apple M3, compilation with index construction takes 17.98 milliseconds. The indexes use 405,516 bytes.
+The sparse trace includes a dense initial load. Over 128 updates, automatic selection averages 6.11 µs per update. Scanning averages 37.67 µs.
 
-Dense replacement took 33.86 µs with scanning and 128.57 µs with forced indexing.
-A single requested row took 0.53 to 0.64 µs.
+Dense replacement averages 32.63 µs with scanning and 133.29 µs with forced indexing.
+A single requested row takes 0.49 to 0.51 µs in these runs.
 These times exclude generating the edits, verification and external delivery.
 
 ## Forecasts
 
-Declare `mode:"forecast"` with the path of an evolving producer. The [example](../tests/data/observe/prediction.quad) adds a reader to `examples/tank.quad`. The CLI previews a selected forecast at each settled sample. From C call `qw_preview` explicitly. It does not move the clock. `qw_forecast` returns the earliest active attachment's tentative prediction, issue time, revision, lineage and assumption count. `qw_assumption` resolves the cell and allowed range.
+Declare `mode:"forecast"` with the path of an evolving producer. Compile [the forecast declaration](../tests/data/observe/prediction.quad) with [the tank](../examples/tank.quad). The CLI previews a selected forecast at each settled sample. From C call `qw_preview` explicitly. It does not move the clock. `qw_forecast` returns the earliest active attachment's tentative prediction, issue time, revision, lineage and assumption count. `qw_assumption` resolves the cell and allowed range.
 
-A renewal at the same tick retracts the old identity. Before relying on a prediction, check `qw_forecast_valid`. A horizon or event alone cannot identify a revision. An invalidated prediction is absent until the next preview.
+```sh
+build/quad run examples/tank.quad tests/data/observe/prediction.quad --changes --until 2s --every 1s
+```
+
+A renewal at the same tick retracts the previous identity. Before relying on a prediction, check `qw_forecast_valid`. A horizon or event alone cannot identify a revision. An invalidated prediction is absent until the next preview.
 
 ## Continuous interval questions
 
@@ -247,7 +316,7 @@ The [clock example](../tests/data/observe/clock.quad) admits a path from zero to
 
 ### Assumptions and interruptions
 
-`input T RATE` announces a speed change at tick T. A new announcement for the same time replaces the first. A prediction stops at the first scheduled input. An endpoint condition beyond it needs a new segment. The input withdraws the outstanding prediction before a client can use it. `advance REVISION TIME` requires the current permission. `clock NAME` selects a different timeline.
+`input T RATE` announces a speed change at tick T. A second announcement for the same time replaces the first. A prediction stops at the first scheduled input. An endpoint condition beyond it needs a new segment. The input withdraws the outstanding prediction before a client can use it. `advance REVISION TIME` requires the current permission. `clock NAME` selects a different timeline.
 
 Set `watch` on a timeline to the name of an observation on which its forecast depends. Changes of that reading, its dependencies or its applicable binding invalidate the forecast. Independent forecasts remain valid. Use `qt_announce`, `qt_valid` and `qt_advance` in the C API. Up to 64 scheduled rate changes fit on one timeline.
 
@@ -255,7 +324,7 @@ Set `watch` on a timeline to the name of an observation on which its forecast de
 
 `qt_limit` returns the earliest applicable limit and its producer or observation. It considers a requested horizon, kernel events, scheduled inputs and every unresolved crossing. The same calculation limits the actual world scheduler. `qt_advance` checks the active permission before changing any state. `qw_run` can reach an earlier certified boundary and then report that the next step needs evidence.
 
-`sample T LOW HIGH` supplies observed endpoint evidence instead of a permission to skip. It can reveal a past interior event. An unresolved hit prevents a later skip. A sample cannot span a pending input. Run [the worked trace](../tests/data/observe/clock.trace) with `build/quad run tests/data/observe/clock.quad --trace tests/data/observe/clock.trace --verify`. At tick four, the new speed permits a first hit after 10/3 ticks. Tick seven is safe and tick eight requires more evidence.
+`sample T LOW HIGH` supplies observed endpoint evidence instead of a permission to skip. It can reveal a past interior event. An unresolved hit prevents a later skip. A sample cannot span a pending input. Run [the worked trace](../tests/data/observe/clock.trace) with `build/quad run tests/data/observe/clock.quad --trace tests/data/observe/clock.trace --verify`. At tick four, the scheduled speed permits a first hit after 10/3 ticks. Tick seven is safe and tick eight requires more evidence.
 
 ### Correcting and sealing intervals
 
@@ -267,7 +336,9 @@ World snapshots include rates, scheduled inputs, evidence, prefix summaries and 
 
 ## Authority over a successor
 
-A declaration of `#Authority` must specify `reads:"state"`, `choose:"successor"` and `publish:"batch"`. Use `inputs:"all"` or `inputs:"set"` with a positive command mask called `allowed`. The environment supplies the current command before the evaluator chooses. The production profile requires one lane and a known initial state.
+A declaration of `#Authority` must specify `reads:"state"`, `choose:"successor"` and `publish:"batch"`. Use `inputs:"all"` or `inputs:"set"` with a positive command mask called `allowed`. The environment supplies the current command before the evaluator chooses. The authority requires one lane, a known initial state, positive journal capacity and no external `#Reading`.
+For `inputs:"set"`, bit `i` of `allowed` permits the complete command numbered `i`.
+For example, `allowed:5` admits commands 0 and 2 when the law has two command bits.
 
 Inspect the [causal choice](../tests/data/observe/authority.quad) and the [future guess](../tests/data/observe/guess.quad) with `quad explain`. The first program can stay within a set of states that always admit a successor. The second can answer any given finite sequence offline. It cannot commit a first choice that survives both possible next commands. The compiler reports the defeating command and removal round. The C API offers `qa_strategy` and `qa_choose` in `quad/authority.h`.
 
@@ -281,7 +352,7 @@ try batch 0 1 0:3
 batch 0 1 0:2
 ```
 
-`qa_open` starts an isolated session with a dormant instance. `qa_commit` requires the current public revision. It installs the predecessor, command and successor in one private epoch, advances the world and exposes the chosen successor as the new current state. The journal records accepted choices. A failed batch leaves the entire public world and journal unchanged. Use `qa_verify` to compare with deterministic replay. The ordinary `--joint` query still returns all legal choices.
+`qa_open` starts an isolated session with a dormant instance. `qa_commit` requires the current public revision. It installs the predecessor, command and successor in one private epoch, advances the world and exposes the chosen successor as the new current state. The journal records accepted choices. A failed batch leaves the entire public world and journal unchanged. Use `qa_verify` to compare with deterministic replay. The ordinary `--joint` query returns all legal choices.
 
 ### Authoritative checkpoints
 
@@ -329,26 +400,26 @@ Use `qp_switch` at a fixed tick or `switch NAME` on a trace. Inspect `qp_world` 
 ### Automatic selection
 
 With declared representations, request `--policy auto` or `QP_AUTO`. The selector ranks eligible choices by declared cost, then by retained width.
-A positive `--promotion-budget N` limits future recovery work in table visits and writes.
+With `--policy auto` or `--policy fidelity`, `--promotion-budget N` limits future recovery work in table visits and writes.
 The upper bound is lanes times (one plus recovery depth times the size of the detailed state space).
-Zero means no explicit limit. A guard must be observable and true. If the next step would violate it, the selector retries at full detail.
+The CLI requires a positive integer. Omit the option for no explicit limit. In C, set `QpOptions.promotion_limit` to zero for the same behavior. A guard must be observable and true. If the next step would violate it, the selector retries at full detail.
 Missing commands force a virtual plan back to the joint relation. A physical owner requires complete commands and rejects the incomplete step.
 A failed switch preserves the old world. See [ADR 0031](adr/0031-exact-model-selection.md).
 
 Run `QUAD_MEASURE_FIDELITY=1 build/test test_fidelity_cost` for a comparison on 1,024 lanes.
 Each run alternates requests over 192 commands. The sparse case changes one lane in each command. The dense case changes 512.
-The test compares every recovered state and signed answer after every revision.
+The test compares every recovered state and signed answer after every revision. The table gives one run on Apple M3 with Clang 21 and `-O2`.
 
 | Edits | Policy | Narrow live bytes | Peak retained bytes | Visits and writes | Mean µs per revision | Worst promotion µs |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Sparse | Continuous | 8192 | 8984 | 196608 | 1.92 | n/a |
-| Sparse | Fixed packed | 664 | 1456 | 196608 | 4.64 | n/a |
-| Sparse | Automatic | 280 | 1456 | 359871 | 9.11 | 27.58 |
-| Dense | Continuous | 8192 | 9728 | 196608 | 3.78 | n/a |
-| Dense | Fixed packed | 664 | 2200 | 196608 | 6.36 | n/a |
-| Dense | Automatic | 280 | 2200 | 5739520 | 18.05 | 56.13 |
+| Sparse | Continuous | 8192 | 9056 | 196608 | 1.37 | n/a |
+| Sparse | Fixed packed | 664 | 1528 | 196608 | 5.00 | n/a |
+| Sparse | Automatic | 280 | 1528 | 359871 | 9.89 | 31.75 |
+| Dense | Continuous | 8192 | 9800 | 196608 | 3.07 | n/a |
+| Dense | Fixed packed | 664 | 2272 | 196608 | 6.64 | n/a |
+| Dense | Automatic | 280 | 2272 | 5739520 | 18.80 | 61.46 |
 
-One local run measured 96 promotions per automatic trace. The two packed models and evidence together peaked at 1,256 and 2,000 bytes during switches.
+Each automatic trace has 96 promotions. The two packed models and evidence together peak at 1,256 and 2,000 bytes during switches.
 Retained bytes include the monitor, history and delivery buffers. They exclude the immutable law, allocator overhead and verifier. This fixture uses no physical world.
 The conversion reuses adjacent identical histories. Dense edits defeat that reuse. Frequent switching saves steady memory here and loses time.
 
@@ -361,7 +432,7 @@ build/quad run "$p.quad" --trace "$p.trace" --verify
 ```
 
 An affine law combines bits by exclusive OR, possibly with a constant. Declare `run: #AffinePlan & {law:"unit"}`.
-The name is optional with one phenomenon. Its consecutive Boolean fields `x0` through `xN` and `y0` through `yN` describe old and new state.
+The name is optional with one phenomenon. Its consecutive Boolean fields `x0` through `xN` and `y0` through `yN` describe the current and successor states.
 The scalar `command` enters the step. The fields `reading` and `target` must depend only on the current state.
 
 The compiler checks each projected truth table against an affine equation. It preserves the original propagators.
@@ -473,7 +544,7 @@ p=tests/data/observe/parallel
 build/quad run "$p.quad" --trace "$p.trace" --workers 3 --verify
 ```
 
-Set `QpOptions.workers` or `--workers` to a maximum of 1 through 16 workers, including the caller.
+Set `QpOptions.workers` or `--workers` to a value from 1 to 16, including the caller.
 Zero in the C API selects one worker. Link C clients with `-pthread`. Submit requests to each monitor from one caller.
 The compiler proves that the finite table for each lane reads no other lane. The pool splits only such replicated tables.
 A connected law, shared witness or feedback component stays inside one lane. The pool never runs a world kernel concurrently.
@@ -500,19 +571,19 @@ These are `wait_ns`, `rules_ns` and `delivery_ns`. The last excludes formatting 
 `partial_bytes` counts temporary fact counters. `contributions` counts changes before cancellation.
 
 One local run of 256 steps gave the same 1,980 signed contributions with two, three and four workers.
-Four workers averaged 9.57 µs of waiting, 0.45 µs of global evaluation and 0.16 µs of ordered delta construction per step.
+With four workers, each step averages 9.93 µs of waiting, 0.48 µs of global evaluation and 0.16 µs of ordered delta construction.
 Small requests can cost less than the wait. The serial control recomputes base support from the complete view.
 
 ### Combined acceptance case
 
 Run `sh tests/combined.sh build/quad`. The [131-lane program](../tests/data/observe/combined.quad) connects three phenomena through typed ports.
-It adds a compact representation, an invalid projection, a counted join, a closure and a delayed pipe.
+It declares a compact representation, an invalid projection, a counted join, a closure and a delayed pipe.
 The compiler rejects the hidden input. A trace can use `try switch hidden` to test that refusal without losing the previous representation.
 
 Dropping, restoring and dropping one field at the same tick changes the pair count by -15, +15 and -15.
 The delayed result changes on the next accepted step. Broad demand later adds 17,161 pairs.
 The 205 requests run under six policies on one, three and four workers.
-All 2,460 original and 1,230 additional revisions matched the ordered continuous control.
+All 3,690 revisions match the ordered continuous control.
 Verification checks every requested view and every available detailed reconstruction.
 A refused projection must preserve subsequent results.
 
@@ -523,7 +594,7 @@ The accounting executable measures each monitor separately and checks retained b
 The timing executable uses the ordinary library. It enumerates every assignment of the small source laws before timing.
 It checks each requested view against those truth tables. It compares ordered signed rows with continuous execution on the same decoded trace.
 Timed delivery consumes every change. It verifies the result against the earlier digest.
-The [initial comparison](reports/production-control.csv) records the baseline before sharing identical lane states.
+Compare the [independent-state control](reports/production-control.csv) with the [state-sharing measurements](reports/production-scale.csv).
 
 ### Sharing identical states
 
@@ -537,7 +608,7 @@ The threshold limits temporary storage for the merged list. The automatic policy
 A broad subscription with no rules can update only the exceptional rows when its common answer stays constant.
 Checkpoints retain the exact common state and exceptions.
 
-The clustered 65,536-lane comparison fell from 8,388,608 transition visits to 259,200.
+The clustered 65,536-lane comparison takes 259,200 transition visits with sharing and 8,388,608 with independent states.
 The benchmark also checks a case with different input encodings but zero decoded changes.
 Neither the command log nor this sharing scheme guarantees savings on dense changes.
 
@@ -561,7 +632,7 @@ build/quad run "$p.quad" --commit "$p.trace" --verify
 ```
 
 The [acceptance program](../tests/data/observe/acceptance.quad) includes physical quantity observations, two model bindings, explicit commitments and a compacting timeline.
-Use `#CommitInput` to replace a nonconserved base quantity in the declared kind at a positive successor tick.
+Use `#CommitInput` to replace a nonconserved base quantity outside any model at a positive successor tick. Supply a bounded interval of the declared kind.
 Use `#CommitSwitch` to name an owner and its next model. Both declarations require a finite authority and a reachable tick within its journal.
 A duplicate target at one tick is an error. These schedules belong to authoritative execution.
 

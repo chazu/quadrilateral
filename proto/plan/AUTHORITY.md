@@ -2,6 +2,10 @@
 
 [Milestone 6](../../docs/milestones.md#6-authoritative-execution) separates choosing an admissible successor from publishing that choice.
 
+Use `quad-plan commit` for the experiment below.
+The production [`quad run --commit` journal](../../docs/cli.md#authoritative-journals) can also replay scheduled physical inputs, model switches, rules and forecasts.
+See [the isolation contract](../../docs/observations.md#native-effects) for kernel requirements.
+
 ## Authority over successors
 
 The [source declaration](examples/authority.quad) gives the evaluator the whole current state and the entire choice of successor. The environment can supply any command. The evaluator sees the command before it chooses. An authority program has one known initial state, one lane and a bounded journal. The compiler refuses partial rights, hidden readings, extra rules and fidelity changes in this profile.
@@ -49,4 +53,4 @@ In [the trace](examples/authority.trace), an assertion fails at tick 5. The publ
 
 The [tests](tests/authority.sh) injected a contradiction at each of 32 successive positions. Each failed input changed the private change log. The tests checked the old world hash, time, log length, journal, revision and live answer. They also tested failures during lifetime changes, capacity exhaustion and 384 successful corrections. A separate reader consumed only the text stream and checked each revision against the example's truth function. With `--verify`, the planner grounds the original relation independently. It also replays the journal on a new world after each attempt and checks the resulting hash, time, lifecycle and rows.
 
-The journal and one checkpoint stay in memory. Corrections take linear replay work. The authority profile excludes external kernels, model maps and irreversible effects. The proof assumes a single writer and a local reader that can accept a whole revision. Process crashes, transport errors and arbitrary kernel rollback remain outside the guarantee. The experiment leaves the [world publication behavior](../interfaces/PUBLICATION.md) unchanged.
+The journal and one checkpoint stay in memory. Corrections take linear replay work. The research profile excludes external kernels, model maps and irreversible effects. The proof assumes a single writer and a local reader that can accept a whole revision. Process crashes, transport errors and arbitrary kernel rollback remain outside the guarantee. The experiment leaves the [world publication behavior](../interfaces/PUBLICATION.md) unchanged.

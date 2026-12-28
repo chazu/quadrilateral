@@ -1,7 +1,7 @@
 # Quadrilateral: design review and plan
 
 **Date:** 2026-11-21
-**Status:** Working plan. No implementation exists.
+**Scope:** Design review and implementation plan. See [the project guide](README.md) for the implementation and [the decision records](docs/adr/) for individual choices.
 **Inputs:** `quadrilateral-design.md`, and a check of the Bruggadung repository at `f425574` (`~/dev/objc/bruggadung`). In this document, `T/` means `bruggadung/triangle/` and `L/` means `bruggadung/lab/src/`.
 
 This document records three things: what the check of Bruggadung found, the project owner's decisions of 2026-11-21, and a phased plan. The plan builds the fixed parts first and keeps the ambitious parts open.

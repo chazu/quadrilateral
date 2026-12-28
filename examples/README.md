@@ -1,41 +1,82 @@
-# Examples
+# Quadrilateral examples
 
-Small contents that show what Quadrilateral does today. Build the tool, then run an example:
+Run the commands from the repository root. The [command reference](../docs/cli.md) lists the options for each form of `quad run`.
 
-```
-make
+```sh
+make all
+build/quad check examples/ohm.quad
 build/quad run examples/ohm.quad
 ```
 
-For a history with a late reading, run the [observation example](observation-history.quad).
+## Pick an example
 
-~~~sh
-build/quad explain examples/observation-history.quad
-build/quad run examples/observation-history.quad --trace examples/observation-history.trace --verify
-make observer-example
-~~~
+| Question | Source | Command or input |
+| --- | --- | --- |
+| What follows from two known quantities? | [Ohm's law](ohm.quad) | `build/quad run examples/ohm.quad` |
+| Which law rules out a proposed value? | [Truck capacity](load-too-heavy.quad) | `build/quad check examples/load-too-heavy.quad` reports the contradiction. |
+| How does a rate change a stock? | [Tank](tank.quad) | `build/quad transfers examples/tank.quad` lists the flows. |
+| What triggers a switch between physical models? | [Room with two models](detail-room.quad) | Supply [the thermal types](thermal.quad) and schedule a change to `study.visible`. |
+| Which dated answers change after a correction? | [Two registers](observation-history.quad) | [History trace](observation-history.trace) and [C client](observer.c) |
+| Can two unknown bits both be true? | [Joint relation](../tests/data/observe/joint.quad) | Compare `--joint --input 0` and `--joint --input 1`. |
+| Which operations can run on independent lanes? | [Connected components](../tests/data/observe/coupled.quad) | [Component trace](../tests/data/observe/coupled.trace) with `--policy composed --workers 3` |
+| When can the runtime discard detail? | [Certified models](../tests/data/observe/models.quad) | [Switch trace](../tests/data/observe/models.trace) with `--policy fidelity` |
+| Can a path cross a threshold between samples? | [Clock](../tests/data/observe/clock.quad) | [Predictions and measurements](../tests/data/observe/clock.trace) |
+| When do readings identify an unknown state? | [32 Boolean registers](../tests/data/observe/chain.quad) | [Affine trace](../tests/data/observe/chain.trace) |
+| When does a total need a full scan? | [Wrapping recurrence](../tests/data/observe/ring.quad) | [Site and total requests](../tests/data/observe/ring.trace) with `--policy auto` |
+| Which pairs of threshold results can coexist? | [Mixed program](../tests/data/observe/mixed.quad) | [Quantity, affine and word requests](../tests/data/observe/mixed.trace) |
+| What happens when the last support disappears? | [Global rules](../tests/data/observe/global.quad) | [Cross-partition join and retraction](../tests/data/observe/global.trace) |
+| How does a corrected command affect a model switch? | [Authority and physical inputs](../tests/data/observe/acceptance.quad) | [Commit journal](../tests/data/observe/acceptance.trace) |
 
-The [public C client](observer.c) consumes signed changes. It reconstructs the same answer after the correction.
-See the [observation guide](../docs/observations.md) for evidence, replay, forecasts and authority.
+## Observe a change
 
-## Command reference
+The [Boolean declarations](../tests/data/observe/basic.quad) name a field and its inverse.
+The two observations start unknown. Setting the field to true changes both.
+A sample with no further input produces an empty revision.
 
-| Command | Result |
-|---|---|
-| `quad check FILE...` | The errors of a content, or a count of its parts |
-| `quad ir FILE...` | The IR: kinds, cells, ports, propagators, kernels and dependencies |
-| `quad explain FILE...` | The evidence contract, dependencies and reasons for rejecting a plan |
-| `quad transfers FILE...` | Each transfer of each kernel, and the interaction in source that states it |
-| `quad run FILE...` | The declared observations, or the cell values after propagation |
-| `quad run FILE... --until 30min --every 10min --show a.x,b.y` | A table of values over time |
-| `quad run FILE... --until 20min --set room.visible=true@5min` | The same, with an input of the application at a time |
-| `quad run FILE... --until 20min --switch room=fine@5min` | The same, with a switch of a model at a time |
+```sh
+build/quad run tests/data/observe/basic.quad --changes --until 2s --every 1s \
+    --set flag.active=true@1s
+```
 
-A value is in the coherent unit of its dimension. `~` before a value means that the value is between two steps of its scale.
+Use `--observe signal` to select one observation. Use `--scan` in place of `--changes` to compare a full reread.
+
+## Correct a reading
+
+```sh
+p=examples/observation-history
+build/quad explain "$p.quad" --observe previous
+build/quad run "$p.quad" --trace "$p.trace" --verify
+make -s observer-example
+```
+
+The history stores three steps and permits edits to the last two.
+The trace uses `correct 1 0 1` to replace the reading at step 1 on lane 0 with one.
+Look for `revise` rows at ticks 2 and 5. The [client](observer.c) consumes the signed changes to reconstruct the joint answer.
+
+## Run a trace or commit a journal
+
+The trace and journal examples use matching `.quad` and `.trace` filenames in [the test data](../tests/data/observe/).
+A reader asks about possible results. An authority chooses one successor and publishes a complete batch.
+
+```sh
+p=tests/data/observe
+build/quad run "$p/joint.quad" --joint --input 1
+build/quad run "$p/global.quad" --trace "$p/global.trace" --workers 4 --verify --quiet
+build/quad run "$p/mixed.quad" --trace "$p/mixed.trace" --policy auto --verify
+build/quad run "$p/acceptance.quad" --commit "$p/acceptance.trace" --verify
+```
+
+See [the observation guide](../docs/observations.md) for declaration syntax and guarantees.
+Use [the CLI reference](../docs/cli.md#process-a-trace-or-journal) to interpret a request, a refusal or a revision.
+
+## Read physical values
+
+The table uses the coherent unit of each dimension. A `~` prefix marks a value between two steps of the field's scale.
+A program with declared observations prints those results by default. Use `--show` to print specified cells.
 
 ## ohm.quad: a law works in every direction
 
-A law is a relation, not an assignment. Give any two of voltage, current and resistance, and the world finds the third. A range gives a range.
+A law relates voltage, current and resistance. Given any two, the world finds the third. Input intervals give an output interval.
 
 ```
 $ build/quad run examples/ohm.quad
@@ -58,7 +99,7 @@ van.crates        1 .. 78
 
 ## load-too-heavy.quad: a plan that cannot work
 
-The compile runs the laws with the values of each instance. It reports the law that the values contradict, with its values. 90 crates of 12.5 kg and a pallet of 25 kg are 1150 kg, and 1000 kg is the limit.
+The compiler checks each instance against its laws. The 90 crates weigh 12.5 kg each. With a 25 kg pallet, the load reaches 1,150 kg and exceeds the 1,000 kg limit.
 
 ```
 $ build/quad check examples/load-too-heavy.quad
@@ -299,18 +340,20 @@ expand: #Expand & {
 }
 ```
 
-The operator sets the feed of coal and the steam valve with `--set`. A script runs ten hours with five inputs, and it makes a page with a diagram that moves with the time, and with charts:
+The [plant script](plant-view.sh) schedules five inputs with `--set` over ten simulated hours. It writes a diagram and charts to `build/plant-view.html`.
 
 ```
-$ examples/plant-view.sh --open
+$ examples/plant-view.sh
 wrote build/plant-view.html
 ```
+
+On macOS, `examples/plant-view.sh --open` also opens the page in a browser.
 
 The feeder starts, the fire grows, the valve opens, the fan of a tower fails and works again, the plant goes to half load, and then the bunker is empty. The page is `plant-view.html` with the table of `quad run` in it. It computes nothing about the plant.
 
 ## Four examples in other domains
 
-The plant is about heat. The next four examples are of the same size, and each is about another thing: animals, a chemical plant, a satellite, and a tribe. They use the same few parts of the language: a stock, a law for a rate, an interaction, a reaction and a port. None of them needs a new kernel in C.
+The plant is about heat. The next four examples are of the same size, and each is about another thing: animals, a chemical plant, a satellite, and a tribe. They use the same few parts of the language: a stock, a law for a rate, an interaction, a reaction and a port. They use the supplied kernels.
 
 ## predators.quad: foxes, rabbits and grass
 
@@ -505,15 +548,17 @@ time [s]    band.people [person]        band.fed  herds.food [kg]  groves.food [
 
 The run is 150 years, with a line for each five years. A storm of four days comes just before year 45. The line of year 45 has fewer plants, less food and fewer huts. The line of year 50 has more huts than before. Three storms come between year 104 and year 109, and the tribe goes from 126 people to 116. Fifteen years later it has 128. Another seed gives other storms: `examples/tribe.sh 7`.
 
-## What the four examples do in another way, because the language lacks a part
+## Modeling choices in the four simulations
 
-Each point has the way that the examples use now.
-
-- **No random number in source.** The script `tribe.sh` draws the storms. The runtime has a generator for kernels (ADR 0002), and source cannot reach it.
-- **No switch in a law.** A law has no `if`, and source cannot state a phenomenon that exists only while a condition holds. So a thermostat, the louvers and the shadow of the Earth are soft switches: a quotient that goes from 0 to 1, such as `x / (x + 1)`. The type `#Switch` in `satellite.quad` is one.
-- **No functions.** A law has `+ - * /` only. A power is a product of the same value, and the law of Arrhenius is a fifth power. No law has a square root, a sine or a largest value.
-- **No clock.** A law cannot read the time. The place of the satellite is two stocks that turn around each other.
-- **Two phenomena cannot each connect to the other.** The message is "instance band refers to itself". In `tribe.quad` the camp connects to the tribe, and the deaths in a storm are an interaction of the camp.
-- **A port cannot show a field with a default.** The message is "adds a constraint to it". In `tribe.quad` the instance gives `storm: 0`.
-- **A field cannot share a value that is behind a connection.** `louver: #Switch & { in: .part.temperature }` is an error. The field has the mark `@derived`, and a law gives it the value: `.louver.in == .part.temperature`.
-- **A world with many laws is slow.** The satellite has about 650 laws and propagators, and each step of the orbit runs many of them. Twelve hours of the satellite need 18 seconds. Ten hours of the plant, with 123 laws and kernels, need 3 seconds.
+- The [tribe script](tribe.sh) generates storms from a seed. Kernel code can use the [runtime generator](../include/quad/random.h).
+- A thermostat, louvers and a shadow use continuous factors such as `x / (x + 1)`.
+  For a discrete model transition, use a `#Map` condition. For a named subject's lifetime, use [`#Lifetime`](../docs/observations.md#bindings-and-lifetimes).
+- Arithmetic laws support addition, subtraction, multiplication and division.
+  The reactor expresses a fifth power by multiplication.
+- The satellite represents its position with two stocks. For an external question about a threshold over time, use [`#Timeline` and `#Crossing`](../docs/observations.md#continuous-interval-questions).
+- Direct circular instance references fail during compilation. The camp connects to the tribe, and a camp interaction accounts for deaths in storms.
+  Two-way finite feedback can use [an interaction with two ports](../tests/data/observe/feedback.quad).
+- A port connection cannot impose a default on the connected field. In `tribe.quad`, the instance supplies `storm: 0`.
+- A field cannot share a node through a port connection. The satellite marks the local field `@derived` and states the law `.louver.in == .part.temperature`.
+- The cost of a step depends on which propagators run and which answers the reader requests.
+  Use the [measurement guide](../docs/build.md#measure-production-execution) to compare workloads.

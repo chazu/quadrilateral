@@ -1,20 +1,28 @@
 # Quadrilateral research
 
-The [seven milestones report](docs/milestones.md) records the objectives, acceptance checks and results of the completed research series. The [scale report](proto/plan/SCALE.md) gives the performance and adoption decisions.
+[Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md) connects relational semantics, observation history, exact refinement and typed feature structures.
+The [seven research milestones](docs/milestones.md) define the experiments and the evidence for each result.
 
-The [production adoption record](docs/production.md) maps each result to the compiler, public C API, runtime and standard command-line tool.
-Use [the observation guide](docs/observations.md) for programs and [the production comparison](docs/reports/production-performance.md) for measured costs.
-Run `make observer-example` for an editable history. Run `make standalone-test` to verify a clean production build without the research sources.
+## Choose an executable
 
-Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
+| Purpose | Command | Guide |
+| --- | --- | --- |
+| Run a simulation or follow observations | `make all`, then `build/quad run FILE...` | [Production CLI](docs/cli.md) |
+| Replay an editable history from C | `make observer-example` | [Observation contracts](docs/observations.md) |
+| Inspect production costs and defaults | `make production-bench` and `make profile-bench` | [Measurements](docs/reports/production-performance.md) and [execution defaults](docs/production.md#execution-defaults) |
+| Inspect research witnesses and benchmark policies | `make plan-demo` | [Research planner](proto/plan/README.md) and [research scale results](proto/plan/SCALE.md) |
+| Run experiments and counterexamples | `make research` | [Focused Make targets](docs/build.md#research-executables) |
+| Run the production and research suites | `make test` | [Test scopes](docs/build.md#choose-a-test-scope) |
+| Check every controlled cubic | `make precision` | [Single-tap proof](proto/observations/PRECISION.md) |
 
-Run `make plan-demo` for [the unified executable](proto/plan/README.md). The [planner results](proto/plan/RESULTS.md) compare three exact methods and automatic selection on the same programs.
+The [public C interfaces](docs/production.md#public-interfaces) and `build/quad` operate independently of the research executables.
+`make standalone-test` checks this separation in an archive of the committed source.
+The limits and timings in a research report apply to the named experiment.
 
-Run `make research` for the research suites or `make test` to include the runtime tests. Run `make precision` for all 65,536 controlled cubics.
+## Research questions
 
-## Original research plan
-
-The first milestone defined claims an evaluator could fail. Keep the C runtime and use it as one implementation under test. The [design questions](quadrilateral-design.md#18-open-questions) set the agenda. The [original discussion](Brigadoon%20Triangle%20Language%20%282026-11-20%29.md#L1014-L1020) distinguishes the meaning of a law from the directions in which a kernel can evaluate it.
+The [design questions](quadrilateral-design.md#18-open-questions) set the agenda.
+The [design discussion](Brigadoon%20Triangle%20Language%20%282026-11-20%29.md#L1014-L1020) distinguishes the meaning of a law from the directions in which a kernel can evaluate it.
 
 ## Acceptance criteria
 
@@ -22,9 +30,11 @@ The first milestone defined claims an evaluator could fail. Keep the C runtime a
 2. **Differential semantics** (questions 3, 7, issues `quad-ijx.5`, `quad-atj.4`). Attempt to reconstruct observations from the base log alone. Maintain one recursive positive query with cell feedback. Compare each signed update with a fresh fixed point, including removal of multiple supports, cycles, model switches, lifecycle, restore and replay. Count global inspection separately from work in unrelated components.
 3. **Fidelity** (questions 4, 6, 8, 10, issues `quad-ft5.1`, `quad-ft5.2`, `quad-h21.5`). Reuse the first relation. Check every block and input for trace and successor agreement. Require fewer blocks than states, at most two observable outcomes per block/input and exactly one for an exact deterministic quotient. Find an endpoint-only counterexample. Reconstruct only from reachable witnesses and invalidate a prediction on a mid-horizon input change before committing dependent work.
 
-## Decisions
+## Evaluation method
 
-Defer the original design question about runtime selection during this milestone. Use one clock and the existing C interface. Keep new mechanisms in a prototype until they survive the comparisons. A counterexample is a result. Record the smaller surviving claim and the next obligation before expanding the language, choosing a differential backend or automating model selection. No domain demonstration is an acceptance criterion.
+Each experiment states the guarantee under test and the evidence it needs.
+A counterexample limits the claim. An optimization needs both a correct reference answer and a cost comparison.
+The [production planner](docs/production.md) uses one world clock and checks whether each specialization applies to the declared laws.
 
 ## Results on the first finite fragment
 
@@ -34,7 +44,7 @@ Run `make research` from the repository root. It builds the C harness and reads 
 
 **The finite fragment supports one meaning. Local inference misses some consequences.** A state consists of two nonnegative integers summing to two, a phase bit and a private tag bit. A typed port supplies a swap bit and whether time elapses. A swap exchanges the integers and complements both bits. A public pulse occurs on an elapsed swap from phase one. The observation is the first coordinate at the endpoints plus that interval event. A zero-duration identity is a constraint check, a zero-duration swap is a jump, and an elapsed step is an evolution.
 
-[The independent predicate](proto/semantics/relation.c) uses conservation and permutation. The unified declaration uses arithmetic differences, shared paths and Boolean laws. The harness fixes the finite input universe and existentially hides intermediates. It checks both balanced and unbalanced candidates. The published language still relies on external code for the act of committing a transition.
+[The independent predicate](proto/semantics/relation.c) uses conservation and permutation. The unified declaration uses arithmetic differences, shared paths and Boolean laws. The harness fixes the finite input universe and existentially hides intermediates. It checks both balanced and unbalanced candidates. This experiment commits through host calls. The [authority contract](docs/observations.md#authority-over-a-successor) specifies when a finite program can publish a chosen successor.
 
 | Obligation | Result |
 |---|---|
@@ -58,7 +68,8 @@ All 54,432 two-law networks agreed in both insertion orders and preserved all so
 
 The harness checked all 512 combinations of six directed edges and three seeds under all nine single-bit flips and reversals. All 4,608 transitions and their reversals matched independent matrix closure. Counting setup and repositioning between inputs, maintenance made 26,456 join probes and zero in the disconnected partition after initialization. The checker inspected 19,457 partitions. The units differ. These counts establish locality under known partitioning. Measuring speed requires a separate benchmark.
 
-Eight recorded world calls produced identical deltas on replay. They included multiple supports, deletion of the last support, a cycle and changes at the same world time. Restoring a snapshot over a different live view removed stale results. A separate run checked six internal boundaries. The observer combines the base log with explicit checks for a model switch and a change of existence. It matched a full read on all six, including four structural changes and two unchanged views. This uses hand-declared dependencies and one known binding per model. Automatic discovery of dirty partitions and a production change stream remain open.
+Eight recorded world calls produced identical deltas on replay. They included multiple supports, deletion of the last support, a cycle and changes at the same world time. Restoring a snapshot over a different live view removed stale results. A separate run checked six internal boundaries. The observer combines the base log with explicit checks for a model switch and a change of existence. It matched a full read on all six, including four structural changes and two unchanged views. This experiment uses hand-declared dependencies and one known binding per model.
+The production compiler [derives observation dependencies](docs/observations.md#locality). A [subscription](docs/observations.md#subscriptions) delivers signed changes and replacement snapshots.
 
 ### 3. Endpoint equality loses causal information
 
@@ -68,13 +79,13 @@ Unioning outcomes instead of splitting gives a sound three-block enclosure with 
 
 Through depth four, the three-block model admitted 1,680 realizable prefixes and 270 impossible next extensions. The six-block model admitted 2,040 prefixes and zero impossible extensions. Counts start from each model's own blocks and stop at the first impossible extension. Reconstruction filters reachable fine states by the observed history, compares them to replay from all initial witnesses, and repeats seeded selection for four seeds. An empty set refuses reconstruction. Storing witnesses can cost more than retaining phase. This test does not measure runtime savings.
 
-## Second series completed
+## Finite relations and observability
 
 [What must a model preserve?](proto/observations/README.md) tests every binary transition relation and compiles observation requests into a differential stream. It measures the information necessary for reification and checks where typed feature structures suffice. Run `make observations` for that series or `make observation-bench` to include the larger cost experiment.
 
 ## Dynamic observations
 
-[The third experiment](proto/observations/DYNAMIC.md) changes subscriptions on a live world, checks exact differences against a continuously detailed run and measures reconstruction cost. Run `make dynamic` or `make dynamic-bench`. Typed observation demand drove exact switches. Replay concentrated work at refinement. Compact composition saved CPU on large vectors and still needed a full checkpoint. Keep model selection experimental until it also works for updates without compact composition.
+[The dynamic experiment](proto/observations/DYNAMIC.md) changes subscriptions on a live world, checks exact differences against a continuously detailed run and measures reconstruction cost. Run `make dynamic` or `make dynamic-bench`. Typed observation demand drove exact switches. Replay concentrated work at refinement. Compact composition saved CPU on large vectors and still needed a full checkpoint. The [production selector](docs/observations.md#automatic-selection) requires an explicit policy and a recovery certificate for reduced detail.
 
 ## Nonlinear extension
 
@@ -82,11 +93,11 @@ Through depth four, the three-block model admitted 1,680 realizable prefixes and
 
 ## Multiple moving observers
 
-[Shared causal dependencies](proto/observations/MOVING.md) tests automatic merging, temporal reuse and an online choice between sparse and continuous evaluation. Run `make moving` or `make moving-bench`. The crossover depends on observer motion, overlap, history retention and delivery cost. Bound memory and promotion latency before considering a production policy.
+The [moving-reader experiment](proto/observations/MOVING.md) tests automatic merging, temporal reuse and an online choice between sparse and continuous evaluation. Run `make moving` or `make moving-bench`. The crossover depends on observer motion, overlap, history retention and delivery cost. The [production comparison](docs/reports/production-performance.md#latency-and-memory) reports memory and promotion latency separately.
 
 ## Derivation from declared laws
 
-[Law inference](proto/observations/INFERENCE.md) derives state dependencies, total updates and sufficient recovery bounds from inherited typed equations. Run `make infer` for the suite or `make infer LAW=gated` for a recoverable law that required a later proof by residues. A proved bound permits replay. Its cost still depends on the observation schedule.
+[Law inference](proto/observations/INFERENCE.md) derives state dependencies, total updates and sufficient recovery bounds from inherited typed equations. Run `make infer` for the suite or `make infer LAW=gated` for a law whose certificate uses residues modulo four. A proved bound permits replay. Its cost still depends on the observation schedule.
 
 ## Recovery from observation history
 
@@ -94,7 +105,16 @@ Through depth four, the three-block model admitted 1,680 realizable prefixes and
 
 ## Observation history as a resource
 
-Review of `b706d43` and `4015466` on 2026-12-26. Both passed `make test` (310 runtime tests, 1,893,031 checks, plus the research suites). An independent reverse search started with disagreeing endpoints and followed compatible predecessors through unordered state pairs, including equal pairs. Paths as long as the pair count imply a cycle. It reproduced 1,840 versus 35,712 and 117 versus 7,245 recoverable laws without and with readings. This supports the merge.
+An independent reverse search starts with disagreeing endpoints and follows compatible predecessors through unordered state pairs, including equal pairs.
+Paths as long as the pair count imply a cycle.
+The search agrees with the [recovery experiment](proto/observations/RECOVERY.md) on both finite families.
+
+| Family | Commands suffice | Commands and readings suffice |
+| --- | ---: | ---: |
+| 65,536 deterministic four-state laws | 1,840 | 35,712 |
+| 117,649 total three-state relations | 117 | 7,245 |
+
+The independent check uses revisions `b706d43` and `4015466`. See [the verification record](docs/production.md#recorded-results) for the production suite.
 
 The polynomial proof gives sufficient command windows. The finite proof decides a minimum depth for two fixed evidence policies. Neither prices individual observations or settles which facts can expire while a reader stays ready. The passive benchmark needs a producer. On arm64 with Apple Clang 21 at `-O2`, 128 requests took 4.106, 2.287 and 2.237 µs for words, history and full planes respectively. At 256, words won. Layout explains much of the apparent gain. Exactness alone cannot select a policy.
 
@@ -104,7 +124,7 @@ The polynomial proof gives sufficient command windows. The finite proof decides 
 2. Minimize the long-run cost of keeping every sliding window sufficient. Prove a lower bound for arbitrary fixed schedules. Test whether repeating a cheapest single window attains it.
 3. Treat corrections as changes to evidence at fixed simulated times. Compare incremental composition with fresh replay and cached prefixes. Check refusals, restored alternatives and signed differences. Measure update time and storage, including cases where the extra index loses.
 
-Keep this work in the finite prototype. Only recommend an index or retention rule under the evidence, latency and cost assumptions it actually meets.
+The finite experiment compares indexes under explicit assumptions about evidence, latency and cost. The [runtime](docs/observations.md#checkpoints) enforces the declared history and edit windows.
 
 [The history experiment](proto/observations/HISTORY.md) derives sufficient sets of dated fields for a requested observation. Run `make history`. Forgetting and identification both eliminate pairs of paths that disagree on the answer.
 
@@ -112,16 +132,16 @@ Keep this work in the finite prototype. Only recommend an index or retention rul
 
 [Storage under corrections](proto/observations/HISTORY.md#how-much-history-must-survive-arbitrary-corrections) gives a tight state count for arbitrary replacements without old values. A three-step forgetting horizon can coexist with memory that grows linearly in the editable history length. The extra information lets the reader detect contradictions after later edits.
 
-## Closing the four project questions
+## Four project questions
 
-The following plan guided the work on `research/relational-recovery`. The prototypes preserve the production interfaces. Require a precise success condition, an executable comparison and a failure case before recommending a mechanism.
+Each question has a success condition, an executable comparison and a failure case.
 
 1. **Refinement.** Derive a joint bound for a sealed prefix, recent corrections and a restart deadline. Check it against independent minimization. Test whether a symbolic law can avoid enumerating states.
 2. **Relations.** Determine when an exact local abstraction stays exact after composition through typed ports. Include shared choices, feedback and missing transitions. Separate computing possible tuples from committing a choice.
 3. **Observations.** Check which changes a declared reader must see across model and value changes. Deliberately challenge the dependency and delivery contracts against fresh reads of actual worlds.
 4. **Feature structures.** Test a small set of operations on typed records against unification, full recomputation and a specialized evaluator. Include duplicate supports, cyclic deletion and time. Establish which operations need state and when to refuse a specialization.
 
-Finish with a project decision for each question. Distinguish mathematical results, finite tests, measurements and remaining assumptions. A general negative answer can settle a question. Avoid choosing a production architecture from a single workload.
+The [project decisions](docs/production.md#execution-defaults) distinguish proofs, finite checks and workload measurements.
 
 ### Refinement after a restart
 
@@ -175,6 +195,6 @@ Finish with a project decision for each question. Distinguish mathematical resul
 
 [Evaluator dispatch](proto/interfaces/MODES.md) depends on the requested direction and whether type identity remains visible. Unification alone cannot certify input coverage or guarantee all answers. Run `make modes`.
 
-## Unified executable milestone
+## Research planner
 
-[Observation-driven execution](proto/plan/README.md) compiles Boolean laws and typed requests into one executable. It derives exact dependencies, joint answers, minimum replay windows and counterexamples. It validates evidence before eviction and switches between continuous, incremental and deferred evaluation. Run `make plan-test` for correctness and `make plan-bench` for the [measured tradeoffs](proto/plan/RESULTS.md).
+[The research planner](proto/plan/README.md) compiles Boolean laws and typed requests for `build/quad-plan`. It derives exact dependencies, joint answers, minimum replay windows and counterexamples. It validates evidence before eviction and switches between continuous, incremental and deferred evaluation. Run `make plan-test` for correctness and `make plan-bench` for the [measured tradeoffs](proto/plan/RESULTS.md).

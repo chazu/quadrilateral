@@ -1,8 +1,9 @@
 # Deriving execution guarantees from laws
 
-**Update.** [The scalar follow-up](PRECISION.md) now certifies `gated`, improves two bounds and tests a cache overflow. The evidence below records the original pass.
+The [scalar residue proof](PRECISION.md) certifies `gated`, tightens two bounds and tests a cache overflow.
+This report isolates the coefficient and parity tests. See [wrapping words](../../docs/observations.md#wrapping-words) for the production compiler and runtime.
 
-The [moving-observer experiment](MOVING.md) started with a known stencil and a hand proof of bounded history. Here the input is an inherited equality on a typed structure. The research pass in [infer.c](infer.c) derives a conservative dependency set, a sufficient replay depth when possible and, separately, an update for the total when it can prove one. [moving.c](moving.c) consumes the first two. The total is checked against a full run. The production compiler and native kernel interface are unchanged.
+The [moving-observer experiment](MOVING.md) started with a known stencil and a hand proof of bounded history. Here the input is an inherited equality on a typed structure. The research pass in [infer.c](infer.c) derives a conservative dependency set, a sufficient replay depth when possible and, separately, an update for the total when it can prove one. [moving.c](moving.c) consumes the first two. The total is checked against a full run. The [production word plan](../../include/quad/word.h) exposes the normalized polynomial and the retained source equality.
 
 ## Run it
 

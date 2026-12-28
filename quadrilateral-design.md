@@ -1,7 +1,8 @@
 # Quadrilateral design document
 
 **Date:** 2026-11-20
-**Status:** Exploratory. No implementation exists.
+**Scope:** Exploratory design. The [project guide](README.md) describes the C11 implementation.
+See [the production contracts](docs/production.md) for checked behavior and [the examples](examples/README.md) for executable syntax.
 **Source:** `Brigadoon Triangle Language (2026-11-20).md`, a voice conversation with ChatGPT.
 
 This document extracts the design content of the source conversation. Each design point has one of three statuses:
@@ -14,7 +15,7 @@ The source transcript writes "Brigadoon" for the project name. The repository is
 
 ## 1. Purpose
 
-Quadrilateral is an experimental fork of Triangle. Triangle is the typed feature-structure language in the Bruggadung project. A typed feature structure is a record of named features with typed values, which can be combined with another record by unification.
+Quadrilateral is a [C11 successor to Triangle](docs/adr/0003-successor-to-triangle-in-c.md). Triangle is the typed feature-structure language in the Bruggadung project. A typed feature structure is a record of named features with typed values, which can be combined with another record by unification.
 
 Triangle largely imitates the syntax of CUE, and to a large extent its semantics. The transcript writes "QLang". This document reads that as CUE, because ChatGPT calls Triangle "CUE-like". Triangle is an authoring language for simulation content. The first application is a roguelike or management game in the style of Dwarf Fortress.
 

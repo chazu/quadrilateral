@@ -1,6 +1,8 @@
 # Temporal observations and safe advances
 
-[Milestone 4](../../docs/milestones.md#4-temporal-semantics) adds a continuous path question to the planner.
+[Milestone 4](../../docs/milestones.md#4-temporal-semantics) tests continuous paths under a speed bound in `quad-plan`.
+The production [timeline trace](../../docs/cli.md#timeline-traces) also supports `clock NAME`, corrections and sealing.
+Its [advance bound](../../docs/observations.md#the-conservative-advance-bound) includes kernel events and horizons.
 
 ```sh
 make plan-test

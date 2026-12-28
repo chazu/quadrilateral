@@ -1,6 +1,8 @@
 # 1. Compositional planning
 
-Run `make plan`, then use the [coupled program](examples/coupled.quad).
+Run `make plan` for the research evaluator. Use the [coupled program](examples/coupled.quad) to inspect its groups.
+For production, see [connected finite components](../../docs/observations.md#connected-finite-components).
+The `quad` command takes `--trace FILE --policy composed` and reports a reason when the program requires joint evaluation.
 
 ```sh
 p=proto/plan/examples
