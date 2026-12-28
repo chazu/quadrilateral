@@ -2,6 +2,8 @@
 
 The [seven milestones report](docs/milestones.md) records the objectives, acceptance checks and results of the completed research series. The [scale report](proto/plan/SCALE.md) gives the performance and adoption decisions.
 
+The [production implementation backlog](docs/production.md) maps these results to the compiler, the public C API, the runtime and the standard command-line tool.
+
 Start with [Four answers for Quadrilateral](docs/reports/2026-12-26-relational-model.md). It connects the proofs, counterexamples and timings to the choice of computational primitives.
 
 Run `make plan-demo` for [the unified executable](proto/plan/README.md). The [planner results](proto/plan/RESULTS.md) compare three exact methods and automatic selection on the same programs.
