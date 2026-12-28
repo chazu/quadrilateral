@@ -112,3 +112,42 @@ void test_relation_index(void)
     qrel_free(store);
     qi_free(ir);
 }
+
+/* Before and after the simultaneous replacement there is no path
+ * from a to e. Mixing either half of one version with the other can
+ * create three products of INT64_MAX by INT64_MAX. */
+void test_relation_cancellation(void)
+{
+    QIr *ir=t_program(
+        "#P:#Phenomenon & {bit:bool}\np:#P\nflag:#Observe & {path:\"p.bit\"}\n"
+        "ab:#Fact & {field:\"flag\",row:{source:\"a\",target:\"b\"}}\n"
+        "cd:#Fact & {field:\"flag\",row:{source:\"c\",target:\"d\"}}\n"
+        "de:#Fact & {field:\"flag\",row:{source:\"d\",target:\"e\"}}\n"
+        "join:#Rule & {body:#Follow,timing:\"once\",support:\"count\"}\n");
+    if (!ir) return;
+    const QiRelations *s=ir->relations;
+    CHECK(s->size==5 && s->rules[0].indexed);
+    const char *names[]={"b","c","d"};
+    for (unsigned mode=QREL_AUTO; mode<=QREL_INDEX; mode++) {
+        QrelStore *store=qrel_new(s);
+        CHECK(!qrel_method(store,mode));
+        const QrelFrame *f;
+        QrelChange rows[6];
+        for (unsigned i=0; i<3; i++) rows[i]=(QrelChange){0,qrel_key(s,names[i],"e"),INT64_MAX};
+        CHECK(!qrel_revise(store,rows,3,false,&f) && f->count==3);
+        for (unsigned i=0; i<3; i++) {
+            rows[i].delta=-INT64_MAX;
+            rows[i+3]=(QrelChange){0,qrel_key(s,"a",names[i]),INT64_MAX};
+        }
+        CHECK(!qrel_revise(store,rows,6,false,&f) && f->count==6);
+        CHECK(qrel_support(store,1,qrel_key(s,"a","e"))==0);
+        QrelChange too_many={0,qrel_key(s,"b","e"),2};
+        CHECK(qrel_revise(store,&too_many,1,false,&f)==QW_ETYPE);
+        CHECK(qrel_support(store,0,too_many.key)==0 && qrel_support(store,1,qrel_key(s,"a","e"))==0);
+        too_many.delta=1;
+        CHECK(!qrel_revise(store,&too_many,1,false,&f));
+        CHECK(qrel_support(store,1,qrel_key(s,"a","e"))==INT64_MAX);
+        qrel_free(store);
+    }
+    qi_free(ir);
+}

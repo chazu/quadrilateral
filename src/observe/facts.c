@@ -188,9 +188,9 @@ static QwStatus scan(const QiRule *r, const int64_t *in, int64_t *result, QrelFr
     return QW_OK;
 }
 
-/* Visit the two indexes of changed keys. For new operands x,y and
- * old a,b the difference is (x-a)*b + x*(y-b). Presence needs only
- * a fresh probe for affected outputs, even for circular input aliases. */
+/* Visit each affected pair once. When both operands changed, the
+ * left index owns the pair. The two actual products must fit the
+ * count range. A cross-version product has no such bound. */
 static QwStatus join(const QrelStore *s, const QiRule *r, const int64_t *old,
                      int64_t *fresh, uint32_t t, QrelFrame *out)
 {
@@ -219,8 +219,9 @@ static QwStatus join(const QrelStore *s, const QiRule *r, const int64_t *old,
                 if (r->mode==QREL_PRESENT) { delta[m.result]=1; continue; }
                 int64_t x=operand(r,after,m.left), y=operand(r,after,m.right);
                 int64_t a=operand(r,before,m.left), b=operand(r,before,m.right);
-                if (x && y>INT64_MAX/x) { free(delta); return QW_ETYPE; }
-                delta[m.result]+=axis ? (__int128)x*(y-b) : (__int128)(x-a)*b;
+                if (axis && x!=a) continue;
+                if ((x && y>INT64_MAX/x) || (a && b>INT64_MAX/a)) { free(delta); return QW_ETYPE; }
+                delta[m.result]+=(__int128)x*y-(__int128)a*b;
             }
         }
     }
