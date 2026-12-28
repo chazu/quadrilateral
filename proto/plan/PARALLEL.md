@@ -30,3 +30,11 @@ make -j6 CC=clang BUILD=build/tsan CFLAGS="-O1 -g -fsanitize=thread -fno-omit-fr
 TSAN_OPTIONS=halt_on_error=1 build/tsan/plan-test
 TSAN_OPTIONS=halt_on_error=1 sh proto/plan/tests/parallel.sh build/tsan/quad-plan
 ```
+
+## Combined check
+
+The [integration test](tests/combined.sh) adds a counted join, closure, a delayed pipe and two eligible representations to the coupled port graph. It uses 131 lanes so boundaries cut across uneven partitions. A third projection hides a required input. The compiler rejects it.
+
+Three witnesses on one side and five on the other produce 15 supports. Dropping, restoring and dropping the field again gives −15, +15 and −15 at the same tick. The delayed pipe keeps its previous result across all three revisions. It retracts that result at the next step. With all lanes contributing on both sides, the join gains 17,161 supports.
+
+All 2,460 revisions matched the continuously detailed control. The test uses four policies and one, three and four workers. The automatic policy switches representations. The composed policy partitions the graph. These are alternative implementations of the same joint stream. Neither profile splits an individual lane across threads.
