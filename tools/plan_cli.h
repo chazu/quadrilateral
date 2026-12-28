@@ -7,4 +7,5 @@ typedef struct {
     bool joint, verify, quiet;
 } PlanArgs;
 int plan_run(const QIr *ir, const PlanArgs *opt);
+void print_relations(const QiRelations *s, const QrelFrame *f);
 #endif

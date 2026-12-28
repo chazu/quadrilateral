@@ -59,6 +59,7 @@ typedef struct QiRelation {
     bool total, deterministic;
     QpRecovery recovery;
     const QiComposition *composition;
+    const QiRelations *relations;
 } QiRelation;
 
 /* Unknown bits must have zero payload. A missing reading, a supplied

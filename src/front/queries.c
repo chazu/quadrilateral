@@ -9,7 +9,9 @@ const char qi_query_prelude[] =
     "#Population: {lanes:%count, history:%count, edits:%count, proof:%count}\n"
     "#Register: {before:text, after:text, initial:bool}\n"
     "#Command: {path:text, source:text}\n"
-    "#Reading: {path:text, source:text}\n";
+    "#Reading: {path:text, source:text}\n"
+    "#Arc: {source:text, target:text}\n"
+    "#Fact: {field:text, row:#Arc}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -288,6 +290,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
         }
     }
     bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
+    if (ok) ok = qi_compile_facts(f, ir, order);
     free(order);
     return ok && !f->nerrors;
 }

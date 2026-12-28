@@ -179,3 +179,9 @@ build/quad explain tests/data/observe/coupled.quad
 Use `qp_explain` to obtain the same text from C. A request for the latest value needs only `unit.c`. A complete suffix of length one answers that request. Widening to the oldest value requires three steps. The counterexample for predictive replay includes two legal prefixes, a two-step common suffix and a distinguishing continuation. A zero result mask indicates a rejected continuation. A repeatable word returns to the same pair of alternatives, possibly in reverse order.
 
 Proofs depend on the declared relation and allowed evidence. Pricing depends on demand and the execution policy. Inspect the policy and reason in the trace for the runtime decision.
+
+## Typed relations
+
+The [fact declarations](../tests/data/observe/facts.quad) map named truth observations to rows with two text fields. Use `#Fact` with a `field` and a `row` of type `#Arc`. Participant names sort lexically. Repeated names have the same key, including through inherited types. Only an observed true value contributes support. An absent, false or unknown field cannot assert a fact.
+
+Read the base table with `qo_support(replica, QREL_BASE, qrel_key(ir->relations, source, target))`. The frame reports signed changes under `relations`. The CLI prints these with `--changes`. Support counts belong to the subscriber. The compiled feature structures stay immutable.

@@ -335,3 +335,12 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     qp_close(run.m);
     return rc;
 }
+
+void print_relations(const QiRelations *s, const QrelFrame *f)
+{
+    for (uint32_t i=0; i<f->count; i++) {
+        const QrelChange *d=&f->changes[i];
+        printf("relation=%s source=%s target=%s delta=%+" PRId64 "\n",
+               qrel_table(s,d->table),s->names[d->key/s->size],s->names[d->key%s->size],d->delta);
+    }
+}

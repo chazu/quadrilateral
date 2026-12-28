@@ -1,0 +1,9 @@
+#Evidence: #Phenomenon & {x:bool, y:bool, z:bool}
+unit:#Evidence
+first:#Observe & {path:"unit.x"}
+second:#Observe & {path:"unit.y"}
+third:#Observe & {path:"unit.z"}
+#Shared: #Arc & {source:"north",target:"center"}
+a:#Fact & {field:"first", row:#Shared}
+b:#Fact & {field:"second", row:{source:"north",target:"center"}}
+c:#Fact & {field:"third", row:{source:"center",target:"south"}}

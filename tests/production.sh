@@ -98,3 +98,9 @@ grep -q 'counterexample for predictive replay' "$d/why"
 "$quad" explain "$dir/feedback.quad" >"$d/refplan"
 "$quad" explain "$d/swapped" >"$d/plan"
 cmp "$d/refplan" "$d/plan"
+"$quad" check "$dir/facts.quad" >/dev/null
+"$quad" ir "$dir/facts.quad" | grep -q 'fact a from first: north -> center'
+"$quad" run "$dir/facts.quad" --changes --until 2 --every 1 \
+    --set unit.x=true@0 --set unit.y=true@1 --set unit.x=false@2 >"$d/facts"
+test "$(grep -c 'relation=facts source=north target=center delta=+1' "$d/facts")" = 2
+grep -q 'relation=facts source=north target=center delta=-1' "$d/facts"

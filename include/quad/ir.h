@@ -362,6 +362,7 @@ typedef struct QIr {
     uint32_t      ndeps;
     QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
     uint32_t      nops;
+    struct QiRelations *relations;
     struct QiRelation *relation; /* optional finite law and evidence contract, quad/plan.h */
     QiLifetime   *lifetimes;
     uint32_t      nlifetimes;

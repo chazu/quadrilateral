@@ -1,0 +1,70 @@
+#include "front/queries.h"
+#include "quad/plan.h"
+#include <stdio.h>
+
+/* The dictionary comes from the program. A participant and an alias
+ * with the same resolved name share their key, independent of order. */
+static int by_text(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+bool qi_compile_facts(Front *f, QIr *ir, const InstInfo **order)
+{
+    size_t n=0;
+    for (size_t i=0; i<f->insts.n; i++) n+=qi_has_role(f,order[i],"quad.#Fact");
+    if (!n) return true;
+    QiRelations *s=qf_alloc(ir->mem,sizeof *s);
+    s->tables=1;
+    s->names=qf_alloc(ir->mem,2*n*sizeof *s->names);
+    s->facts=qf_alloc(ir->mem,n*sizeof *s->facts);
+    uint32_t used=0;
+    for (size_t i=0; i<f->insts.n; i++) {
+        const InstInfo *in=order[i];
+        if (!qi_has_role(f,in,"quad.#Fact")) continue;
+        const char *key=qi_string(f,ir,in->node,"field");
+        uint32_t v=qo_find(ir,key);
+        const QfNode *row=qi_field(f,in->node,"row");
+        const char *a=row ? qi_string(f,ir,row,"source") : NULL;
+        const char *b=row ? qi_string(f,ir,row,"target") : NULL;
+        if (!a || !b || !qi_structural(f,in) || v==QI_NONE ||
+            (ir->observations[v].mode!=QI_TRUTH && ir->observations[v].mode!=QI_AT_LEAST &&
+             ir->observations[v].mode!=QI_ALIVE)) {
+            qf_diag(f,true,in->decls.v[0]->loc,"%s: a fact requires a truth observation and two ground names",in->name);
+            return false;
+        }
+        uint32_t field=QI_NONE;
+        if (ir->relation) for (uint32_t j=0; j<ir->relation->outputs; j++)
+            if (ir->relation->field[j]==v) field=j;
+        s->facts[s->nfacts++]=(QiFact){qi_keep_string(ir,in->name),v,QI_NONE,field};
+        s->names[used++]=a;
+        s->names[used++]=b;
+    }
+    const char **sorted=qf_xcalloc(used,sizeof *sorted);
+    memcpy(sorted,s->names,used*sizeof *sorted);
+    qsort(sorted,used,sizeof *sorted,by_text);
+    const char **original=s->names;
+    s->names=qf_alloc(ir->mem,used*sizeof *s->names);
+    for (uint32_t j=0; j<used; j++) if (!j || strcmp(sorted[j],sorted[j-1])) s->names[s->size++]=sorted[j];
+    free(sorted);
+    if (s->size>256) {
+        qf_diag(f,true,order[0]->decls.v[0]->loc,"relation dictionary exceeds 256 distinct names");
+        return false;
+    }
+    s->keys=s->size*s->size;
+    for (unsigned j=0; j<s->nfacts; j++) s->facts[j].key=qrel_key(s,original[2*j],original[2*j+1]);
+    ir->relations=s;
+    if (ir->relation) ir->relation->relations=s;
+    return true;
+}
+
+void qi_facts_text(Buf *b, const QIr *ir)
+{
+    const QiRelations *s=ir->relations;
+    if (!s) return;
+    for (uint32_t i=0; i<s->nfacts; i++) {
+        const QiFact *q=s->facts+i;
+        qf_buf_printf(b,"fact %s from %s: %s -> %s\n",q->name,ir->observations[q->observation].name,
+                      s->names[q->key/s->size],s->names[q->key%s->size]);
+    }
+}

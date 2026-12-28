@@ -1,6 +1,6 @@
 #ifndef QUAD_OBSERVE_H
 #define QUAD_OBSERVE_H
-#include "quad/ir.h"
+#include "quad/relation.h"
 
 /* Observations read a settled boundary. The program and its world must
  * outlive the queries. A missing row differs from unknown truth. */
@@ -27,6 +27,7 @@ typedef struct {
     bool snapshot;
     uint32_t count, reads, invalidations;
     const QoChange *changes;
+    QrelFrame relations;
 } QoFrame;
 
 /* The caller assigns a nonzero identity. The IR must outlive the stream
@@ -47,5 +48,6 @@ QwStatus qo_follow(QoStream *s, const QoReplica *reader, const QoFrame **out);
 QwStatus qo_apply(QoReplica *r, const QoFrame *frame);
 uint64_t qo_revision(const QoReplica *r);
 const QoValue *qo_at(const QoReplica *r, uint32_t index);
+int64_t qo_support(const QoReplica *r, uint32_t table, uint32_t key);
 bool qo_equal(QoValue a, QoValue b);
 #endif

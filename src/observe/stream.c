@@ -1,4 +1,4 @@
-#include "quad/observe.h"
+#include "observe/facts.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -6,6 +6,7 @@ struct QoReplica {
     const QIr *ir;
     uint64_t id, lineage, revision;
     int64_t time;
+    QrelStore *relations;
     QoValue values[];
 };
 
@@ -54,11 +55,21 @@ QoReplica *qo_replica(const QIr *ir, uint64_t id)
     size_t n = ir->nobservations;
     if (n > (SIZE_MAX - sizeof(QoReplica)) / sizeof(QoValue)) return NULL;
     QoReplica *r = calloc(1, sizeof *r + n * sizeof *r->values);
-    if (r) { r->ir = ir; r->id = id; }
+    if (r) {
+        r->ir = ir;
+        r->id = id;
+        r->relations = qrel_new(ir->relations);
+        if (ir->relations && !r->relations) { free(r); return NULL; }
+    }
     return r;
 }
 
-void qo_release(QoReplica *r) { free(r); }
+void qo_release(QoReplica *r) { if (r) qrel_free(r->relations); free(r); }
+
+int64_t qo_support(const QoReplica *r, uint32_t table, uint32_t key)
+{
+    return r ? qrel_support(r->relations,table,key) : 0;
+}
 
 uint64_t qo_revision(const QoReplica *r) { return r ? r->revision : 0; }
 
@@ -87,6 +98,9 @@ QwStatus qo_apply(QoReplica *r, const QoFrame *f)
         if (f->snapshot ? c->remove.kind != QO_ABSENT : !qo_equal(c->remove, r->values[c->field]))
             return QW_ESNAPSHOT;
     }
+    QwStatus status=qrel_validate(r->relations,&f->relations,f->snapshot);
+    if (status) return status;
+    qrel_accept(r->relations,&f->relations,f->snapshot);
     if (f->snapshot) memset(r->values, 0, r->ir->nobservations * sizeof *r->values);
     for (uint32_t j = 0; j < f->count; j++) r->values[f->changes[j].field] = f->changes[j].add;
     r->revision = f->revision;
@@ -110,7 +124,11 @@ QoStream *qo_subscribe(const QIr *ir, uint64_t id, size_t capacity)
 void qo_unsubscribe(QoStream *s)
 {
     if (!s) return;
-    for (size_t i = 0; i < s->capacity; i++) free(s->history[i].storage);
+    for (size_t i = 0; i < s->capacity; i++) {
+        free(s->history[i].storage);
+        qrel_dispose(&s->history[i].frame.relations);
+    }
+    qrel_dispose(&s->replacement.relations);
     free(s->pending);
     qo_release(s->head);
     free(s);
@@ -123,7 +141,11 @@ size_t qo_storage(const QoStream *s)
     size_t n = s->head->ir->nobservations;
     size_t bytes = sizeof *s + s->capacity * sizeof(Entry) + sizeof(QoReplica)
                  + n * sizeof(QoValue) + (n ? n : 1) * sizeof(QoChange);
-    for (size_t i = 0; i < s->capacity; i++) bytes += s->history[i].frame.count * sizeof(QoChange);
+    bytes += qrel_bytes(s->head->relations) + s->replacement.relations.count*sizeof(QrelChange);
+    for (size_t i = 0; i < s->capacity; i++) {
+        bytes += s->history[i].frame.count * sizeof(QoChange);
+        bytes += s->history[i].frame.relations.count * sizeof(QrelChange);
+    }
     return bytes;
 }
 
@@ -165,9 +187,11 @@ QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFra
     Entry *slot = &s->history[r->revision % s->capacity];
     QoChange *rows = f.count ? malloc(f.count * sizeof *rows) : NULL;
     if (f.count && !rows) return QW_ENOMEM;
-    QwStatus st = qo_apply(r, &f);
-    if (st) { free(rows); return st; }
+    QwStatus st = qrel_sample(r->relations,r->values,&f,!reset && f.time>r->time,&f.relations);
+    if (!st) st = qo_apply(r, &f);
+    if (st) { qrel_dispose(&f.relations); free(rows); return st; }
     if (f.count) memcpy(rows, f.changes, f.count * sizeof *rows);
+    qrel_dispose(&slot->frame.relations);
     free(slot->storage);
     slot->storage = rows;
     f.changes = rows;
@@ -197,11 +221,14 @@ QwStatus qo_follow(QoStream *s, const QoReplica *reader, const QoFrame **out)
     }
     /* The previous branch or an expired prefix must never be spliced
      * into the new branch. Return the latest published view as a unit. */
+    qrel_dispose(&s->replacement.relations);
     s->replacement = (QoFrame){ .ir = r->ir, .subscription = r->id, .lineage = r->lineage,
         .revision = r->revision, .snapshot = true, .time = r->time, .changes = s->pending };
     for (uint32_t i = 0; i < r->ir->nobservations; i++)
         if (r->values[i].kind != QO_ABSENT)
             s->pending[s->replacement.count++] = (QoChange){ .field = i, .add = r->values[i] };
+    QwStatus st = qrel_snapshot(r->relations, &s->replacement.relations);
+    if (st) return st;
     *out = &s->replacement;
     return QW_OK;
 }

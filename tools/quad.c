@@ -316,6 +316,7 @@ static bool changes_at(const QIr *ir, QWorld *w, const bool *selected, QoStream 
             printf("+ %s %s\n", ir->observations[c->field].name, value);
         }
     }
+    print_relations(ir->relations, &f->relations);
     return true;
 }
 

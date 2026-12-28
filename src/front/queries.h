@@ -17,4 +17,6 @@ void qi_recovery(QIr *ir);
 void qi_recovery_text(Buf *out, const QIr *ir);
 void qi_compose(QIr *ir);
 void qi_composition_text(Buf *out, const QIr *ir);
+bool qi_compile_facts(Front *f, QIr *ir, const InstInfo **order);
+void qi_facts_text(Buf *b, const QIr *ir);
 #endif
