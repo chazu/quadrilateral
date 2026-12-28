@@ -1,0 +1,11 @@
+%span: {dimension:"m", scale:-3}
+#Instrument: #Phenomenon & {
+    x:%span
+    quarter:%span @derived
+    law: .quarter == .x / 4
+}
+#Span: #Observe & {kind:"%span", path:"meter.quarter"}
+meter: #Instrument
+whole: #Span & {mode:"quanta"}
+fine: #Span & {mode:"decimal"}
+reached: #Span & {mode:"at_least",threshold:%span & 1mm}

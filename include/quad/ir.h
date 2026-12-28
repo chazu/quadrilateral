@@ -318,7 +318,7 @@ typedef struct {
 
 /* Observations are ordered by their public names. An alias retains its
  * source path but resolves to the same cell as its canonical path. */
-typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE } QiObservationMode;
+typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE, QI_QUANTA, QI_DECIMAL, QI_AT_LEAST } QiObservationMode;
 typedef struct { const char *name, *when; } QiLifetime;
 typedef struct {
     const char *name, *path;
@@ -326,6 +326,8 @@ typedef struct {
     uint32_t cell;              /* default cell, or QI_NONE for structure */
     uint32_t owner, port;       /* selector for an active model or binding */
     uint32_t *by_model;         /* one field index per model of owner */
+    uint32_t quantity;           /* declared kind, or QI_NONE */
+    int64_t threshold;           /* quanta of quantity for QI_AT_LEAST */
     uint32_t *dependencies;
     uint32_t ndependencies;
     bool refresh, structural;

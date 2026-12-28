@@ -24,3 +24,12 @@ printf '+ signal unknown\n- signal unknown\n+ signal true\n- signal true\n+ sign
     --set signal.enable=true@1 --set signal.enable=false@2 --set signal.enable=true@3 >"$d/life"
 grep -q '^- sample true lifetime=1' "$d/life"
 grep -q '^+ sample true lifetime=2' "$d/life"
+"$quad" run "$dir/quantity.quad" --changes --until 3 --every 1 \
+    --set meter.x=0.001@0 --set meter.x=0.002@1 --set meter.x=0.003..0.005@2 --set meter.x=-0.004@3 >"$d/quantity"
+grep -q '^@2 .*changes=1 ' "$d/quantity"
+grep -q '^+ fine 0.0005 m' "$d/quantity"
+grep -q '^+ reached unknown' "$d/quantity"
+grep -q '^+ fine -0.001 m' "$d/quantity"
+sed 's/kind:"%span"/kind:"%count"/' "$dir/quantity.quad" >"$d/bad"
+if "$quad" check "$d/bad" >"$d/error" 2>&1; then exit 1; fi
+grep -q 'quantity kind %count does not match' "$d/error"

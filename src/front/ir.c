@@ -236,13 +236,22 @@ char *qi_text(const QIr *ir)
                       ir->lifetimes[i].when ? ir->lifetimes[i].when : "external");
     for (uint32_t i = 0; i < ir->nobservations; i++) {
         const QiObservation *v = &ir->observations[i];
-        static const char *const modes[] = {"bool", "model", "binding", "alive"};
+        static const char *const modes[] = {"bool", "model", "binding", "alive", "quanta", "decimal", "at_least"};
         qf_buf_printf(&b, "observe %s: %s %s", v->name, modes[v->mode], v->path);
         if (v->by_model) {
             const QiPhen *p = &ir->phens[v->owner];
             for (uint32_t m = 0; m < p->nmodels; m++)
                 qf_buf_printf(&b, " %s -> %s", p->models[m], ir->cells[v->by_model[m]].path);
         } else if (v->cell != QI_NONE) qf_buf_printf(&b, " -> %s", ir->cells[v->cell].path);
+        if (v->quantity != QI_NONE) {
+            const QiKind *k = &ir->kinds[v->quantity];
+            qf_buf_printf(&b, " kind %s scale %d", k->name, k->scale);
+            if (v->mode == QI_AT_LEAST) {
+                char limit[80];
+                q_format_decimal(v->threshold, k->scale, limit, sizeof limit);
+                qf_buf_printf(&b, " threshold %s", limit);
+            }
+        }
         if (v->lifetime) qf_buf_printf(&b, " while %s", v->lifetime);
         if (v->refresh) qf_buf_puts(&b, " refresh on sample");
         if (v->structural) qf_buf_puts(&b, " rebind on structure");

@@ -58,3 +58,9 @@ Use `qo_follow` with the reader’s current replica. Apply its returned frame be
 `quad ir` lists the possible inputs to each observation. The compiler follows narrowing edges backward, including every model behind a dynamic port. The stream checks cell changes since its last accepted sample. A structural change invalidates affected bindings. A kernel or operation with incomplete dependency information requires a fresh read. Logging and discarding the base log do not affect the result.
 
 `--changes` reports actual field reads and invalidations separately. These counts exclude solver work and dependency tests. In the independent two-component test, 256 edits caused 256 reads. A full scan required 512. Another 256 unchanged samples required no reads.
+
+## Quantity resolution
+
+An observation of a quantity declares its physical `kind` and one of three modes. `quanta` reports inclusive integer bounds at the kind's scale. `decimal` reports a decimal enclosure in coherent units. `at_least` compares with a typed point of that kind and returns true, false or unknown. The reader compares a fixed field with its exact quanta before decimal rounding.
+
+The [quantity example](../tests/data/observe/quantity.quad) asks for all three answers. The CLI accepts a point or an ordered interval in coherent units. For example, `--set meter.x=-0.004..0.005@1s` supplies an interval from minus four to five millimeters. A fraction of a quantum fails the input check. The C API carries the kind and scale with each interval.

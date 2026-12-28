@@ -231,24 +231,20 @@ static bool set_input(const QIr *ir, QWorld *w, const Switch *in)
         }
         st = qw_input_set(w, c->path, mask);
     } else {
-        char *end;
-        double v = strtod(in->model, &end);
-        if (end == in->model || *end) {
-            fprintf(stderr, "quad: --set %s=%s@%s: the value of a quantity is a number\n", in->phen, in->model, in->when);
-            return false;
-        }
         int scale = ir->kinds[c->kind].scale;
-        for (int i = scale; i < 0; i++) v *= 10;
-        for (int i = scale; i > 0; i--) v /= 10;
-        double whole = floor(v < 0 ? v - 0.5 : v + 0.5);
-        /* a value between two steps of the cell is an error, as in source.
-         * The margin is for a decimal fraction that a double does not hold */
-        if (fabs(v - whole) > 1e-6 * (fabs(whole) < 1 ? 1 : fabs(whole))) {
-            fprintf(stderr, "quad: --set %s=%s@%s: the value is between two steps of the cell, which has the smallest step 10^%d. "
-                            "Give the field a kind with a smaller scale\n", in->phen, in->model, in->when, scale);
+        const char *split = strstr(in->model, "..");
+        size_t n = split ? (size_t)(split - in->model) : strlen(in->model);
+        QInterval value;
+        QStatus status = q_parse_decimal(in->model, n, scale, &value.lo);
+        if (!status && split)
+            status = q_parse_decimal(split+2, strlen(split+2), scale, &value.hi);
+        else if (!status) value.hi = value.lo;
+        if (status || !qi_valid(value)) {
+            fprintf(stderr, "quad: --set %s=%s@%s needs an ordered interval or point at scale %d\n",
+                    in->phen, in->model, in->when, scale);
             return false;
         }
-        st = qw_input(w, c->path, qi_point((int64_t) whole));
+        st = qw_input(w, c->path, value);
     }
     if (st != QW_OK) fprintf(stderr, "quad: --set %s=%s@%s: %s\n", in->phen, in->model, in->when, qw_error(w));
     return st == QW_OK;

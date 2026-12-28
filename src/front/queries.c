@@ -3,7 +3,7 @@
 
 const char qi_query_prelude[] =
     "package quad\n"
-    "#Observe: {path:text, mode:text, lifetime:text}\n"
+    "#Observe: {path:text, mode:text, lifetime:text, kind:text, threshold:_}\n"
     "#Lifetime: {when:text}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
@@ -149,8 +149,15 @@ static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObserva
     const char *mode = qi_string(f, ir, node, "mode");
     *q = (QiObservation){ .name = copy(ir, in->name), .path = qi_string(f, ir, node, "path"),
                            .lifetime = qi_string(f, ir, node, "lifetime"),
-                           .cell = QI_NONE, .owner = QI_NONE, .port = QI_NONE };
+                           .cell = QI_NONE, .owner = QI_NONE, .port = QI_NONE, .quantity = QI_NONE };
     Loc loc = in->decls.v[0]->loc;
+    const char *kind = qi_string(f, ir, node, "kind");
+    const QfNode *limit = qi_field(f, node, "threshold");
+    if (mode && !strcmp(mode, "quanta")) q->mode = QI_QUANTA;
+    if (mode && !strcmp(mode, "decimal")) q->mode = QI_DECIMAL;
+    if (mode && !strcmp(mode, "at_least")) q->mode = QI_AT_LEAST;
+    if (limit && limit->type != f->top && q->mode != QI_AT_LEAST) return false;
+    if (kind && q->mode == QI_TRUTH) return false;
     if (!q->path || (q->lifetime && phenomenon(ir, q->lifetime) == QI_NONE)) return false;
     if (mode && (!strcmp(mode, "model") || !strcmp(mode, "alive"))) {
         q->owner = phenomenon(ir, q->path);
@@ -159,12 +166,30 @@ static bool compile_observation(Front *f, QIr *ir, const InstInfo *in, QiObserva
                (q->mode == QI_ALIVE || (q->owner < ir->nphens && ir->phens[q->owner].nmodels));
     }
     if (mode && !strcmp(mode, "binding")) q->mode = QI_BINDING;
-    else if (mode && strcmp(mode, "truth")) return false;
+    else if (q->mode == QI_TRUTH && mode && strcmp(mode, "truth")) return false;
     if (!resolve_path(ir, q)) return false;
     if (q->mode == QI_BINDING) return true;
     uint32_t n = q->by_model ? ir->phens[q->owner].nmodels : 1;
     for (uint32_t m = 0; m < n; m++) {
         uint32_t c = q->by_model ? q->by_model[m] : q->cell;
+        if (q->mode == QI_QUANTA || q->mode == QI_DECIMAL || q->mode == QI_AT_LEAST) {
+            const QiCell *cell = &ir->cells[c];
+            if (!kind || cell->domain == QI_SET || strcmp(kind, ir->kinds[cell->kind].name)) {
+                qf_diag(f, true, loc, "%s: quantity kind %s does not match %s", in->name, kind ? kind : "(missing)", q->path);
+                return false;
+            }
+            q->quantity = cell->kind;
+            if (q->mode == QI_AT_LEAST) {
+                if (!limit || !(limit->flags & NF_VALUE) || limit->lo != limit->hi ||
+                    limit->lo == Q_NINF || limit->lo == Q_INF ||
+                    f->types.v[limit->type].kind != TK_KIND || strcmp(f->types.v[limit->type].name, kind)) {
+                    qf_diag(f, true, loc, "%s: threshold must be a point of kind %s", in->name, kind);
+                    return false;
+                }
+                q->threshold = limit->lo;
+            }
+            continue;
+        }
         if (!boolean(ir, c)) {
             qf_diag(f, true, loc, "%s: %s must have type bool", in->name, q->path);
             return false;

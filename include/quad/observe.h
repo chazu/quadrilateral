@@ -4,12 +4,13 @@
 
 /* Observations read a settled boundary. The program and its world must
  * outlive the queries. A missing row differs from unknown truth. */
-typedef enum { QO_ABSENT, QO_TRUTH, QO_NAME } QoKind;
+typedef enum { QO_ABSENT, QO_TRUTH, QO_NAME, QO_QUANTA, QO_DECIMAL } QoKind;
 typedef enum { QO_FALSE = 1, QO_TRUE = 2, QO_UNKNOWN = 3 } QoTruth;
 typedef struct {
     QoKind kind;
     uint64_t lifetime;             /* zero without a live instance */
-    union { QoTruth truth; const char *name; };
+    const QiKind *unit;
+    union { QoTruth truth; const char *name; QInterval quanta; QDecIv decimal; };
 } QoValue;
 
 uint32_t qo_find(const QIr *ir, const char *name); /* QI_NONE if absent */

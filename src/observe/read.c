@@ -1,5 +1,6 @@
 #include "quad/observe.h"
 #include <stdio.h>
+#include <inttypes.h>
 #include <string.h>
 
 uint32_t qo_find(const QIr *ir, const char *name)
@@ -57,7 +58,33 @@ QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out)
         *out = (QoValue){0};
         return QW_OK;
     }
-    uint64_t mask = qn_get_set(qw_network(w), (QnCell)(cell - ir->cells));
+    QnCell id = (QnCell)(cell - ir->cells);
+    if (v->quantity != QI_NONE) {
+        const QiKind *k = &ir->kinds[v->quantity];
+        const QNet *net = qw_network(w);
+        if (v->mode == QI_QUANTA) {
+            out->unit = k;
+            out->kind = QO_QUANTA;
+            out->quanta = qn_get(net, id);
+        } else if (v->mode == QI_DECIMAL) {
+            out->unit = k;
+            out->kind = QO_DECIMAL;
+            out->decimal = qn_get_dec(net, id);
+        } else if (cell->domain == QI_INTERVAL) {
+            QInterval a = qn_get(net, id);
+            out->kind = QO_TRUTH;
+            out->truth = a.lo >= v->threshold ? QO_TRUE : a.hi < v->threshold ? QO_FALSE : QO_UNKNOWN;
+        } else {
+            /* ceil is the first representable value at or above the
+             * declared quantum, including a 19-digit threshold. */
+            QDec ceil = qd_of_fixed(qi_point(v->threshold), k->scale).hi;
+            QDecIv a = qn_get_dec(net, id);
+            out->kind = QO_TRUTH;
+            out->truth = qd_cmp(a.lo, ceil) >= 0 ? QO_TRUE : qd_cmp(a.hi, ceil) < 0 ? QO_FALSE : QO_UNKNOWN;
+        }
+        return QW_OK;
+    }
+    uint64_t mask = qn_get_set(qw_network(w), id);
     if (!mask || mask > 3) return QW_ETYPE;
     out->kind = QO_TRUTH;
     out->truth = (QoTruth)mask;
@@ -69,6 +96,17 @@ void qo_format(QoValue value, char *out, size_t size)
     const char *text = value.kind == QO_ABSENT ? "absent" :
         value.kind == QO_NAME ? value.name :
         value.truth == QO_FALSE ? "false" : value.truth == QO_TRUE ? "true" : "unknown";
+    char formatted[256];
+    if (value.kind == QO_QUANTA) {
+        snprintf(formatted, sizeof formatted, "[%" PRId64 ",%" PRId64 "] %s", value.quanta.lo, value.quanta.hi, value.unit->name);
+        text = formatted;
+    } else if (value.kind == QO_DECIMAL) {
+        char num[192];
+        qd_format_interval(value.decimal, num, sizeof num);
+        const char *unit = qi_unit(value.unit->dimension);
+        snprintf(formatted, sizeof formatted, "%s%s%s", num, *unit ? " " : "", unit);
+        text = formatted;
+    }
     if (value.lifetime) snprintf(out, size, "%s lifetime=%llu", text, (unsigned long long)value.lifetime);
     else snprintf(out, size, "%s", text);
 }

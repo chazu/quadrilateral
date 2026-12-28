@@ -22,6 +22,9 @@ struct QoStream {
 bool qo_equal(QoValue a, QoValue b)
 {
     if (a.kind != b.kind || a.lifetime != b.lifetime) return false;
+    if (a.unit != b.unit) return false;
+    if (a.kind == QO_QUANTA) return a.quanta.lo == b.quanta.lo && a.quanta.hi == b.quanta.hi;
+    if (a.kind == QO_DECIMAL) return qd_iv_eq(a.decimal, b.decimal);
     if (a.kind == QO_NAME) return a.name && b.name && !strcmp(a.name, b.name);
     return a.kind == QO_ABSENT || a.truth == b.truth;
 }
@@ -29,6 +32,9 @@ bool qo_equal(QoValue a, QoValue b)
 static bool valid(const QIr *ir, const QiObservation *q, QoValue v)
 {
     if (v.kind == QO_ABSENT) return !v.lifetime;
+    if (q->mode == QI_QUANTA) return v.kind == QO_QUANTA && v.unit == &ir->kinds[q->quantity] && qi_valid(v.quanta);
+    if (q->mode == QI_DECIMAL) return v.kind == QO_DECIMAL && v.unit == &ir->kinds[q->quantity] && qd_iv_valid(v.decimal);
+    if (v.unit) return false;
     if (q->mode == QI_MODEL_NAME || q->mode == QI_BINDING) {
         if (v.kind != QO_NAME || !v.name) return false;
         const QiPhen *p = &ir->phens[q->owner];

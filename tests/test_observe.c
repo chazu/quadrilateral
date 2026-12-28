@@ -249,3 +249,46 @@ void test_observe_locality(void)
     qo_unsubscribe(stream); qo_release(r);
     qw_free(w); qi_free(ir);
 }
+
+void test_observe_quantity(void)
+{
+    const char *src =
+        "%span: {dimension:\"m\", scale:-3}\n"
+        "#Wire:#Port & {value:%span}\n"
+        "#Meter:#Phenomenon & {x:%span, y:%span @derived, alias:#Wire & {value:.y}, law:.y == .x/4}\n"
+        "#Read:#Observe & {kind:\"%span\",path:\"mtr.alias.value\"}\n"
+        "mtr:#Meter\n"
+        "fine:#Read & {mode:\"decimal\"}\n"
+        "whole:#Read & {mode:\"quanta\"}\n"
+        "positive:#Read & {mode:\"at_least\",threshold:%span & 1mm}\n"
+        "raw:#Read & {mode:\"quanta\"}\n"
+        "large:#Observe & {path:\"mtr.x\",kind:\"%span\",mode:\"decimal\"}\n";
+    QIr *ir = program(src);
+    if (!ir) { CHECK(false); return; }
+    QWorld *w = NULL;
+    CHECK(qi_instantiate(ir, 1, NULL, &w, NULL) == QW_OK);
+    if (!w) { qi_free(ir); return; }
+    CHECK(qw_run(w, 0) == QW_OK);
+    QoStream *s = qo_subscribe(ir, 1, 2);
+    QoReplica *r = qo_replica(ir, 1);
+    const QoFrame *f;
+    uint32_t q = qo_find(ir, "whole"), d = qo_find(ir, "fine"), t = qo_find(ir, "positive");
+    for (int lo = -8; lo <= 8; lo++) for (int hi = lo; hi <= 9; hi++) {
+        CHECK(qw_input(w, "mtr.x", (QInterval){lo,hi}) == QW_OK);
+        CHECK(qo_sample(s, w, NULL, &f) == QW_OK && qo_apply(r, f) == QW_OK);
+        QInterval a = qw_get(w, "mtr.y");
+        const QoValue *x = qo_at(r, q), *y = qo_at(r, d);
+        CHECK(x->kind == QO_QUANTA && x->quanta.lo == a.lo && x->quanta.hi == a.hi && x->unit->scale == -3);
+        CHECK(a.lo == lo/4-(lo%4<0) && a.hi == hi/4+(hi%4>0));
+        CHECK(y->kind == QO_DECIMAL && qd_iv_eq(y->decimal, qw_get_dec(w, "mtr.y")));
+        CHECK(qd_iv_eq(y->decimal,(QDecIv){qd_make(lo*25,-5,0),qd_make(hi*25,-5,0)}));
+        CHECK(qo_at(r,t)->truth == (lo>=4 ? QO_TRUE : hi<4 ? QO_FALSE : QO_UNKNOWN));
+    }
+    int64_t big = INT64_C(1234567890123456789);
+    CHECK(qw_input(w, "mtr.x", qi_point(big)) == QW_OK);
+    QoValue v;
+    CHECK(qo_read(ir, w, qo_find(ir, "large"), &v) == QW_OK);
+    CHECK(qd_iv_eq(v.decimal, (QDecIv){qd_make(big/10,-2,0), qd_make(big/10+1,-2,0)}));
+    qo_unsubscribe(s); qo_release(r);
+    qw_free(w); qi_free(ir);
+}
