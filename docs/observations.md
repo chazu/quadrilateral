@@ -203,3 +203,9 @@ A C caller can use `qrel_new` and `qrel_revise` to supply base edits directly. T
 A rule with `timing:"closure"` starts with its input and repeatedly joins its current results with that input. It exposes membership. Counting unrestricted recursive proofs could diverge. Deletions mark affected proofs, discard circular support and insert rows that still have a finite proof. Only the final membership changes become public. The frame reports compatibility probes, invalidated rows and rederived rows.
 
 The exhaustive test compares every ordered pair of three-node graphs with an independent transitive closure. It also checks the signed changes. Deleting an edge into a self-loop leaves an unrelated loop untouched.
+
+### Same-boundary and delayed results
+
+A `#Pipe` reads another rule's membership by name. The compiler orders same-boundary inputs and rejects cycles without a legal delay. Use `timing:"next"` and `support:"presence"` for a join of the previous output with the previous input. The first transition uses the identity relation. A selection edit at a fixed time cannot advance the delayed output. An explicit advance of `qrel_revise` does so once. Joint checkpoints retain the preceding result for each delayed rule.
+
+The name `quad.#Pipe` always denotes the built-in declaration. A file that defines its own `#Pipe` keeps its type. See [the pipeline example](../tests/data/observe/counts.quad).

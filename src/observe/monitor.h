@@ -5,6 +5,7 @@
 struct QpMonitor {
     struct QpGroups *groups;
     QrelStore *relations;
+    const QrelStore *restart;
     const QIr *ir;
     const QiRelation *law;
     QpHistory *history;

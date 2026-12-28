@@ -5,6 +5,7 @@
 struct QrelStore {
     const QiRelations *schema;
     int64_t *counts;
+    uint64_t step;
     QrelFrame last;
 };
 QwStatus qrel_project(const QrelStore *s, const QpRow *view, uint32_t count, unsigned fields,
@@ -17,4 +18,6 @@ QwStatus qrel_snapshot(const QrelStore *s, QrelFrame *out);
 void qrel_dispose(QrelFrame *out);
 QwStatus qrel_closure(const QiRule *r, unsigned n, const int64_t *before, const int64_t *old,
                       const int64_t *base, int64_t *result, QrelFrame *stats);
+QrelStore *qrel_clone(const QrelStore *s);
+QwStatus qrel_difference(const QrelStore *s, const QrelStore *old, QrelFrame *out);
 #endif

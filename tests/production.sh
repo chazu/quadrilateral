@@ -123,3 +123,10 @@ test "$(grep -c '^relation=pairs source=a target=c ' "$d/counts")" = 2
 sed 's/timing:"closure",support:"presence"/timing:"closure",support:"count"/' "$dir/counts.quad" >"$d/count-cycle"
 if "$quad" check "$d/count-cycle" >"$d/log" 2>&1; then exit 1; fi
 grep -q 'unsupported relation' "$d/log"
+"$quad" check examples/thermal.quad tests/regress/in/noise/pipe.quad >/dev/null
+sed 's/from:"reach"/from:"chain"/' "$dir/counts.quad" >"$d/illegal-cycle"
+if "$quad" check "$d/illegal-cycle" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'same-time rule cycle' "$d/log"
+sed 's/timing:"closure"/timing:"negation"/' "$dir/counts.quad" >"$d/negate"
+if "$quad" check "$d/negate" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'unsupported relation' "$d/log"

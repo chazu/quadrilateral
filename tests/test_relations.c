@@ -192,3 +192,66 @@ void test_relations_closure(void)
     qrel_free(store);
     qi_free(ir);
 }
+
+static unsigned compose3(unsigned left, unsigned right)
+{
+    unsigned result=0;
+    for (unsigned i=0; i<3; i++) for (unsigned j=0; j<3; j++) for (unsigned k=0; k<3; k++)
+        if ((left&(1u<<(i*3+j))) && (right&(1u<<(j*3+k)))) result|=1u<<(i*3+k);
+    return result;
+}
+
+static unsigned present3(QrelStore *s, unsigned t)
+{
+    unsigned result=0;
+    for (unsigned i=0; i<9; i++) if (qrel_support(s,t,i)) result|=1u<<i;
+    return result;
+}
+
+void test_relations_time(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/counts.quad");
+    if (!ir) return;
+    const QiRelations *s=ir->relations;
+    unsigned reach=qrel_find(s,"reach"), next=qrel_find(s,"advance"), chain=qrel_find(s,"chain");
+    CHECK(next!=QI_NONE && chain!=QI_NONE);
+    unsigned different=0;
+    const QrelFrame *f;
+    for (unsigned i=0; i<512; i++) {
+        QrelStore *store=qrel_new(s);
+        unsigned base=i, output=0;
+        CHECK(replace3(store,0,i,reach,reach3(i),&f));
+        CHECK(present3(store,next)==0);
+        for (unsigned t=1; t<=8; t++) {
+            CHECK(!qrel_revise(store,NULL,0,true,&f));
+            output=compose3(t==1 ? 273 : output,base);
+            CHECK(f->step==t && present3(store,next)==output);
+            if (t==1) different+=output!=reach3(base);
+            for (unsigned j=0; j<2; j++) {
+                unsigned replacement=(i*17+t*11+j*137)%512;
+                unsigned live=reach3(replacement);
+                CHECK(replace3(store,base,replacement,reach,live,&f));
+                CHECK(f->step==t && present3(store,next)==output);
+                CHECK(present3(store,chain)==compose3(live,live));
+                base=replacement;
+            }
+        }
+        qrel_free(store);
+    }
+    CHECK(different==341);
+    QpMonitor *m=qp_open(ir,1);
+    QpReplica *v=qp_replica(ir->relation,1);
+    const QpFrame *a;
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=3},&a) && !qp_apply(v,a));
+    CHECK(!qp_advance(m,&(QpInput){.time=1,.base.command={0,3}},&a) && !qp_apply(v,a));
+    CHECK(qp_support(v,next,qrel_key(s,"a","b"))==1);
+    QpCheckpoint *saved;
+    CHECK(!qp_checkpoint(m,&saved));
+    CHECK(!qp_advance(m,&(QpInput){.time=2,.base.command={3,3}},&a) && !qp_apply(v,a));
+    CHECK(!qp_support(v,next,qrel_key(s,"a","b")));
+    CHECK(!qp_restore(&m,saved,&a) && !qp_apply(v,a));
+    CHECK(qp_support(v,next,qrel_key(s,"a","b"))==1);
+    CHECK(!qp_advance(m,&(QpInput){.time=2,.base.command={3,3}},&a) && !qp_apply(v,a));
+    CHECK(!qp_support(v,next,qrel_key(s,"a","b")));
+    qp_forget(saved); qp_release(v); qp_close(m); qi_free(ir);
+}

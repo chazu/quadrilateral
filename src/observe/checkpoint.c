@@ -8,6 +8,7 @@ struct QpCheckpoint {
     uint64_t id;
     QpOptions options;
     QpGroups *groups;
+    QrelStore *relations;
     QpHistory *history;
     uint64_t *seed;
     uint32_t complete;
@@ -31,6 +32,7 @@ void qp_forget(QpCheckpoint *saved)
     if (!saved) return;
     qp_history_free(saved->history);
     qp_groups_free(saved->groups);
+    qrel_free(saved->relations);
     free(saved->seed);
     free(saved);
 }
@@ -38,7 +40,7 @@ void qp_forget(QpCheckpoint *saved)
 size_t qp_checkpoint_bytes(const QpCheckpoint *saved)
 {
     if (!saved) return 0;
-    return sizeof *saved + qp_groups_bytes(saved->groups) + saved->selection.count*sizeof *saved->lanes +
+    return sizeof *saved + qrel_bytes(saved->relations) + qp_groups_bytes(saved->groups) + saved->selection.count*sizeof *saved->lanes +
            qp_history_bytes(saved->history) + (saved->seed ? saved->ir->relation->lanes*sizeof *saved->seed : 0);
 }
 
@@ -52,6 +54,7 @@ QwStatus qp_checkpoint(const QpMonitor *m, QpCheckpoint **out)
     p->ir=m->ir;
     p->id=m->frame.subscription;
     if (m->groups && !(p->groups=qp_groups_copy(m->groups))) { qp_forget(p); return QW_ENOMEM; }
+    if (m->relations && !(p->relations=qrel_clone(m->relations))) { qp_forget(p); return QW_ENOMEM; }
     p->options=m->opt;
     p->history=qp_clone_history(m->history);
     p->complete=m->complete;
@@ -139,7 +142,9 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
         const QiRelations *s=old->ir->relations;
         memcpy(m->relations->counts,old->relations->counts,s->tables*s->keys*sizeof(int64_t));
     }
+    m->restart=p->relations;
     st=qp_publish(m,f,view,count,out);
+    m->restart=NULL;
     if (st) { free(view); qp_close(m); return st; }
     *owner=m;
     qp_close(old);

@@ -84,6 +84,7 @@ QwStatus qrel_validate(const QrelStore *s, const QrelFrame *f, bool snapshot)
 void qrel_accept(QrelStore *s, const QrelFrame *f, bool snapshot)
 {
     if (!s) return;
+    s->step=f->step;
     if (snapshot) memset(s->counts,0,cells(s->schema)*sizeof *s->counts);
     for (unsigned i=0; i<f->count; i++) {
         const QrelChange *row=f->changes+i;
@@ -108,6 +109,7 @@ static QwStatus changes(const QiRelations *s, const int64_t *fresh, const int64_
 
 QwStatus qrel_snapshot(const QrelStore *s, QrelFrame *out)
 {
+    if (s) out->step=s->step;
     return s ? changes(s->schema,s->counts,NULL,out) : QW_OK;
 }
 
@@ -126,19 +128,22 @@ static QwStatus join(const QiRelations *schema, const QiRule *rule, const int64_
     uint32_t n=schema->keys;
     bool counted=rule->mode==QREL_COUNT;
     int64_t *result=fresh+n*t;
+    unsigned base=rule->input*n;
     __int128 *sum=counted ? calloc(n,sizeof *sum) : NULL;
     if (counted && !sum) return QW_ENOMEM;
     if (counted && old) for (uint32_t i=0; i<n; i++) sum[i]=old[n*t+i];
     for (uint32_t j=0; j<rule->length; j++) {
         QiMatch m=rule->terms[j];
-        int64_t x=fresh[m.left], y=fresh[m.right];
+        int64_t x=fresh[base+m.left], y=fresh[base+m.right];
+        if (base) { x=!!x; y=!!y; }
         out->probes++;
         if (!counted) {
             if (x && y) result[m.result]=1;
             continue;
         }
         if (x && y>INT64_MAX/x) { free(sum); return QW_ETYPE; }
-        int64_t a=old ? old[m.left] : 0, b=old ? old[m.right] : 0;
+        int64_t a=old ? old[base+m.left] : 0, b=old ? old[base+m.right] : 0;
+        if (base) { a=!!a; b=!!b; }
         if (a!=x || b!=y) sum[m.result]+=(__int128)(x-a)*b+(__int128)x*(y-b);
     }
     if (counted) for (uint32_t i=0; i<n; i++) {
@@ -151,14 +156,30 @@ static QwStatus join(const QiRelations *schema, const QiRule *rule, const int64_
 
 static QwStatus evaluate(const QrelStore *s, int64_t *fresh, bool reset, bool advance, QrelFrame *out)
 {
-    (void)advance;
     const int64_t *old=reset ? NULL : s->counts;
-    for (uint32_t t=1; t<s->schema->tables; t++) {
-        const QiRule *rule=s->schema->rules+t-1;
-        unsigned n=s->schema->keys;
+    const QiRelations *schema=s->schema;
+    const unsigned n=schema->keys;
+    if (advance && s->step==UINT64_MAX) return QW_ETIME;
+    out->step=reset ? 0 : s->step+advance;
+    for (uint32_t j=1; j<schema->tables; j++) {
+        unsigned t=schema->order[j-1];
+        const QiRule *rule=schema->rules+t-1;
+        unsigned base=rule->input*n;
+        if (rule->mode==QREL_NEXT) {
+            if (!old) continue;
+            if (!advance) { memcpy(fresh+n*t,old+n*t,n*sizeof *fresh); continue; }
+            for (unsigned k=0; k<rule->length; k++) {
+                QiMatch term=rule->terms[k];
+                bool left=s->step ? !!old[t*n+term.left] :
+                    term.left/schema->size==term.left%schema->size;
+                if (left && old[base+term.right]) fresh[n*t+term.result]=1;
+                out->probes++;
+            }
+            continue;
+        }
         QwStatus st=rule->mode==QREL_CLOSURE ?
-            qrel_closure(rule,n,old,old ? old+n*t : NULL,fresh,fresh+n*t,out) :
-            join(s->schema,rule,old,fresh,t,out);
+            qrel_closure(rule,n,old ? old+base : NULL,old ? old+n*t : NULL,fresh+base,fresh+n*t,out) :
+            join(schema,rule,old,fresh,t,out);
         if (st) return st;
     }
     return changes(s->schema,fresh,old,out);
@@ -240,4 +261,20 @@ QwStatus qrel_revise(QrelStore *s, const QrelChange *edits, uint32_t n,
     free(fresh);
     free(sum);
     return st;
+}
+
+QrelStore *qrel_clone(const QrelStore *s)
+{
+    QrelStore *copy=qrel_new(s->schema);
+    if (!copy) return NULL;
+    memcpy(copy->counts,s->counts,cells(s->schema)*sizeof *s->counts);
+    copy->step=s->step;
+    return copy;
+}
+
+QwStatus qrel_difference(const QrelStore *s, const QrelStore *old, QrelFrame *out)
+{
+    if (!s || !old || s->schema!=old->schema) return QW_ETYPE;
+    out->step=s->step;
+    return changes(s->schema,s->counts,old->counts,out);
 }

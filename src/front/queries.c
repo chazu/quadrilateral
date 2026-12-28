@@ -14,7 +14,8 @@ const char qi_query_prelude[] =
     "#Fact: {field:text, row:#Arc}\n"
     "#Join: {left:#Arc, right:#Arc, result:#Arc}\n"
     "#Follow: #Join & {right:{source:.left.target}, result:{source:.left.source, target:.right.target}}\n"
-    "#Rule: {body:#Join, timing:text, support:text}\n";
+    "#Rule: {body:#Join, timing:text, support:text}\n"
+    "#Pipe: #Rule & {from:text}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {

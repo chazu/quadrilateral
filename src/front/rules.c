@@ -137,6 +137,8 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
         return false;
     }
     s->rules=qf_alloc(ir->mem,n*sizeof *s->rules);
+    s->order=qf_alloc(ir->mem,n*sizeof *s->order);
+    const InstInfo *source[65]={0};
     for (size_t j=0; j<f->insts.n; j++) {
         const InstInfo *in=order[j];
         if (!qi_has_role(f,in,"quad.#Rule")) continue;
@@ -145,15 +147,17 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
         bool admit;
         bool immediate=timing && !strcmp(timing,"once");
         bool closure=timing && !strcmp(timing,"closure");
+        bool delayed=timing && !strcmp(timing,"next");
         bool counted=support && !strcmp(support,"count");
-        if (!body || !support || (!immediate && !closure) || (strcmp(support,"presence") && !(immediate && counted)) ||
+        if (!body || !support || (!immediate && !closure && !delayed) || (strcmp(support,"presence") && !(immediate && counted)) ||
             !strcmp(in->name,"facts") || !guards(f,in,&admit)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: unsupported relation timing, support, name or guard",in->name);
             return false;
         }
+        source[s->tables]=in;
         QiRule *rule=&s->rules[s->tables++ - 1];
         rule->name=qi_keep_string(ir,in->name);
-        rule->mode=closure ? QREL_CLOSURE : counted ? QREL_COUNT : QREL_PRESENT;
+        rule->mode=delayed ? QREL_NEXT : closure ? QREL_CLOSURE : counted ? QREL_COUNT : QREL_PRESENT;
         if (admit && !ground(f,ir,body,rule)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: join exceeds the finite match budget",in->name);
             return false;
@@ -161,6 +165,29 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
         rule->left=build_index(ir,rule,0);
         rule->right=build_index(ir,rule,1);
         rule->result=build_index(ir,rule,2);
+    }
+    for (unsigned t=1; t<s->tables; t++) if (qi_has_role(f,source[t],"quad.#Pipe")) {
+        const char *input=qi_string(f,ir,source[t]->node,"from");
+        unsigned k=qrel_find(s,input);
+        if (k==QI_NONE) {
+            qf_diag(f,true,source[t]->decls.v[0]->loc,"%s: unknown relation input",source[t]->name);
+            return false;
+        }
+        s->rules[t-1].input=k;
+    }
+    bool done[65]={true};
+    for (unsigned i=0; i<n; i++) {
+        unsigned t=1;
+        while (t<s->tables && (done[t] || (s->rules[t-1].mode!=QREL_NEXT &&
+                !done[s->rules[t-1].input]))) t++;
+        if (t==s->tables) {
+            t=1;
+            while (done[t]) t++;
+            qf_diag(f,true,source[t]->decls.v[0]->loc,"%s: unresolved same-time rule cycle",source[t]->name);
+            return false;
+        }
+        done[t]=true;
+        s->order[i]=t;
     }
     return true;
 }

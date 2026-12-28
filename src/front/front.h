@@ -410,6 +410,7 @@ typedef struct { uint32_t type; U32Vec path; Loc loc; } DerivedMark;
 /* --- the front end -------------------------------------------------------------------- */
 
 typedef struct Front {
+    size_t    query_start, query_end;
     bool      program;       /* compile the public execution declarations */
     QfArena  *arena;        /* syntax trees and their strings */
     SymTable  syms;

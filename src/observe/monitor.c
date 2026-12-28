@@ -242,7 +242,8 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
         if (!replace && old==now) continue;
         delta[f.count++] = (QpDelta){a<b ? a:b, replace ? old : old&~now, replace ? now : now&~old};
     }
-    QwStatus st=qrel_project(m->relations,view,n,f.fields,!f.restart && f.step>m->frame.step,&f.relations);
+    QwStatus st=m->restart ? qrel_difference(m->restart,m->relations,&f.relations) :
+        qrel_project(m->relations,view,n,f.fields,!f.restart && f.step>m->frame.step,&f.relations);
     if (st) { free(delta); return st; }
     qrel_accept(m->relations,&f.relations,false);
     qrel_dispose(&m->frame.relations);

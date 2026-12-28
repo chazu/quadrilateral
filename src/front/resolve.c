@@ -1497,7 +1497,10 @@ static void resolve_packages(Front *c)
         /* a type the root declares is the root's: a package's file that
          * declares it adds to it; the fields the file declares are its
          * package's */
-        if (!d->pkg || (d->kind == L_DEF && u64map_get(&root, (uint64_t) (uintptr_t) d->label, NULL))) continue;
+        /* Optional query types never augment a same-named user type.
+         * Root code can still refer to them explicitly as quad.#Pipe. */
+        bool query = i >= c->query_start && i < c->query_end;
+        if (!d->pkg || (!query && d->kind == L_DEF && u64map_get(&root, (uint64_t) (uintptr_t) d->label, NULL))) continue;
         Sym plain = d->label;
         d->label = qualify(c, d->pkg, d->label);
         u64map_put(&declared, (uint64_t) (uintptr_t) d->label, 1);
@@ -2158,7 +2161,9 @@ bool qf_load(Front *c, const char *const *names, const char *const *sources, siz
     }
     bool ok = qf_parse(c, PRELUDE_FILE, prelude, &c->decls);
     ok &= qf_parse(c, PRELUDE_FILE, prelude_quad, &c->decls);
+    c->query_start = c->decls.n;
     if (c->program) ok &= qf_parse(c, PRELUDE_FILE, qi_query_prelude, &c->decls);
+    c->query_end = c->decls.n;
     size_t own = c->decls.n;
     for (size_t i = 0; i < n; i++) ok &= qf_parse(c, names[i], sources[i], &c->decls);
     /* the package of the prelude has only the prelude's declarations */

@@ -25,6 +25,7 @@ typedef struct QiRelations {
     uint32_t size, keys, nfacts, tables;
     const char **names;
     QiFact *facts;
+    uint32_t *order;        /* same-boundary topological order */
     QiRule *rules; /* table 1 is rules[0] */
 } QiRelations;
 
@@ -36,7 +37,7 @@ typedef struct {
 typedef struct {
     uint32_t count;
     const QrelChange *changes;
-    uint64_t probes, invalidated, rederived;
+    uint64_t step, probes, invalidated, rederived;
 } QrelFrame;
 
 uint32_t qrel_key(const QiRelations *schema, const char *source, const char *target);
