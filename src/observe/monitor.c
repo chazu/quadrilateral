@@ -87,6 +87,7 @@ QpStorage qp_storage(const QpMonitor *m)
 {
     size_t n=m->law->lanes;
     return (QpStorage){
+        .workers=qp_team_bytes(m->team), .thread_stacks=qp_team_stacks(m->team),
         .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0)+qp_groups_bytes(m->groups)+qp_detail_bytes(m->detail),
         .evidence=qp_history_bytes(m->history),
         .validation=m->anchor ? n*sizeof *m->anchor : 0,
@@ -99,7 +100,7 @@ size_t qp_memory(const QpMonitor *m)
 {
     if (!m) return 0;
     QpStorage s=qp_storage(m);
-    return sizeof *m+s.live+s.evidence+s.validation+s.view+s.delivery;
+    return sizeof *m+s.workers+s.live+s.evidence+s.validation+s.view+s.delivery;
 }
 
 static bool eligible(const QiRelation *r)
@@ -113,7 +114,7 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     *out=NULL;
     QpOptions options=opt ? *opt : (QpOptions){0};
     const QiRelation *r=ir ? ir->relation : NULL;
-    if (!r || !id || (unsigned)options.policy>QP_FIDELITY || options.workers>1) return QW_ETYPE;
+    if (!r || !id || (unsigned)options.policy>QP_FIDELITY || options.workers>QP_WORKERS) return QW_ETYPE;
     if (!(r->prior & r->legal)) return QW_ECONTRADICTION;
     if (options.policy==QP_DEFERRED && !eligible(r)) return QW_EINAPPLICABLE;
     bool cold=(options.policy==QP_AUTO || options.policy==QP_DEFERRED) && eligible(r);
@@ -122,6 +123,8 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     m->ir=ir;
     m->law=r;
     m->opt=options;
+    if (options.workers>1 && !qp_serial_reason(ir))
+        m->team=qp_team_new(options.workers<r->lanes ? options.workers : r->lanes);
     m->relations=qrel_new(r->relations);
     if (r->relations && !m->relations) { qp_close(m); return QW_ENOMEM; }
     m->history=qp_history_new(r);
@@ -158,6 +161,7 @@ QpMonitor *qp_open(const QIr *ir, uint64_t id)
 void qp_close(QpMonitor *m)
 {
     if (!m) return;
+    qp_team_free(m->team);
     qp_detail_close(m->detail);
     qrel_free(m->relations);
     qrel_dispose(&m->frame.relations);
@@ -238,6 +242,7 @@ static QpFrame next_frame(const QpMonitor *m)
 QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out)
 {
     if (!f.revision) return QW_ETIME;
+    if (!f.partitions) f.partitions=1;
     uint32_t cap=m->count+n;
     if (cap>m->law->lanes) cap=m->law->lanes;
     QpDelta *delta = cap ? malloc(cap*sizeof *delta) : NULL;
@@ -269,28 +274,43 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
     return QW_OK;
 }
 
+typedef struct {
+    const QpMonitor *m;
+    const QpSelection *selection;
+    QpRow *view;
+} SelectTask;
+
+static QwStatus select_range(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *cost)
+{
+    (void)rank;
+    SelectTask *task=arg;
+    const QpMonitor *m=task->m;
+    const QpSelection *v=task->selection;
+    for (unsigned i=begin; i<end; i++) {
+        unsigned lane=v->all ? i : v->lanes[i];
+        uint64_t states=m->groups ? qp_bit(qp_group_value(m,lane,v->fields,cost)) :
+            m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[v->fields],false,cost);
+        if (!states) return QW_ESNAPSHOT;
+        task->view[i]=(QpRow){lane,qp_answers(m->law,states,v->fields)};
+    }
+    return QW_OK;
+}
+
 QwStatus qp_select(QpMonitor *m, const QpSelection *v, const QpFrame **out)
 {
     if (!m || !v || !out || (v->fields & ~qp_fields(m->law)) || (v->all && v->count) ||
         (v->count && !v->lanes) || v->count>m->law->lanes) return QW_ETYPE;
+    for (unsigned i=0; i<v->count; i++)
+        if (v->lanes[i]>=m->law->lanes || (i && v->lanes[i]<=v->lanes[i-1])) return QW_ENAME;
     if (m->detail) return qp_detail_select(m,v,QI_NONE,out);
     QpFrame f=next_frame(m);
     f.fields=v->fields;
     unsigned count=v->all ? m->law->lanes : v->count;
     QpRow *fresh=count ? malloc(count*sizeof *fresh) : NULL;
     if (count && !fresh) return QW_ENOMEM;
-    for (uint32_t i=0; i<count; i++) {
-        unsigned lane=v->all ? i : v->lanes[i];
-        if (lane>=m->law->lanes || (i && lane<=fresh[i-1].lane)) {
-            free(fresh);
-            return QW_ENAME;
-        }
-        uint64_t states=m->groups ? qp_bit(qp_group_value(m,lane,f.fields,&f)) :
-            m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[f.fields],false,&f);
-        if (!states) { free(fresh); return QW_ESNAPSHOT; }
-        fresh[i]=(QpRow){lane,qp_answers(m->law,states,f.fields)};
-    }
-    QwStatus st=qp_publish(m,f,fresh,count,out);
+    SelectTask task={m,v,fresh};
+    QwStatus st=qp_parallel(m,count,1,select_range,&task,&f);
+    if (!st) st=qp_publish(m,f,fresh,count,out);
     if (st) free(fresh);
     return st;
 }
@@ -350,6 +370,27 @@ static uint64_t advance_lane(const QpMonitor *m, unsigned lane, QpEvidence data,
     return qp_image(m->law,old,data,&f->work);
 }
 
+typedef struct {
+    const QpMonitor *m;
+    const QpRecord *record;
+    QpRow *view;
+} ReplayTask;
+
+static QwStatus replay_range(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *cost)
+{
+    (void)rank;
+    const ReplayTask *task=arg;
+    const QpMonitor *m=task->m;
+    for (unsigned i=begin; i<end; i++) {
+        unsigned lane=task->view ? m->view[i].lane : i;
+        uint64_t after=advance_lane(m,lane,qp_decode(m->law,task->record,lane),cost);
+        if (!after) return QW_ECONTRADICTION;
+        if (!task->view) cost->validations++;
+        else task->view[i]=(QpRow){lane,qp_answers(m->law,after,m->frame.fields)};
+    }
+    return QW_OK;
+}
+
 static QwStatus cold_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFrame **out)
 {
     const QiRelation *r=m->law;
@@ -359,23 +400,53 @@ static QwStatus cold_step(QpMonitor *m, const QpRecord *row, QpFrame f, const Qp
         /* A shared retained suffix permits a single validation only
          * when the certificate covers it, or it starts at the prior. */
         shared &= m->history->used==m->history->steps || m->complete>=r->recovery.predictive;
-        for (uint32_t i=0; i<(shared ? 1 : r->lanes); i++) {
-            QpEvidence data=qp_decode(r,row,i);
-            f.validations++;
-            if (!advance_lane(m,i,data,&f)) return QW_ECONTRADICTION;
-        }
+        ReplayTask validation={m,row,NULL};
+        QwStatus st=qp_parallel(m,shared ? 1 : r->lanes,1,replay_range,&validation,&f);
+        if (st) return st;
     }
     QpRow *view=m->count ? malloc(m->count*sizeof *view) : NULL;
     if (m->count && !view) return QW_ENOMEM;
-    for (unsigned i=0; i<m->count; i++) {
-        unsigned lane=m->view[i].lane;
-        uint64_t after=advance_lane(m,lane,qp_decode(r,row,lane),&f);
-        if (!after) { free(view); return QW_ECONTRADICTION; }
-        view[i]=(QpRow){lane,qp_answers(r,after,f.fields)};
-    }
-    QwStatus status=qp_publish(m,f,view,m->count,out);
+    ReplayTask task={m,row,view};
+    QwStatus status=qp_parallel(m,m->count,1,replay_range,&task,&f);
+    if (!status) status=qp_publish(m,f,view,m->count,out);
     if (status) free(view);
     return status;
+}
+
+typedef struct {
+    const QpMonitor *m;
+    const QpInput *input;
+    uint64_t *states;
+    uint8_t *stable;
+    bool reuse;
+} AdvanceTask;
+
+static QwStatus advance_range(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *cost)
+{
+    (void)rank;
+    const AdvanceTask *task=arg;
+    const QpMonitor *m=task->m;
+    const QpInput *in=task->input;
+    unsigned j=0, hi=in->count;
+    while (j<hi) {
+        unsigned mid=j+(hi-j)/2;
+        if (in->overrides[mid].lane<begin) j=mid+1;
+        else hi=mid;
+    }
+    for (unsigned i=begin; i<end; i++) {
+        bool patch=j<in->count && in->overrides[j].lane==i;
+        QpEvidence e=patch ? in->overrides[j++].data : in->base;
+        if (!patch && task->reuse && m->stable[i]) {
+            task->states[i]=m->live[i];
+            task->stable[i]=1;
+        } else {
+            uint64_t next=advance_lane(m,i,e,cost);
+            if (!next) return QW_ECONTRADICTION;
+            task->states[i]=next;
+            if (task->stable && !patch && m->live && next==m->live[i]) task->stable[i]=1;
+        }
+    }
+    return QW_OK;
 }
 
 QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
@@ -441,21 +512,9 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
         next=malloc(r->lanes*sizeof *next);
         if (f.policy==QP_INCREMENTAL) stable=calloc(r->lanes,1);
         if (!next || (f.policy==QP_INCREMENTAL && !stable)) st=QW_ENOMEM;
-        unsigned j=0;
         if (!m->live) { f.promoted=r->lanes; projected=true; }
-        bool reuse=stable && m->stable && same_evidence(m->previous,in->base);
-        for (unsigned i=0; !st && i<r->lanes; i++) {
-            bool patch=j<in->count && in->overrides[j].lane==i;
-            QpEvidence e=patch ? in->overrides[j++].data : in->base;
-            if (!patch && reuse && m->stable[i]) {
-                next[i]=m->live[i];
-                stable[i]=1;
-            } else {
-                next[i]=advance_lane(m,i,e,&f);
-                if (!next[i]) { st=QW_ECONTRADICTION; break; }
-                if (stable && !patch && m->live && next[i]==m->live[i]) stable[i]=1;
-            }
-        }
+        AdvanceTask task={m,in,next,stable,stable && m->stable && same_evidence(m->previous,in->base)};
+        if (!st) st=qp_parallel(m,r->lanes,1,advance_range,&task,&f);
         if (!st) st=from_states(m,f,next,out);
     }
     if (st) {

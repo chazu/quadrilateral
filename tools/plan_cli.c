@@ -94,6 +94,7 @@ typedef struct {
     QpReplica *replica;
     unsigned fields;
     uint64_t revision, steps, work, changes;
+    unsigned partitions;
     int64_t time;
     const PlanArgs *opt;
 } Run;
@@ -266,7 +267,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
     if (!in) { perror(opt->trace); return 2; }
     Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
-    QpOptions options={.policy=QP_AUTO,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
+    QpOptions options={.policy=QP_AUTO,.workers=opt->workers,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
     if (opt->policy) {
         unsigned mode=0;
         while (mode<=QP_FIDELITY && strcmp(opt->policy,qp_policy_name(mode))) mode++;
@@ -341,6 +342,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
             break;
         }
         if (!opt->quiet) { output_frame(f); print_relations(ir->relations,&f->relations); }
+        if (run.partitions<f->partitions) run.partitions=f->partitions;
         run.fields=f->fields;
         run.revision=f->revision;
         run.steps=f->step;
@@ -349,6 +351,12 @@ static int trace(const QIr *ir, const PlanArgs *opt)
         run.changes+=f->count;
     }
     if (ferror(in)) rc=2;
+    if (!rc && opt->workers) {
+        unsigned n=qp_workers(run.m);
+        const char *reason=qp_serial_reason(ir);
+        printf("workers=%u partitions=%u mode=%s\n",n,run.partitions,n>1 ? "replicas" :
+               reason ? reason : opt->workers>1 ? "worker creation unavailable" : "serial request");
+    }
     if (!rc) printf("revisions=%" PRIu64 " steps=%" PRIu64 " changes=%" PRIu64
                     " work=%" PRIu64 " history_bytes=%zu verified=%s\n",
                     run.revision,run.steps,run.changes,run.work,qp_history_bytes(qp_history(run.m)),

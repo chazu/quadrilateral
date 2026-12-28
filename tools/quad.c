@@ -54,7 +54,7 @@ static void usage(void)
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
           "       quad run FILE... --commit FILE|- [--verify] [--quiet]\n"
-          "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME] [--promotion-budget N]\n"
+          "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME] [--promotion-budget N] [--workers N]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -383,7 +383,15 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
-        if (!strcmp(a, "--promotion-budget")) {
+        if (!strcmp(a, "--workers")) {
+            int64_t value;
+            i++;
+            if (q_parse_decimal(argv[i],strlen(argv[i]),0,&value)!=Q_OK || value<1 || value>QP_WORKERS) {
+                fprintf(stderr,"quad: expected 1..%d workers\n",QP_WORKERS);
+                return 2;
+            }
+            plan.workers=(unsigned)value;
+        } else if (!strcmp(a, "--promotion-budget")) {
             int64_t value;
             i++;
             if (q_parse_decimal(argv[i],strlen(argv[i]),0,&value)!=Q_OK || value<=0) return 2;
@@ -490,12 +498,14 @@ int main(int argc, char **argv)
     }
     plan.options=&options;
     plan.seed=seed;
+    if (plan.workers && !plan.trace && !plan.commit) { usage(); qi_free(ir); return 2; }
     if (plan.promotion_limit && !plan.trace) { usage(); qi_free(ir); return 2; }
     if (plan.commit) {
         bool bad=plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.policy ||
                  nsw || until_text || every_text || show || observe || changes || group;
         if (bad) usage();
         int result=bad ? 2 : commit_trace(ir,&options,seed,&plan);
+        if (!result && plan.workers) printf("workers=1 partitions=1 mode=authoritative journal\n");
         qi_free(ir);
         return result;
     }
@@ -511,6 +521,8 @@ int main(int argc, char **argv)
             result = qi_instantiate(ir,seed,&options,&world,NULL) ? 1 : time_trace(ir,world,&plan);
             qw_free(world);
         } else result = plan_run(ir,&plan);
+        if (!result && plan.workers && (!ir->relation || ir->bridge))
+            printf("workers=1 partitions=1 mode=%s\n",qp_serial_reason(ir));
         qi_free(ir);
         return result;
     }

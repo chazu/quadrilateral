@@ -324,6 +324,29 @@ QwStatus qp_switch(QpMonitor *m, const char *name, const QpFrame **out)
     return qp_detail_select(m,NULL,i,out);
 }
 
+typedef struct {
+    const QiRelation *law;
+    const QpRecord *row;
+    const QpDetail *old;
+    QpDetail *next;
+} PackedTask;
+
+static QwStatus packed_range(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *f)
+{
+    (void)rank;
+    const PackedTask *task=arg;
+    const QiRelation *r=task->law;
+    for (uint32_t i=begin; i<end; i++) {
+        QpEvidence e=qp_decode(r,task->row,i);
+        if (!qp_complete(r,e)) return QW_EINAPPLICABLE;
+        unsigned x=read_code(task->old,i);
+        unsigned y=__builtin_ctzll(r->next[x][e.command.value]);
+        write_code(task->next,i,y);
+        f->work++;
+    }
+    return QW_OK;
+}
+
 QwStatus qp_detail_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFrame **out)
 {
     const QiRelation *r=m->law;
@@ -334,14 +357,10 @@ QwStatus qp_detail_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFr
     for (;;) {
         next=allocate(m,old->rep);
         if (!next) { st=QW_ENOMEM; break; }
-        for (uint32_t i=0; i<r->lanes; i++) {
-            QpEvidence e=qp_decode(r,row,i);
-            if (!qp_complete(r,e)) { st=QW_EINAPPLICABLE; break; }
-            unsigned x=read_code(old,i);
-            unsigned y=__builtin_ctzll(r->next[x][e.command.value]);
-            write_code(next,i,y);
-            f.work++;
-        }
+        /* Eight codes occupy an integral number of bytes for every
+         * certified width. No two workers update the same byte. */
+        PackedTask task={r,row,old,next};
+        st=qp_parallel(m,r->lanes,8,packed_range,&task,&f);
         if (st || active_guard(r,next)) break;
         if (promoted || m->opt.policy!=QP_AUTO) { st=QW_EINAPPLICABLE; break; }
         qp_detail_close(next);

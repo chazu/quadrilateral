@@ -6,6 +6,7 @@ typedef struct {
     const char *trace, *policy, *commit;
     uint64_t promotion_limit, seed;
     const QiOptions *options;
+    unsigned workers;
     bool joint, verify, quiet;
 } PlanArgs;
 int plan_run(const QIr *ir, const PlanArgs *opt);

@@ -48,6 +48,10 @@ char *qp_explain(const QIr *ir, unsigned fields)
     qi_word_text(&text,ir);
     qi_affine_text(&text,ir);
     qi_relation_text(&text,ir);
+    const char *serial=qp_serial_reason(ir);
+    if (serial) qf_buf_printf(&text,"serial: %s\n",serial);
+    else qf_buf_puts(&text,"parallel: disjoint lanes, keep feedback and shared witnesses together\n"
+                            "barrier: validate all lanes, then merge global rules and advance one clock\n");
     const QpRecovery *p=&r->recovery;
     qf_buf_puts(&text,"complete suffix for this projection: ");
     if (p->fields[fields]==QP_PERSISTENT) qf_buf_puts(&text,"persistent\n");

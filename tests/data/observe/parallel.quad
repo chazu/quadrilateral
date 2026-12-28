@@ -1,0 +1,7 @@
+#Bit: #Phenomenon & {x:bool,y:bool,u:bool,law:.y == .u}
+unit:#Bit
+group:#Population & {lanes:131,history:3}
+state:#Register & {before:"unit.x",after:"unit.y",initial:false}
+drive:#Command & {path:"unit.u"}
+reading:#Reading & {path:"unit.x"}
+signal:#Observe & {path:"unit.x"}

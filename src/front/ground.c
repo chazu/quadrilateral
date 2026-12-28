@@ -207,5 +207,8 @@ bool qi_ground_relation(Front *f, QIr *ir, const InstInfo *first)
     free(owners);
     free(s.index);
     if (s.problem) qf_diag(f,true,first->decls.v[0]->loc,"%s",s.problem);
+    /* All grounded factors read only the one lane's cells. The
+     * population replicates this table. Joins run after that barrier. */
+    r->independent_lanes=!s.problem;
     return !s.problem;
 }

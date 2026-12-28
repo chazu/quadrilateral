@@ -454,3 +454,25 @@ The frame carries the joint tuple masks and differences, affine belief, requeste
 Use `qo_apply` with subscription 1. The observation values include marginal truths. Use the tuple mask when correlations matter.
 Call `qx_sample` for retained step evidence within the declared population history. A refused request changes no public state.
 A hash of `qx_world` covers physical state. Compare symbolic beliefs, tuple masks and word results separately.
+
+## Parallel finite evaluation
+
+```sh
+p=tests/data/observe/parallel
+build/quad run "$p.quad" --trace "$p.trace" --workers 3 --verify
+```
+
+Set `QpOptions.workers` or `--workers` to a maximum of 1 through 16 workers, including the caller.
+Zero in the C API selects one worker. Link C clients with `-pthread`. Submit requests to each monitor from one caller.
+The compiler proves that the finite table for each lane reads no other lane. The pool splits only such replicated tables.
+A connected law, shared witness or feedback component stays inside one lane. The pool never runs a world kernel concurrently.
+The coordinator alone owns the clock, pending evidence, previous answers and rule state.
+
+The pool assigns disjoint ranges of candidate storage. Eight packed codes always span whole bytes, so adjacent workers never write the same byte.
+The coordinator waits for every active worker. A failed range cancels the revision. A successful request merges rows in lane order.
+The pool stays live until `qp_close`. The API exposes its size through `qp_workers` and the largest active range count through `QpFrame.partitions`.
+`qp_storage` reports pool metadata and the separate thread stack reservation. The latter is outside `qp_memory`.
+
+Use `quad explain` or `qp_serial_reason` to inspect eligibility. Shared physical owners, authoritative sessions and mixed programs use one worker.
+If thread creation fails, the monitor keeps the serial path. This contract covers refusals reported by workers, excluding process crashes.
+The tests compare one through four workers on uneven ranges and exercise 1,280 late contradictions followed by successful retries.

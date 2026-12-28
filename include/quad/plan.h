@@ -6,7 +6,7 @@
 /* The exact finite evaluator. Bit positions follow declaration names
  * in lexical order within each role. A bit in a state set names a whole
  * tuple. The program owns all descriptors and strings. */
-enum { QP_REGISTERS = 6, QP_COMMANDS = 3, QP_SENSORS = 3, QP_FIELDS = 6,
+enum { QP_WORKERS = 16, QP_REGISTERS = 6, QP_COMMANDS = 3, QP_SENSORS = 3, QP_FIELDS = 6,
        QP_STATES = 1 << QP_REGISTERS, QP_INPUTS = 1 << QP_COMMANDS,
        QP_LANES = 1 << 20, QP_HISTORY = 4096 };
 typedef struct {
@@ -56,7 +56,7 @@ typedef struct QiRelation {
     uint64_t next[QP_STATES][QP_INPUTS];
     uint8_t value[QP_STATES], sensor[QP_STATES];
     uint64_t rows, search_nodes;
-    bool total, deterministic;
+    bool total, deterministic, independent_lanes;
     QpRecovery recovery;
     const QiComposition *composition;
     const struct QiAuthority *authority;
@@ -125,13 +125,14 @@ QwStatus qp_between(const QpHistory *history, uint32_t lane, int64_t from, int64
 typedef enum { QP_CONTINUOUS, QP_INCREMENTAL, QP_DEFERRED, QP_AUTO, QP_COMPOSED, QP_FIDELITY } QpPolicy;
 typedef struct {
     QpPolicy policy;
-    unsigned workers;
+    unsigned workers; /* maximum including caller, zero means one */
     uint64_t seed;
     const QiOptions *world_options; /* borrowed with the kernel registry */
     uint64_t promotion_limit; /* maximum recommended replay work, zero for no limit */
 } QpOptions;
 typedef struct {
-    size_t live, evidence, validation, view, delivery;
+    size_t live, evidence, validation, view, delivery, workers;
+    size_t thread_stacks; /* separate OS reservation, excluded from qp_memory */
 } QpStorage;
 const char *qp_policy_name(QpPolicy policy);
 typedef struct { uint32_t lane; uint64_t tuples; } QpRow;
@@ -150,6 +151,7 @@ typedef struct {
     const QpDelta *changes;
     uint64_t work, restored, validations, promoted;
     QpPolicy policy;
+    unsigned partitions; /* maximum disjoint ranges processed at once */
     unsigned groups[3]; /* continuous, incremental and deferred groups */
     const char *reason;
     const char *representation, *from;
@@ -182,6 +184,10 @@ QwStatus qp_restore(QpMonitor **m, const QpCheckpoint *saved, const QpFrame **ou
 
 QpMonitor *qp_open(const QIr *ir, uint64_t subscription);
 QwStatus qp_open_with(const QIr *ir, uint64_t subscription, const QpOptions *opt, QpMonitor **out);
+/* A non-NULL reason prevents a split. Thread creation can also make a
+ * monitor fall back to serial execution. Calls on a monitor are serial. */
+const char *qp_serial_reason(const QIr *ir);
+unsigned qp_workers(const QpMonitor *m);
 size_t qp_memory(const QpMonitor *m); /* total retained monitor bytes */
 QpStorage qp_storage(const QpMonitor *m);
 void qp_close(QpMonitor *m);

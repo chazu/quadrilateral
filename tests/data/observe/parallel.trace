@@ -1,0 +1,11 @@
+watch 0 31 32 43 65 66 98 130
+step 0:0 130=1:1
+try step 1:1 130=0:1
+step 1:1 130=0:0
+mark
+watch all
+step 0:0
+step 0:0
+step 1:1
+restore
+step 0:0

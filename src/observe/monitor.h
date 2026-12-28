@@ -2,7 +2,9 @@
 #define QUAD_MONITOR_H
 #include "observe/finite.h"
 
+typedef struct QpTeam QpTeam;
 struct QpMonitor {
+    QpTeam *team;
     struct QpGroups *groups;
     struct QpDetail *detail;
     QrelStore *relations;
@@ -23,6 +25,14 @@ struct QpMonitor {
     QpFrame frame;
     QpDelta *delta;
 };
+typedef QwStatus (*QpRange)(void *ctx, unsigned rank, uint32_t begin, uint32_t end, QpFrame *cost);
+QpTeam *qp_team_new(unsigned workers);
+void qp_team_free(QpTeam *team);
+size_t qp_team_bytes(const QpTeam *team);
+size_t qp_team_stacks(const QpTeam *team);
+/* Each task writes only its range of private candidate storage. Grain
+ * sets the required alignment in lanes, for example eight packed codes. */
+QwStatus qp_parallel(const QpMonitor *m, uint32_t count, unsigned grain, QpRange run, void *ctx, QpFrame *frame);
 QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out);
 typedef struct QpGroups QpGroups;
 QpGroups *qp_groups_new(const QiRelation *r);

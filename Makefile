@@ -1,6 +1,6 @@
 CC      ?= cc
 CFLAGS  ?= -O2 -g
-override CFLAGS += -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc -Ikernels
+override CFLAGS += -D_POSIX_C_SOURCE=200809L -pthread -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc -Ikernels
 BUILD   ?= build
 
 SRC   := $(wildcard src/*.c src/kernels/*.c src/front/*.c src/observe/*.c)
@@ -46,6 +46,7 @@ $(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c
 production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
+	sh tests/workers.sh ./$(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 
 test: production-test research
@@ -171,7 +172,7 @@ $(BUILD)/plan_schema.h: proto/plan/schema.quad
 	@sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $< > $@.tmp && mv $@.tmp $@
 
 $(BUILD)/quad-plan: $(PLANNER) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) -pthread -DQ_PLAN_ONLY -I$(BUILD) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -DQ_PLAN_ONLY -I$(BUILD) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan
 plan: $(BUILD)/quad-plan
@@ -179,7 +180,7 @@ plan: $(BUILD)/quad-plan
 PLAN_CORE := $(filter-out proto/plan/main.c,$(PLANNER))
 PLAN_TESTS := $(wildcard proto/plan/tests/*.c)
 $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) -pthread -DQ_PLAN_ONLY -I$(BUILD) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -DQ_PLAN_ONLY -I$(BUILD) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan-test
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test

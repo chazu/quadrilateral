@@ -120,29 +120,26 @@ static unsigned live_groups(const QpMonitor *m)
     return active;
 }
 
-static QwStatus evolve(const QpMonitor *m, QpGroups *next, unsigned active,
-                       const QpRecord *row, QpFrame *f)
+typedef struct {
+    const QpMonitor *m;
+    QpGroups *next;
+    const QpRecord *row;
+    const uint8_t *before[QP_REGISTERS];
+    unsigned active, missing, depth, skipped[QP_WORKERS];
+} GroupTask;
+
+static QwStatus group_range(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *f)
 {
+    GroupTask *task=arg;
+    const QpMonitor *m=task->m;
     const QiRelation *r=m->law;
     const QiComposition *c=r->composition;
     const QpGroups *old=m->groups;
-    const uint8_t *before[QP_REGISTERS]={0};
-    unsigned missing=0, depth=0;
-    for (unsigned j=0; j<c->count; j++) {
-        const QiPart *part=&c->parts[j];
-        if (!(active&(1u<<j))) { f->groups[QP_DEFERRED]++; continue; }
-        next->values[j]=malloc(r->lanes);
-        next->signature[j]=malloc(r->lanes*sizeof(uint16_t));
-        if (!next->values[j] || !next->signature[j]) return QW_ENOMEM;
-        before[j]=old->values[j];
-        if (!before[j]) {
-            before[j]=next->values[j];
-            missing|=1u<<j;
-            if (part->depth>depth) depth=part->depth;
-            f->promoted+=r->lanes;
-        }
-    }
-    if (missing) for (uint32_t lane=0; lane<r->lanes; lane++) {
+    QpGroups *next=task->next;
+    const QpRecord *row=task->row;
+    const uint8_t *const *before=task->before;
+    unsigned active=task->active, missing=task->missing, depth=task->depth;
+    if (missing) for (uint32_t lane=begin; lane<end; lane++) {
         unsigned x=replay(m,lane,depth,NULL,f);
         for (unsigned j=0; j<c->count; j++) if (missing&(1u<<j))
             next->values[j][lane]=x&c->parts[j].registers;
@@ -153,7 +150,7 @@ static QwStatus evolve(const QpMonitor *m, QpGroups *next, unsigned active,
         if (!(active&(1u<<j))) continue;
         const QiPart *part=&c->parts[j];
         unsigned skipped=0;
-        for (unsigned lane=0; lane<r->lanes; lane++) {
+        for (unsigned lane=begin; lane<end; lane++) {
             unsigned x=0;
             for (unsigned i=0; i<=j; i++) if (part->parents&(1u<<i))
                 x|=c->parts[i].representative[j][before[i][lane]];
@@ -168,7 +165,61 @@ static QwStatus evolve(const QpMonitor *m, QpGroups *next, unsigned active,
                 f->work++;
             }
         }
-        f->groups[skipped ? QP_INCREMENTAL : QP_CONTINUOUS]++;
+        if (skipped) task->skipped[rank]|=1u<<j;
+    }
+    return QW_OK;
+}
+
+static QwStatus evolve(const QpMonitor *m, QpGroups *next, unsigned active,
+                       const QpRecord *row, QpFrame *f)
+{
+    const QiRelation *r=m->law;
+    const QiComposition *c=r->composition;
+    const QpGroups *old=m->groups;
+    GroupTask task={.m=m,.next=next,.row=row,.active=active};
+    unsigned missing=0, depth=0;
+    for (unsigned j=0; j<c->count; j++) {
+        const QiPart *part=&c->parts[j];
+        if (!(active&(1u<<j))) { f->groups[QP_DEFERRED]++; continue; }
+        next->values[j]=malloc(r->lanes);
+        next->signature[j]=malloc(r->lanes*sizeof(uint16_t));
+        if (!next->values[j] || !next->signature[j]) return QW_ENOMEM;
+        task.before[j]=old->values[j];
+        if (!task.before[j]) {
+            task.before[j]=next->values[j];
+            missing|=1u<<j;
+            if (part->depth>depth) depth=part->depth;
+            f->promoted+=r->lanes;
+        }
+    }
+    task.missing=missing;
+    task.depth=depth;
+    if (!active) return QW_OK;
+    QwStatus st=qp_parallel(m,r->lanes,1,group_range,&task,f);
+    if (st) return st;
+    unsigned reused=0;
+    for (unsigned i=0; i<qp_workers(m); i++) reused|=task.skipped[i];
+    f->groups[QP_INCREMENTAL]=__builtin_popcount(reused);
+    f->groups[QP_CONTINUOUS]=__builtin_popcount(active&~reused);
+    return QW_OK;
+}
+
+typedef struct {
+    const QpMonitor *m;
+    const QpGroups *groups;
+    const QpRecord *row;
+    QpRow *fresh;
+    unsigned fields;
+} GroupView;
+
+static QwStatus group_rows(void *arg, unsigned rank, unsigned begin, unsigned end, QpFrame *f)
+{
+    (void)rank;
+    const GroupView *v=arg;
+    for (unsigned i=begin; i<end; i++) {
+        unsigned lane=v->m->view[i].lane;
+        unsigned x=combine(v->m,v->groups,lane,v->fields,v->row,f);
+        v->fresh[i]=(QpRow){lane,qp_bit(v->m->law->value[x]&v->fields)};
     }
     return QW_OK;
 }
@@ -184,12 +235,9 @@ QwStatus qp_group_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFra
     if (st) { qp_groups_free(next); return st; }
     QpRow *fresh=m->count ? malloc(m->count*sizeof *fresh) : NULL;
     if (m->count && !fresh) { qp_groups_free(next); return QW_ENOMEM; }
-    for (unsigned i=0; i<m->count; i++) {
-        uint32_t lane=m->view[i].lane;
-        unsigned x=combine(m,next,lane,f.fields,row,&f);
-        fresh[i]=(QpRow){lane,qp_bit(r->value[x]&f.fields)};
-    }
-    st=qp_publish(m,f,fresh,m->count,out);
+    GroupView v={m,next,row,fresh,f.fields};
+    st=qp_parallel(m,m->count,1,group_rows,&v,&f);
+    if (!st) st=qp_publish(m,f,fresh,m->count,out);
     if (st) { free(fresh); qp_groups_free(next); return st; }
     qp_groups_free(m->groups);
     m->groups=next;
