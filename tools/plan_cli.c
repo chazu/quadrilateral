@@ -233,6 +233,9 @@ static void output_frame(const QpFrame *f)
     printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
            " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 " policy=%s reason=%s lineage=%" PRIu64 "\n",
            f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored,qp_policy_name(f->policy),f->reason,f->lineage);
+    if (f->policy==QP_COMPOSED)
+        printf("groups live=%u incremental=%u deferred=%u promoted=%" PRIu64 "\n",
+               f->groups[0],f->groups[1],f->groups[2],f->promoted);
     for (uint32_t j=0; j<f->corrections; j++) {
         const QpRevision *r=&f->revised[j];
         printf("revise step=%" PRIu64 " tick=%" PRId64 " lane=%u remove=%" PRIx64 " add=%" PRIx64 "\n",

@@ -79,3 +79,50 @@ void test_group_feedback(void)
     CHECK(qp_view(m,NULL)[0].tuples==2);
     qp_forget(saved); qp_close(m); qi_free(ir);
 }
+
+void test_group_mixed(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/coupled.quad");
+    if (!ir) return;
+    const QiRelation *r=ir->relation;
+    QpMonitor *m=NULL;
+    CHECK(!qp_open_with(ir,1,&(QpOptions){.policy=QP_COMPOSED},&m));
+    if (!m) { qi_free(ir); return; }
+    uint8_t *state=malloc(r->lanes);
+    memset(state,2,r->lanes);
+    uint64_t seed=117;
+    uint32_t visible[]={0,37,4095};
+    unsigned mixed=0,promotions=0;
+    const QpFrame *f;
+    for (unsigned t=1; t<=240; t++) {
+        if (t%5==1) {
+            QpSelection s={.fields=1+t_rand(&seed)%3,.all=t%20==1};
+            if (!s.all) { s.lanes=visible; s.count=3; }
+            CHECK(!qp_select(m,&s,&f));
+        }
+        QpOverride patch[4];
+        QpInput in={.time=t,.base.command={(t%2)*6,7},.count=4,.overrides=patch};
+        for (unsigned j=0; j<4; j++)
+            patch[j]=(QpOverride){j*1024+t_rand(&seed)%1024,{{t_rand(&seed)%8,7},{0,0}}};
+        for (unsigned i=0,j=0; i<r->lanes; i++) {
+            unsigned cmd=j<in.count && patch[j].lane==i ? patch[j++].data.command.value : in.base.command.value;
+            bool same=(state[i]&1)==((state[i]>>1)&1);
+            state[i]=(cmd>>1) | ((same || (state[i]&4))<<2) | ((same && (cmd&1))<<3);
+        }
+        CHECK(!qp_advance(m,&in,&f));
+        mixed+=f->groups[0] && f->groups[1] && f->groups[2];
+        promotions+=f->promoted>0;
+        uint32_t n;
+        const QpRow *rows=qp_view(m,&n);
+        for (unsigned j=0; j<n; j++) {
+            unsigned x=state[rows[j].lane], truth=(x>>3) | ((x&4)>>1);
+            CHECK(rows[j].tuples==(1u<<(truth&f->fields)));
+        }
+        uint64_t detail;
+        CHECK(!qp_state(m,t,&detail) && detail==(1u<<state[t]));
+    }
+    CHECK(mixed && promotions);
+    free(state);
+    qp_close(m);
+    qi_free(ir);
+}
