@@ -45,7 +45,8 @@ static QwStatus action(QWorld *w, const QIr *ir, uint32_t *id, unsigned n, char 
 
 int time_trace(const QIr *ir, QWorld *w, const PlanArgs *args)
 {
-    FILE *in=!strcmp(args->trace,"-") ? stdin : fopen(args->trace,"rb");
+    bool owned=strcmp(args->trace,"-")!=0;
+    FILE *in=owned ? fopen(args->trace,"rb") : stdin;
     if (!in) { perror(args->trace); return 2; }
     uint32_t id=0;
     int rc=0;
@@ -101,6 +102,6 @@ int time_trace(const QIr *ir, QWorld *w, const PlanArgs *args)
     if (!rc) printf("tick=%" PRId64 " verified=%s\n",qw_now(w),args->verify?"yes":"no");
     free(line);
     qo_unsubscribe(s); qo_release(replica);
-    if (in!=stdin) fclose(in);
+    if (owned) fclose(in);
     return rc;
 }

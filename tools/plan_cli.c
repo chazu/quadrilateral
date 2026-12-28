@@ -176,7 +176,7 @@ static QwStatus take_step(Run *run, const QpFrame **out)
         QpOverride patch;
         if (!sep || input.count==r->lanes || !number(arg,(size_t)(sep-arg),r->lanes-1,&patch.lane) ||
             !packet(r,sep+1,&patch.data)) { free(overrides); return QW_ETYPE; }
-        if (input.count==cap) {
+        if (!overrides || input.count==cap) {
             cap=cap ? cap*2 : 16;
             void *next=realloc(overrides,cap*sizeof *overrides);
             if (!next) { free(overrides); return QW_ENOMEM; }
@@ -266,7 +266,8 @@ static void output_frame(const QpFrame *f)
 
 static int trace(const QIr *ir, const PlanArgs *opt)
 {
-    FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
+    bool owned=strcmp(opt->trace,"-")!=0;
+    FILE *in=owned ? fopen(opt->trace,"rb") : stdin;
     if (!in) { perror(opt->trace); return 2; }
     Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
     QpOptions options={.policy=QP_INCREMENTAL,.workers=opt->workers,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
@@ -370,7 +371,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
                     run.revision,run.steps,run.changes,run.work,qp_history_bytes(qp_history(run.m)),
                     opt->verify?"yes":"no");
     free(line);
-    if (in!=stdin) fclose(in);
+    if (owned) fclose(in);
     qp_forget(run.saved);
     qp_forget(run.reference);
     qp_release(run.replica);

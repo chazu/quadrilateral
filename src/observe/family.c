@@ -121,7 +121,7 @@ QwStatus qp_family_select(QpFamily *f, uint64_t id, const QpSelection *v)
 {
     if (!f || !id || !v) return QW_ENAME;
     uint32_t n=f->shared->law->lanes;
-    if (v->count>n || (v->count && (!v->lanes || v->all)) ||
+    if (!n || v->count>n || (v->count && (!v->lanes || v->all)) ||
         (v->fields & ~qp_fields(f->shared->law))) return QW_ETYPE;
     Member **at=lookup(f,id);
     Member *prior=(*at && (*at)->frame.subscription==id) ? *at : NULL;

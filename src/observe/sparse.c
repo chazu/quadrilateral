@@ -85,6 +85,7 @@ static uint64_t answer(const QpMonitor *m, unsigned state)
 static QwStatus patch(QpMonitor *m, const QpSparse *v, QpFrame f, const QpFrame **out)
 {
     if (!f.revision) return QW_ETIME;
+    f.count=0;
     uint64_t start=m->opt.measure ? qp_now_ns() : 0;
     QpDelta *changes=v->count ? malloc(v->count*sizeof *changes) : NULL;
     if (v->count && !changes) return QW_ENOMEM;
@@ -135,7 +136,7 @@ QwStatus qp_sparse_step(QpMonitor *m, const QpInput *in, QpFrame f, const QpFram
     for (unsigned i=0,j=0; i<count || j<in->count;) {
         unsigned a=i<count ? old->entries[i].lane : UINT32_MAX;
         unsigned b=j<in->count ? in->overrides[j].lane : UINT32_MAX;
-        unsigned x=a<=b ? old->entries[i++].state : common;
+        unsigned x=i<count && a<=b ? old->entries[i++].state : common;
         unsigned u=b<=a ? in->overrides[j++].data.command.value : in->base.command.value;
         next->entries[next->count++]=(Entry){a<b ? a : b,x,u};
     }

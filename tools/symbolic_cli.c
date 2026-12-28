@@ -120,7 +120,7 @@ static bool session_request(QxSession *s, const QIr *ir, WordCost *cost, bool qu
         printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s",f->revision,f->step,qp_policy_name(f->policy));
         if (f->watch==QX_POINT) printf(" site=%u value=%u",f->site,f->value);
         else if (f->watch==QX_TOTAL) printf(" total=%u",f->value);
-        else if (f->watch==QX_ALL) for (unsigned i=0; i<l->sites; i++) printf(" %u",f->all[i]);
+        else if (f->watch==QX_ALL && l) for (unsigned i=0; i<l->sites; i++) printf(" %u",f->all[i]);
         if (ir->bridge) {
             if (ir->affine) printf(" free=%u target=%s",f->belief->diff.n,
                 f->target==QX_UNKNOWN ? "unknown" : f->target ? "1" : "0");
@@ -158,7 +158,8 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
         fprintf(stderr,"quad: unsupported affine policy\n");
         return 2;
     }
-    FILE *input=!strcmp(args->trace,"-") ? stdin : fopen(args->trace,"r");
+    bool owned=strcmp(args->trace,"-")!=0;
+    FILE *input=owned ? fopen(args->trace,"r") : stdin;
     if (!input) { perror(args->trace); qx_close(session); return 1; }
     char *line=NULL;
     size_t capacity=0;
@@ -184,7 +185,7 @@ int symbolic_trace(const QIr *ir, const PlanArgs *args)
         }
     }
     if (ferror(input)) rc=1;
-    if (input!=stdin) fclose(input);
+    if (owned) fclose(input);
     free(line);
     if (rc) fprintf(stderr,"quad: %s:%u: refused symbolic request\n",args->trace,number);
     else if (session) printf("revisions=%" PRIu64 " tick=%" PRIu64 " work=%" PRIu64

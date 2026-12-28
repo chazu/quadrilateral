@@ -36,3 +36,6 @@ grep -q 'world scheduler' "$d/bad"
 if "$quad" run "$p.quad" --trace "$p.trace" --promotion-budget 7 >"$d/bad" 2>&1; then exit 1; fi
 grep -q 'explicit replay' "$d/bad"
 echo 'Defaults: C and CLI history example, explicit control and policy refusals passed'
+printf 'p:#Phenomenon\n\000bad\n' >"$d/nul.quad"
+if "$quad" check "$d/nul.quad" >"$d/error" 2>&1; then exit 1; fi
+grep -q 'as source text' "$d/error"

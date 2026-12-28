@@ -97,8 +97,9 @@ static QwStatus changes(const QiRelations *s, const int64_t *fresh, const int64_
 {
     unsigned n=0;
     for (unsigned i=0; i<cells(s); i++) n+=fresh[i]!=(old ? old[i] : 0);
-    QrelChange *out=n ? malloc(n*sizeof *out) : NULL;
-    if (n && !out) return QW_ENOMEM;
+    if (!n) { result->count=0; result->changes=NULL; return QW_OK; }
+    QrelChange *out=malloc(n*sizeof *out);
+    if (!out) return QW_ENOMEM;
     result->count=n;
     result->changes=out;
     for (unsigned i=0,j=0; i<cells(s); i++) {

@@ -459,6 +459,7 @@ static QwStatus advance_range(void *arg, unsigned rank, unsigned begin, unsigned
     const AdvanceTask *task=arg;
     const QpMonitor *m=task->m;
     const QpInput *in=task->input;
+    bool reuse=task->reuse && task->stable && m->stable && m->live;
     unsigned j=0, hi=in->count;
     while (j<hi) {
         unsigned mid=j+(hi-j)/2;
@@ -468,7 +469,7 @@ static QwStatus advance_range(void *arg, unsigned rank, unsigned begin, unsigned
     for (unsigned i=begin; i<end; i++) {
         bool patch=j<in->count && in->overrides[j].lane==i;
         QpEvidence e=patch ? in->overrides[j++].data : in->base;
-        if (!patch && task->reuse && m->stable[i]) {
+        if (!patch && reuse && m->stable[i]) {
             task->states[i]=m->live[i];
             task->stable[i]=1;
         } else {

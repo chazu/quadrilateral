@@ -180,7 +180,11 @@ static QiMatchIndex build_index(QIr *ir, const QiRule *rule, unsigned axis)
 bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
 {
     uint32_t n=0;
-    for (size_t j=0; j<f->insts.n; j++) n+=qi_has_role(f,order[j],"quad.#Rule");
+    const InstInfo *source[65]={0};
+    for (size_t j=0; j<f->insts.n; j++) if (qi_has_role(f,order[j],"quad.#Rule")) {
+        if (++n>64) break;
+        source[n]=order[j];
+    }
     if (!n) return true;
     QiRelations *s=ir->relations;
     if (!s || n>64) {
@@ -189,10 +193,9 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
     }
     s->rules=qf_alloc(ir->mem,n*sizeof *s->rules);
     s->order=qf_alloc(ir->mem,n*sizeof *s->order);
-    const InstInfo *source[65]={0};
-    for (size_t j=0; j<f->insts.n; j++) {
-        const InstInfo *in=order[j];
-        if (!qi_has_role(f,in,"quad.#Rule")) continue;
+    s->tables=n+1;
+    for (unsigned j=1; j<=n; j++) {
+        const InstInfo *in=source[j];
         const char *timing=qi_string(f,ir,in->node,"timing"), *support=qi_string(f,ir,in->node,"support");
         const QfNode *body=qi_field(f,in->node,"body");
         bool admit;
@@ -205,8 +208,7 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
             qf_diag(f,true,in->decls.v[0]->loc,"%s: unsupported relation timing, support, name or guard",in->name);
             return false;
         }
-        source[s->tables]=in;
-        QiRule *rule=&s->rules[s->tables++ - 1];
+        QiRule *rule=&s->rules[j-1];
         rule->name=qi_keep_string(ir,in->name);
         rule->mode=delayed ? QREL_NEXT : closure ? QREL_CLOSURE : counted ? QREL_COUNT : QREL_PRESENT;
         if (admit && !ground(f,ir,body,rule)) {
@@ -234,7 +236,7 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
                 !done[s->rules[t-1].input]))) t++;
         if (t==s->tables) {
             t=1;
-            while (done[t]) t++;
+            while (t<s->tables && done[t]) t++;
             qf_diag(f,true,source[t]->decls.v[0]->loc,"%s: unresolved same-time rule cycle",source[t]->name);
             return false;
         }

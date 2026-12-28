@@ -82,7 +82,8 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
         fprintf(stderr,"quad: commitment needs a declared authority and a causal strategy: %s\n",qw_status_str(st));
         return 1;
     }
-    FILE *in=!strcmp(args->commit,"-") ? stdin : fopen(args->commit,"rb");
+    bool owned=strcmp(args->commit,"-")!=0;
+    FILE *in=owned ? fopen(args->commit,"rb") : stdin;
     if (!in) { perror(args->commit); qa_close(session); return 2; }
     int rc=0;
     size_t cap=0, lineno=0;
@@ -148,7 +149,7 @@ int commit_trace(const QIr *ir, const QiOptions *opt, uint64_t seed, const PlanA
     qa_reader_free(reader);
     free(cmd);
     free(buf);
-    if (in!=stdin) fclose(in);
+    if (owned) fclose(in);
     qa_close(session);
     return rc;
 }

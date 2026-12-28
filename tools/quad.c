@@ -66,14 +66,22 @@ static char *read_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    rewind(f);
-    char *s = malloc((size_t) n + 1);
-    size_t got = s ? fread(s, 1, (size_t) n, f) : 0;
+    size_t n=0, capacity=4096;
+    char *s=malloc(capacity);
+    if (!s) { fclose(f); return NULL; }
+    for (;;) {
+        size_t got=fread(s+n,1,capacity-1-n,f);
+        if (ferror(f) || memchr(s+n,0,got)) { free(s); fclose(f); return NULL; }
+        n+=got;
+        if (feof(f)) break;
+        if (!got || capacity>SIZE_MAX/2) { free(s); fclose(f); return NULL; }
+        capacity*=2;
+        char *next=realloc(s,capacity);
+        if (!next) { free(s); fclose(f); return NULL; }
+        s=next;
+    }
     fclose(f);
-    if (!s) return NULL;
-    s[got] = 0;
+    s[n]=0;
     return s;
 }
 
@@ -426,19 +434,20 @@ int main(int argc, char **argv)
         else if (opt) {
             fprintf(stderr, "quad: unknown option %s\n", a);
             return 2;
-        } else if (n < 64) {
-            names[n] = a;
-            sources[n] = read_file(a);
-            if (!sources[n]) {
-                fprintf(stderr, "quad: cannot read %s\n", a);
-                return 2;
-            }
-            n++;
-        }
+        } else if (n<64) names[n++]=a;
+        else { fprintf(stderr,"quad: at most 64 source files per invocation\n"); return 2; }
     }
     if (!n) {
         usage();
         return 2;
+    }
+    for (size_t i=0; i<n; i++) {
+        sources[i]=read_file(names[i]);
+        if (!sources[i]) {
+            fprintf(stderr,"quad: cannot read %s as source text\n",names[i]);
+            for (size_t j=0; j<i; j++) free(sources[j]);
+            return 2;
+        }
     }
 
     char *diag = NULL;
