@@ -1,0 +1,4 @@
+// Absolute speed at most one unit per tick until an input changes it.
+clock: #Timeline & {low:0, high:0, rate:1}
+warning: #Crossing & {level:10}
+limit: #Crossing & {level:14}

@@ -24,3 +24,6 @@
 #AffinePlan: {}
 #WordPlan: { law: text, sites: %count, history: %count, seed: %count }
 #IntervalPlan: {}
+
+#Timeline: { low: %count, high: %count, rate: %count }
+#Crossing: { level: %count }

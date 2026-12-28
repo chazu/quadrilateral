@@ -160,3 +160,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.
 
 [Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.
+
+[Temporal observations](TIME.md) derive first-hit windows and revocable advance permissions from a declared speed bound.

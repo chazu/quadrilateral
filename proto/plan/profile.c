@@ -1,4 +1,4 @@
-#include "profile.h"
+#include "timeplan.h"
 
 static const QfNode *field(Profile *p,const char *key)
 {
@@ -60,7 +60,7 @@ int request(Profile *p)
 int specialized(Front *f,const char *verb,const char *trace,const char *policy,bool verify,bool quiet)
 {
     static const struct { const char *tag; bool (*run)(Profile *); } options[]={
-        {"#AffinePlan",affine_plan},{"#WordPlan",word_plan},{"#IntervalPlan",interval_plan}
+        {"#AffinePlan",affine_plan},{"#WordPlan",word_plan},{"#IntervalPlan",interval_plan},{"#Timeline",time_plan}
     };
     Profile p={.front=f,.verify=verify,.quiet=quiet,.policy=policy};
     bool (*run)(Profile *)=NULL;
@@ -86,7 +86,10 @@ int specialized(Front *f,const char *verb,const char *trace,const char *policy,b
         if (in==p.plan) continue;
         if (run==word_plan && word!=QF_BOTTOM && is_subtype(f,in->node->type,word) &&
             !strcmp(in->name,param(&p,"law"))) continue;
-        if (run!=word_plan && is_subtype(f,in->node->type,phen)) continue;
+        if (run==time_plan) {
+            unsigned crossing=type_lookup(f,qf_sym(f,"#Crossing"));
+            if (is_subtype(f,in->node->type,crossing) && structural_only(f,in)) continue;
+        } else if (run!=word_plan && is_subtype(f,in->node->type,phen)) continue;
         if (run==interval_plan && watch!=QF_BOTTOM && is_subtype(f,in->node->type,watch)) continue;
         fprintf(stderr,"%s: declaration outside this arithmetic profile\n",in->name);
         return 1;

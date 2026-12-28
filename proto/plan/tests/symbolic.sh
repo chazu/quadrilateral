@@ -65,3 +65,14 @@ sed 's/2\*\.x + .drive\*(.x\*.x\*.x + .x + 1)/.x + .drive/' "$d/alternating" >"$
 sed 's/gain:8/gain:1/' "$p/ring.quad" >"$d/unknown"
 "$exe" explain "$d/unknown" | grep -q 'proof=unknown'
 echo 'Symbolic: affine elimination, exact ring replay, capacity and typed interval checks passed'
+
+"$exe" run proto/plan/examples/clock.quad proto/plan/examples/clock.trace --verify >"$d/log"
+grep -q 'retract prediction=1' "$d/log"
+grep -q 'warning possible first=\[22/3,26/3\]' "$d/log"
+grep -q 'limit forced first=\[26/3,36/3\]' "$d/log"
+printf 'predict 20\ninput 4 3\nadvance 1 4\n' >"$d/stale"
+refuse run proto/plan/examples/clock.quad "$d/stale" --verify
+grep -q 'stale or unsafe' "$d/err"
+printf 'predict 20\nadvance 18446744073709551617 1\n' >"$d/overflow"
+refuse run proto/plan/examples/clock.quad "$d/overflow"
+echo 'Time: conditional windows, retraction, interruption and revision checks passed'
