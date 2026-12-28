@@ -59,7 +59,10 @@ static bool ground(Reference *r)
     qw_free(w);
     CHECK(!memcmp(r->post,m->post,sizeof r->post));
     CHECK(!memcmp(r->filter,m->filter,sizeof r->filter));
-    for (unsigned i=0;i<(1u<<m->bits);i++) CHECK(r->value[i]==bit(m->value[i]));
+    for (unsigned i=0;i<(1u<<m->bits);i++) {
+        bool legal=(m->filter[0]|m->filter[1])&bit(i);
+        CHECK(r->value[i]==(legal ? bit(m->value[i]):0));
+    }
     return true;
 }
 

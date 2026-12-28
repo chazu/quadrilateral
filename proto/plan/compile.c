@@ -104,8 +104,8 @@ static int compare(const void *a,const void *b)
 
 static bool roles(Model *m,const InstInfo **order)
 {
-    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, FACT, RULE, REP, INV, N };
-    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon","#Fact","#Rule","#Representation","#Invariant"};
+    enum { SIZE, REG, CMD, VIEW, SENSOR, PHEN, FACT, RULE, REP, INV, AUTH, N };
+    const char *tags[]={"#Population","#Register","#Command","#Observe","#Reading","#Phenomenon","#Fact","#Rule","#Representation","#Invariant","#Authority"};
     Front *f=m->front;
     unsigned type[N];
     for (unsigned i=0;i<N;i++) {
@@ -131,6 +131,13 @@ static bool roles(Model *m,const InstInfo **order)
         if (role==RULE || role==FACT || role==REP || role==INV) continue;
         Field *axis=NULL;
         switch (role) {
+        case AUTH:
+            if (m->subject || strcmp(plan_text(f,obj,"inputs"),"all") ||
+                strcmp(plan_text(f,obj,"reads"),"state") || strcmp(plan_text(f,obj,"choose"),"successor") ||
+                strcmp(plan_text(f,obj,"publish"),"batch") || strlen(in->name)>480)
+                return refuse(in->name,"expected one full-state authority over successors for all inputs with batch publication");
+            m->subject=in->name;
+            break;
         case SIZE:
             if (m->lanes) return refuse(in->name,"multiple populations");
             if (!number(f,obj,"lanes",MAX_LANES,&m->lanes) || !m->lanes ||
@@ -229,13 +236,13 @@ static bool project_law(Model *m)
             fprintf(stderr,"state %u: query or reading is not a function of the current state\n",x);
             goto done;
         }
-        m->filter[m->reading[x]]|=bit(x);
+        if (matches) m->filter[m->reading[x]]|=bit(x);
         for (unsigned u=0;u<(1u<<m->controls);u++) {
             fix(domains,m->command,m->controls,u);
             evaluate(r,domains);
             for (unsigned i=0;i<(1u<<__builtin_popcountll(next));i++) if (answer(r,i).count)
                 m->post[x][u]|=bit(tuple(next,i,m->after,m->bits));
-            if (!m->post[x][u]) {
+            if (!m->post[x][u] && !m->subject) {
                 fprintf(stderr,"state %u command %u: missing successor, expected a total relation\n",x,u);
                 goto done;
             }
@@ -272,6 +279,9 @@ bool compile_boolean(Model *m,Front *f)
     const InstInfo **order=calloc(m->front->insts.n+1,sizeof *order);
     CHECK(order);
     bool ok=m->ir && roles(m,order) && project_law(m) && compile_rules(m,order) && compile_fidelity(m,order);
+    if (ok && m->subject && (m->lanes!=1 || !m->capacity || (m->initial&(m->initial-1)) ||
+        m->readings || m->rules || m->fidelity))
+        ok=refuse(m->subject,"authority requires one known seed, one lane, a journal and no readings, rules or fidelity maps");
     free(order);
     if (ok) return true;
     free_model(m);

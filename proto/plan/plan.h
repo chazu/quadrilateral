@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     struct Rules *rules;
     struct Fidelity *fidelity;
+    const char *subject;
     Front *front;
     QIr *ir;
     unsigned lanes, capacity, bits, controls, outputs, readings;

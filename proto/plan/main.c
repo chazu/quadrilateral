@@ -3,6 +3,7 @@
 #include "bench.h"
 #include "compose.h"
 #include "fidelity.h"
+#include "authority.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
@@ -245,6 +246,14 @@ int main(int argc,char **argv)
     int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet);
     if (special>=0) { qf_free(front); return special; }
     if (!compile_boolean(&m,front)) return 1;
+    if (m.subject) {
+        Strategy s;
+        strategy(&m,&s);
+        if (show) explain_strategy(&m,&s,stdout);
+        else fprintf(stderr,"an authority program requires explain\n");
+        free_model(&m);
+        return !show;
+    }
     bool ok=analyze(&m,&p);
     if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); explain_fidelity(&m,stdout); }
     else if (ok && counter) witness(&m,&p,stdout);

@@ -189,6 +189,7 @@ static unsigned depth(Proof *p,Edge *path,unsigned *last)
 
 bool analyze(const Model *m,Proof *p)
 {
+    if (m->subject) return false;
     *p=(Proof){.fields=(1u<<m->outputs)-1};
     if (!reachable(m,p) || !admit_rules(m,p)) return false;
     minimize(p);

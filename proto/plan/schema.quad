@@ -32,3 +32,6 @@
 // An invariant names an observation that must remain constant.
 #Representation: { keep: text, cost: %count }
 #Invariant: { field: text }
+
+// Authority restricts a relation to one explicit commitment contract.
+#Authority: { inputs:text, reads:text, choose:text, publish:text }
