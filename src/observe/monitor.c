@@ -88,7 +88,7 @@ QpStorage qp_storage(const QpMonitor *m)
     size_t n=m->law->lanes;
     return (QpStorage){
         .workers=qp_team_bytes(m->team), .thread_stacks=qp_team_stacks(m->team),
-        .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0)+qp_groups_bytes(m->groups)+qp_detail_bytes(m->detail),
+        .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0)+qp_sparse_bytes(m->sparse)+qp_groups_bytes(m->groups)+qp_detail_bytes(m->detail),
         .evidence=qp_history_bytes(m->history),
         .validation=m->anchor ? n*sizeof *m->anchor : 0,
         .view=m->count*sizeof *m->view+qrel_bytes(m->relations),
@@ -136,6 +136,9 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     } else if (options.policy==QP_COMPOSED && r->composition && !r->composition->joint_reason && !r->edits) {
         m->groups=qp_groups_new(r);
         if (!m->groups) { qp_close(m); return QW_ENOMEM; }
+    } else if (!cold && (options.policy==QP_INCREMENTAL || options.policy==QP_AUTO) && qp_shareable(r)) {
+        m->sparse=qp_sparse_new(r);
+        if (!m->sparse) { qp_close(m); return QW_ENOMEM; }
     } else if (!cold) {
         m->live=malloc(r->lanes*sizeof *m->live);
         if (!m->live) { qp_close(m); return QW_ENOMEM; }
@@ -146,7 +149,7 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
         if (!m->anchor) { qp_close(m); return QW_ENOMEM; }
         memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
     }
-    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : cold ? QP_DEFERRED : QP_CONTINUOUS};
+    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=m->detail ? QP_FIDELITY : m->groups ? QP_COMPOSED : m->sparse ? QP_INCREMENTAL : cold ? QP_DEFERRED : QP_CONTINUOUS};
     *out=m;
     return QW_OK;
 }
@@ -162,6 +165,7 @@ void qp_close(QpMonitor *m)
 {
     if (!m) return;
     qp_team_free(m->team);
+    free(m->sparse);
     qp_detail_close(m->detail);
     qrel_free(m->relations);
     qrel_dispose(&m->frame.relations);
@@ -220,6 +224,7 @@ QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states)
 {
     if (!m || !states || lane>=m->law->lanes) return QW_ENAME;
     if (m->detail) return qp_detail_state(m,lane,states);
+    if (m->sparse) { *states=qp_sparse_state(m->sparse,lane); return QW_OK; }
     if (m->groups && m->law->composition->retained==(1u<<m->law->registers)-1) {
         *states=qp_bit(qp_group_value(m,lane,qp_fields(m->law),NULL));
         return QW_OK;
@@ -299,7 +304,7 @@ static QwStatus select_range(void *arg, unsigned rank, unsigned begin, unsigned 
     for (unsigned i=begin; i<end; i++) {
         unsigned lane=v->all ? i : v->lanes[i];
         uint64_t states=m->groups ? qp_bit(qp_group_value(m,lane,v->fields,cost)) :
-            m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[v->fields],false,cost);
+            m->sparse ? qp_sparse_state(m->sparse,lane) : m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[v->fields],false,cost);
         if (!states) return QW_ESNAPSHOT;
         task->view[i]=(QpRow){lane,qp_answers(m->law,states,v->fields)};
     }
@@ -376,7 +381,7 @@ static QpPolicy policy(const QpMonitor *m, unsigned complete, QpFrame *f)
 static uint64_t advance_lane(const QpMonitor *m, unsigned lane, QpEvidence data, QpFrame *f)
 {
     uint64_t old=m->groups ? qp_bit(qp_group_value(m,lane,qp_fields(m->law),f)) :
-        m->live ? m->live[lane] : recover(m,lane,m->law->recovery.predictive,false,f);
+        m->sparse ? qp_sparse_state(m->sparse,lane) : m->live ? m->live[lane] : recover(m,lane,m->law->recovery.predictive,false,f);
     return qp_image(m->law,old,data,&f->work);
 }
 
@@ -512,6 +517,13 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
         }
     }
     f.policy=policy(m,complete,&f);
+    if (f.policy==QP_INCREMENTAL && qp_can_share(m,in)) {
+        st=qp_sparse_step(m,in,f,out);
+        if (st) { free(row.data); return st; }
+        m->complete=complete;
+        qp_accept(m->history,row);
+        return QW_OK;
+    }
     uint64_t *next=NULL;
     uint8_t *stable=NULL;
     bool projected=m->projected;
@@ -522,7 +534,7 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
         next=malloc(r->lanes*sizeof *next);
         if (f.policy==QP_INCREMENTAL) stable=calloc(r->lanes,1);
         if (!next || (f.policy==QP_INCREMENTAL && !stable)) st=QW_ENOMEM;
-        if (!m->live) { f.promoted=r->lanes; projected=true; }
+        if (!m->live) { f.promoted=r->lanes; projected=!m->sparse; }
         AdvanceTask task={m,in,next,stable,stable && m->stable && same_evidence(m->previous,in->base)};
         if (!st) st=qp_parallel(m,r->lanes,1,advance_range,&task,&f);
         if (!st) st=from_states(m,f,next,out);
@@ -544,6 +556,8 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
     m->groups=NULL;
     m->projected=projected;
     m->previous=in->base;
+    free(m->sparse);
+    m->sparse=NULL;
     free(m->live);
     free(m->stable);
     m->live=next;

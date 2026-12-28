@@ -3,8 +3,10 @@
 #include "observe/finite.h"
 
 typedef struct QpTeam QpTeam;
+typedef struct QpSparse QpSparse;
 struct QpMonitor {
     QpTeam *team;
+    QpSparse *sparse;
     struct QpGroups *groups;
     struct QpDetail *detail;
     QrelStore *relations;
@@ -27,6 +29,13 @@ struct QpMonitor {
 };
 typedef QwStatus (*QpRange)(void *ctx, unsigned rank, uint32_t begin, uint32_t end, QpFrame *cost);
 uint64_t qp_now_ns(void);
+bool qp_shareable(const QiRelation *r);
+QpSparse *qp_sparse_new(const QiRelation *r);
+QpSparse *qp_sparse_copy(const QpSparse *v);
+size_t qp_sparse_bytes(const QpSparse *v);
+uint64_t qp_sparse_state(const QpSparse *v, unsigned lane);
+bool qp_can_share(const QpMonitor *m, const QpInput *in);
+QwStatus qp_sparse_step(QpMonitor *m, const QpInput *in, QpFrame f, const QpFrame **out);
 QpTeam *qp_team_new(unsigned workers);
 void qp_team_free(QpTeam *team);
 size_t qp_team_bytes(const QpTeam *team);

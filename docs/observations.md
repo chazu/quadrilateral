@@ -513,3 +513,19 @@ The timing executable uses the ordinary library. It enumerates every assignment 
 It checks each requested view against those truth tables. It compares ordered signed rows with continuous execution on the same decoded trace.
 Timed delivery consumes every change. It verifies the result against the earlier digest.
 The [initial comparison](reports/production-control.csv) records the baseline before sharing identical lane states.
+
+### Sharing identical states
+
+For at least 64 independent lanes, the incremental policy can store one common state and a sorted list of exceptions.
+The law must be total and deterministic with one seed, complete commands, no readings or edits, and no separate authority or model plan.
+A common state includes every register. Its hidden bits can change even if the requested fields stay constant.
+Under a common input, equal old states have equal successors. Only previous exceptions and explicit command patches can break this equality.
+
+A missing command or an exception and patch count above one quarter of the population restores the ordinary set vector.
+The threshold limits temporary storage for the merged list. The automatic policy can also use this representation when it selects incremental evaluation.
+A broad subscription with no rules can update only the exceptional rows when its common answer stays constant.
+Checkpoints retain the exact common state and exceptions.
+
+The clustered 65,536-lane comparison fell from 8,388,608 transition visits to 259,200.
+The benchmark also checks a case with different input encodings but zero decoded changes.
+Neither the command log nor this sharing scheme guarantees savings on dense changes.
