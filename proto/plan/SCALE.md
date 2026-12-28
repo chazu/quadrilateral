@@ -20,6 +20,16 @@ Five trials rotated execution order. Setup includes engine creation and thread c
 
 `mean_us` divides the median total elapsed time by the number of revisions. The latency percentiles use nearest ranks over all five trials. They measure individual requests. They include changes of demand and the first request. The maxima depend on scheduling. No values are hard deadlines.
 
+### Repeatability
+
+A second run from a clean archive reproduced all 164 configurations. The [comparison](tests/compare-scale.awk) checks workload counts, work, storage, promotions and signed output counts. It excludes durations and missed time targets. Compare allocation sizes only on builds with the same layout. The checker also rejected a deliberately altered work count.
+
+```sh
+make plan
+sh proto/plan/scale-bench.sh >build/repeated.txt
+awk -f proto/plan/tests/compare-scale.awk proto/plan/scale-results.txt build/repeated.txt
+```
+
 ## Size and parallelism
 
 A persistent bit cannot recover from a bounded command suffix. A changing default updates the population while a reader watches three lanes. Both controls perform exactly 128 transitions per lane. Times are microseconds.
