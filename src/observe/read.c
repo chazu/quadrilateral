@@ -37,6 +37,10 @@ QwStatus qo_read(const QIr *ir, const QWorld *w, uint32_t index, QoValue *out)
         if (!qw_alive(w, id)) return QW_OK;
         out->lifetime = qw_lifetime(w, id);
     }
+    if (v->mode == QI_CROSSING) {
+        out->kind=QO_EVENT;
+        return qt_event(w,index,&out->event);
+    }
     if (v->mode == QI_FORECAST) {
         QwStatus st = qw_forecast(w, v->owner, &out->forecast);
         if (st == QW_EINAPPLICABLE) { *out = (QoValue){0}; return QW_OK; }
@@ -103,7 +107,18 @@ void qo_format(QoValue value, char *out, size_t size)
         value.kind == QO_NAME ? value.name :
         value.truth == QO_FALSE ? "false" : value.truth == QO_TRUE ? "true" : "unknown";
     char formatted[256];
-    if (value.kind == QO_FORECAST) {
+    if (value.kind == QO_EVENT) {
+        QtEvent e=value.event;
+        snprintf(formatted,sizeof formatted,"%s %s revision=%" PRIu64 " end=%" PRId64 " safe=%" PRId64,
+                 e.tentative ? "tentative" : e.sealed ? "sealed" : "history",qt_verdict(e.hit.verdict),
+                 e.permit.revision,e.permit.end,e.permit.safe);
+        if (e.tentative && e.hit.verdict>=QT_POSSIBLE) {
+            size_t n=strlen(formatted);
+            snprintf(formatted+n,sizeof formatted-n," first=%" PRId64 "+[%" PRId64 "/%u,%" PRId64 "/%u]",
+                     e.permit.start,e.hit.earliest,e.divisor,e.hit.latest,e.divisor);
+        }
+        text=formatted;
+    } else if (value.kind == QO_FORECAST) {
         QwForecast f=value.forecast;
         char event[64]="none";
         if (f.window.event_lo != QK_NO_TIME)

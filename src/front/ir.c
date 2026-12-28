@@ -2,6 +2,7 @@
 
 #include "front/queries.h"
 #include "observe/guard.h"
+#include "quad/time.h"
 
 /* The IR as text, and the entry point of the front end (ADR 0016). */
 
@@ -240,18 +241,24 @@ char *qi_text(const QIr *ir)
                               cell_path(ir, mp->binds[s2].cell));
         }
     }
+    for (uint32_t i=0; i<ir->ntimelines; i++) {
+        const QiTimeline *t=ir->timelines+i;
+        qf_buf_printf(&b,"timeline %s range=[%lld,%lld] speed=%u per tick history=%u watch=%s\n",
+                      t->name,(long long)t->initial.lo,(long long)t->initial.hi,t->rate,t->history,t->watch?t->watch:"none");
+    }
     for (uint32_t i = 0; i < ir->nlifetimes; i++)
         qf_buf_printf(&b, "lifetime %s when %s\n", ir->lifetimes[i].name,
                       ir->lifetimes[i].when ? ir->lifetimes[i].when : "external");
     for (uint32_t i = 0; i < ir->nobservations; i++) {
         const QiObservation *v = &ir->observations[i];
-        static const char *const modes[] = {"bool", "model", "binding", "alive", "quanta", "decimal", "at_least", "forecast"};
+        static const char *const modes[] = {"bool", "model", "binding", "alive", "quanta", "decimal", "at_least", "forecast", "crossing"};
         qf_buf_printf(&b, "observe %s: %s %s", v->name, modes[v->mode], v->path);
         if (v->by_model) {
             const QiPhen *p = &ir->phens[v->owner];
             for (uint32_t m = 0; m < p->nmodels; m++)
                 qf_buf_printf(&b, " %s -> %s", p->models[m], ir->cells[v->by_model[m]].path);
         } else if (v->cell != QI_NONE) qf_buf_printf(&b, " -> %s", ir->cells[v->cell].path);
+        if (v->mode == QI_CROSSING) qf_buf_printf(&b," level=%lld tick=10^%d s",(long long)v->threshold,ir->tick_scale);
         if (v->mode == QI_FORECAST) qf_buf_printf(&b, " tentative, tick 10^%d s", ir->tick_scale);
         if (v->quantity != QI_NONE) {
             const QiKind *k = &ir->kinds[v->quantity];

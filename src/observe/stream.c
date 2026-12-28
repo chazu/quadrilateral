@@ -27,6 +27,13 @@ bool qo_equal(QoValue a, QoValue b)
     if (a.unit != b.unit) return false;
     if (a.kind == QO_QUANTA) return a.quanta.lo == b.quanta.lo && a.quanta.hi == b.quanta.hi;
     if (a.kind == QO_DECIMAL) return qd_iv_eq(a.decimal, b.decimal);
+    if (a.kind == QO_EVENT) {
+        QtEvent x=a.event,y=b.event;
+        return x.permit.lineage==y.permit.lineage && x.permit.revision==y.permit.revision &&
+               x.hit.verdict==y.hit.verdict && x.hit.earliest==y.hit.earliest && x.hit.latest==y.hit.latest &&
+               x.tentative==y.tentative && x.sealed==y.sealed && x.divisor==y.divisor &&
+               x.permit.start==y.permit.start && x.permit.end==y.permit.end && x.permit.safe==y.permit.safe;
+    }
     if (a.kind == QO_FORECAST) {
         QwForecast x=a.forecast,y=b.forecast;
         return x.revision==y.revision && x.lineage==y.lineage && x.producer==y.producer &&
@@ -44,6 +51,7 @@ static bool valid(const QIr *ir, const QiObservation *q, QoValue v)
     if (q->mode == QI_QUANTA) return v.kind == QO_QUANTA && v.unit == &ir->kinds[q->quantity] && qi_valid(v.quanta);
     if (q->mode == QI_DECIMAL) return v.kind == QO_DECIMAL && v.unit == &ir->kinds[q->quantity] && qd_iv_valid(v.decimal);
     if (v.unit) return false;
+    if (q->mode == QI_CROSSING) return v.kind == QO_EVENT && v.event.permit.timeline == q->owner && v.event.divisor;
     if (q->mode == QI_FORECAST) return v.kind == QO_FORECAST && v.forecast.producer == q->owner && v.forecast.revision;
     if (q->mode == QI_MODEL_NAME || q->mode == QI_BINDING) {
         if (v.kind != QO_NAME || !v.name) return false;

@@ -4,6 +4,7 @@
 #include "batch.h"
 #include "observe/guard.h"
 #include "observe/feedback.h"
+#include "observe/time_internal.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -145,6 +146,7 @@ struct QkCall {
 struct QWorld {
     QNet      *net;
     QrelFeedback *feedback;
+    QtSchedule *schedule;
     uint64_t   seed;
     int8_t     tick;
 
@@ -581,6 +583,7 @@ void qw_free(QWorld *w)
 {
     if (!w) return;
     qrel_feedback_free(w->feedback);
+    qt_free(w->schedule);
     for (size_t i = 0; i < w->ngflows; i++) free((char *) w->gflows[i].f.model);
     free(w->gflows);
     free(w->ggains);
@@ -1567,6 +1570,13 @@ static QwStatus audit_output(QWorld *w, OpCtx *o)
                         w->cells[cell].path);
     }
     return QW_OK;
+}
+
+QtSchedule *qw_schedule(const QWorld *w) { return w ? w->schedule : NULL; }
+QwStatus qw_install_schedule(QWorld *w, const QIr *ir)
+{
+    w->schedule=qt_new(ir);
+    return w->schedule ? QW_OK : QW_ENOMEM;
 }
 
 QwStatus qw_add_feedback(QWorld *w, const QIr *ir)
@@ -3409,6 +3419,7 @@ static uint64_t structure_hash(const QWorld *w)
 
 QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
 {
+    if (w->schedule) return fail(w,QW_ESNAPSHOT,"this snapshot cannot omit interval history");
     Out o = { 0 };
     bool lives = false;
     for (size_t i = 0; i < w->nphens; i++) lives |= w->phens[i].instance;

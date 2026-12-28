@@ -229,3 +229,9 @@ Run `QUAD_MEASURE_JOIN=1 build/test relation_index` to repeat the 32-name check.
 Declare `mode:"forecast"` with the path of an evolving producer. The [example](../tests/data/observe/prediction.quad) adds a reader to `examples/tank.quad`. The CLI previews a selected forecast at each settled sample. From C call `qw_preview` explicitly. It does not move the clock. `qw_forecast` returns the earliest active attachment's tentative prediction, issue time, revision, lineage and assumption count. `qw_assumption` resolves the cell and allowed range.
 
 A renewal at the same tick retracts the old identity. Before relying on a prediction, check `qw_forecast_valid`. A horizon or event alone cannot identify a revision. An invalidated prediction is absent until the next preview.
+
+## Continuous interval questions
+
+A `#Timeline` declares a scalar interval and an absolute speed bound in quanta per world tick. A `#Crossing` asks whether a path reaches or exceeds a level. Name the timeline explicitly if the program has more than one. Use `qt_predict` and `qt_event` from C or supply `predict END [LOW HIGH]` on a trace. Answers distinguish inconsistent evidence, an excluded hit, a possible hit and a forced hit.
+
+The [clock example](../tests/data/observe/clock.quad) admits a path from zero to ten and back to zero in twenty ticks. Both endpoints are below ten. A first hit is possible only at tick ten. The forecast reports a starting tick and two offsets as fractions of a tick. Its endpoint condition can narrow the forecast. It cannot authorize a skip. See the [first-hit proof](../proto/plan/TIME.md#first-hit-proof).

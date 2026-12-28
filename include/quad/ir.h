@@ -319,7 +319,7 @@ typedef struct {
 
 /* Observations are ordered by their public names. An alias retains its
  * source path but resolves to the same cell as its canonical path. */
-typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE, QI_QUANTA, QI_DECIMAL, QI_AT_LEAST, QI_FORECAST } QiObservationMode;
+typedef enum { QI_TRUTH, QI_MODEL_NAME, QI_BINDING, QI_ALIVE, QI_QUANTA, QI_DECIMAL, QI_AT_LEAST, QI_FORECAST, QI_CROSSING } QiObservationMode;
 typedef struct { const char *name, *when; } QiLifetime;
 typedef struct {
     const char *name, *path;
@@ -362,6 +362,8 @@ typedef struct QIr {
     uint32_t      ndeps;
     QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
     uint32_t      nops;
+    struct QiTimeline *timelines;
+    uint32_t ntimelines;
     struct QiRelations *relations;
     struct QiRelation *relation; /* optional finite law and evidence contract, quad/plan.h */
     QiLifetime   *lifetimes;

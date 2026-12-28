@@ -1,16 +1,17 @@
 #ifndef QUAD_OBSERVE_H
 #define QUAD_OBSERVE_H
 #include "quad/relation.h"
+#include "quad/time.h"
 
 /* Observations read a settled boundary. The program and its world must
  * outlive the queries. A missing row differs from unknown truth. */
-typedef enum { QO_ABSENT, QO_TRUTH, QO_NAME, QO_QUANTA, QO_DECIMAL, QO_FORECAST } QoKind;
+typedef enum { QO_ABSENT, QO_TRUTH, QO_NAME, QO_QUANTA, QO_DECIMAL, QO_FORECAST, QO_EVENT } QoKind;
 typedef enum { QO_FALSE = 1, QO_TRUE = 2, QO_UNKNOWN = 3 } QoTruth;
 typedef struct {
     QoKind kind;
     uint64_t lifetime;             /* zero without a live instance */
     const QiKind *unit;
-    union { QoTruth truth; const char *name; QInterval quanta; QDecIv decimal; QwForecast forecast; };
+    union { QoTruth truth; const char *name; QInterval quanta; QDecIv decimal; QwForecast forecast; QtEvent event; };
 } QoValue;
 
 uint32_t qo_find(const QIr *ir, const char *name); /* QI_NONE if absent */

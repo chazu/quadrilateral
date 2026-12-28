@@ -144,3 +144,6 @@ grep -q 'positive current rule' "$d/err"
 "$quad" ir examples/tank.quad "$dir/prediction.quad" | grep -q 'forecast tank tentative, tick 10^-6 s'
 "$quad" run examples/tank.quad "$dir/prediction.quad" --changes >"$d/forecast"
 grep -q '^+ forecast tentative revision=1 issued=0 horizon=' "$d/forecast"
+printf 'predict 20 0 0\npredict 5 0 0\n' | "$quad" run "$dir/clock.quad" --trace - --verify >"$d/event"
+grep -Fq '+ warning tentative possible revision=1 end=20 safe=9 first=0+[10/1,10/1]' "$d/event"
+grep -Fq '+ warning tentative excluded revision=2' "$d/event"

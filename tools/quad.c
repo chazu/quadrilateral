@@ -429,7 +429,7 @@ int main(int argc, char **argv)
     free(diag);
     for (size_t i = 0; i < n; i++) free(sources[i]);
     if (!ir) return 1;
-    if (!ir->nphens)
+    if (!ir->nphens && !ir->ntimelines)
         fprintf(stderr, "quad: note: the content has no phenomenon. An instance is in the world if its type is below "
                         "#Phenomenon, as in `#Room: #Phenomenon & { ... }`\n");
     if (check) {
@@ -480,7 +480,13 @@ int main(int argc, char **argv)
         bool bad = (plan.trace ? (plan.joint || plan.from || plan.to || plan.input) :
                     (!plan.joint || plan.verify || plan.quiet || plan.policy)) || nsw || until_text || every_text || show || observe || changes || group;
         if (bad) usage();
-        int result = bad ? 2 : plan_run(ir,&plan);
+        int result;
+        if (bad) result = 2;
+        else if (plan.trace && ir->ntimelines && !ir->relation) {
+            QWorld *world = NULL;
+            result = qi_instantiate(ir,seed,&options,&world,NULL) ? 1 : time_trace(ir,world,&plan);
+            qw_free(world);
+        } else result = plan_run(ir,&plan);
         qi_free(ir);
         return result;
     }

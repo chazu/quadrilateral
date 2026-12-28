@@ -1,5 +1,6 @@
 #include "front/queries.h"
 #include "observe/guard.h"
+#include "quad/observe.h"
 #include <stdio.h>
 
 const char qi_query_prelude[] =
@@ -16,7 +17,9 @@ const char qi_query_prelude[] =
     "#Follow: #Join & {right:{source:.left.target}, result:{source:.left.source, target:.right.target}}\n"
     "#Rule: {body:#Join, timing:text, support:text}\n"
     "#Pipe: #Rule & {from:text}\n"
-    "#Entail: {from:text, row:#Arc, path:text}\n";
+    "#Entail: {from:text, row:#Arc, path:text}\n"
+    "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text}\n"
+    "#Crossing: {timeline:text,level:%count}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -257,14 +260,32 @@ static void dependencies(QIr *ir, QiObservation *q, const uint32_t *start)
 bool qi_compile_queries(Front *f, QIr *ir)
 {
     const InstInfo **order = qf_xcalloc(f->insts.n + 1, sizeof *order);
-    size_t n = 0, lives = 0;
+    size_t n = 0, lives = 0, timelines = 0;
     for (size_t i = 0; i < f->insts.n; i++) {
         const InstInfo *in = &f->insts.v[i];
         order[i] = in;
         n += qi_has_role(f, in, "quad.#Observe");
+        n += qi_has_role(f, in, "quad.#Crossing");
+        timelines += qi_has_role(f, in, "quad.#Timeline");
         lives += qi_has_role(f, in, "quad.#Lifetime");
     }
     qsort(order, f->insts.n, sizeof *order, compare_name);
+    if (timelines) ir->timelines = qf_alloc(ir->mem,timelines*sizeof *ir->timelines);
+    for (size_t i=0; i<f->insts.n; i++) {
+        const InstInfo *in=order[i];
+        if (!qi_has_role(f,in,"quad.#Timeline")) continue;
+        QiTimeline *t=ir->timelines+ir->ntimelines++;
+        const QfNode *lo=qi_field(f,in->node,"low"), *hi=qi_field(f,in->node,"high");
+        t->name=qi_keep_string(ir,in->name);
+        t->watch=qi_string(f,ir,in->node,"watch");
+        t->dependency=QI_NONE;
+        if (!qi_structural(f,in) || !lo || !hi || lo->lo!=lo->hi || hi->lo!=hi->hi || lo->lo>hi->hi ||
+            lo->lo < -INT64_MAX/4 || hi->hi > INT64_MAX/4 ||
+            !qi_count(f,in->node,"rate",0,1000000,UINT32_MAX,&t->rate) ||
+            !qi_count(f,in->node,"history",0,4096,64,&t->history))
+            qf_diag(f,true,in->decls.v[0]->loc,"%s: invalid timeline interval, rate or history",in->name);
+        else t->initial=(QInterval){lo->lo,hi->hi};
+    }
     if (lives) ir->lifetimes = qf_alloc(ir->mem, lives * sizeof *ir->lifetimes);
     if (n) ir->observations = qf_alloc(ir->mem, n * sizeof *ir->observations);
     for (size_t i = 0; i < f->insts.n; i++) {
@@ -280,6 +301,20 @@ bool qi_compile_queries(Front *f, QIr *ir)
     }
     for (size_t i = 0; i < f->insts.n; i++) {
         const InstInfo *in = order[i];
+        if (qi_has_role(f,in,"quad.#Crossing")) {
+            const char *name=qi_string(f,ir,in->node,"timeline");
+            uint32_t k=!name && timelines==1 ? 0 : qt_find(ir,name);
+            const QfNode *level=qi_field(f,in->node,"level");
+            if (!qi_structural(f,in) || k==QI_NONE || !level || level->lo!=level->hi ||
+                level->lo < -INT64_MAX/4 || level->hi > INT64_MAX/4 || qi_has_role(f,in,"quad.#Observe")) {
+                qf_diag(f,true,in->decls.v[0]->loc,"%s: a crossing needs one timeline and a level",in->name);
+                continue;
+            }
+            ir->observations[ir->nobservations++]=(QiObservation){.name=qi_keep_string(ir,in->name),
+                .path=ir->timelines[k].name, .mode=QI_CROSSING, .owner=k,
+                .cell=QI_NONE, .port=QI_NONE, .quantity=QI_NONE, .threshold=level->lo, .refresh=true};
+            continue;
+        }
         if (!qi_has_role(f, in, "quad.#Observe")) continue;
         QiObservation *q = &ir->observations[ir->nobservations];
         size_t before = f->nerrors;
@@ -300,6 +335,13 @@ bool qi_compile_queries(Front *f, QIr *ir)
                 if (op->binds[j].role == QK_OUT && qo_requirement(ir, op->binds[j].cell).mode != QG_NONE)
                     op->observed = true;
         }
+    }
+    for (unsigned j=0; j<ir->ntimelines; j++) {
+        QiTimeline *t=ir->timelines+j;
+        if (!t->watch) continue;
+        t->dependency=qo_find(ir,t->watch);
+        if (t->dependency==QI_NONE || ir->observations[t->dependency].mode==QI_CROSSING)
+            qf_diag(f,true,order[0]->decls.v[0]->loc,"%s: invalid timeline dependency %s",t->name,t->watch);
     }
     bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
     if (ok) ok = qi_compile_facts(f, ir, order) && qi_compile_rules(f, ir, order) && qi_feedback(f, ir, order);
