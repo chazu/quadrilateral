@@ -27,6 +27,12 @@ static uint64_t filter(const QiRelation *r, uint64_t states, QpBits reading)
 
 uint64_t qp_image(const QiRelation *r, uint64_t states, QpEvidence e, uint64_t *work)
 {
+    /* The continuous control can take a single prebound table load
+     * for a known state and command, even for a branching law. */
+    if (states && !(states&(states-1)) && e.command.known==(1u<<r->commands)-1) {
+        if (work) (*work)++;
+        return filter(r,r->next[__builtin_ctzll(states)][e.command.value],e.reading);
+    }
     uint64_t result = 0;
     while (states) {
         unsigned x = qp_first_bit(&states);

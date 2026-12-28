@@ -43,12 +43,13 @@ $(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c
 	$(CC) $(CFLAGS) tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c tools/symbolic_cli.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: production-test
-production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench
+production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
 	sh tests/workers.sh ./$(BUILD)/quad
 	sh tests/combined.sh ./$(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
+	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench
 
 test: production-test research
 
@@ -224,3 +225,24 @@ $(BUILD)/observer-bench: tools/observer_bench.c $(BUILD)/libquad.a $(HDR)
 serial-bench: $(BUILD)/observer-bench $(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 	./$(BUILD)/observer-bench
+
+# Measure requested bytes separately. Only the accounting binary
+# replaces the observer's allocator. The timing binary uses libquad.
+BENCH_SRC = tools/plan_bench.c tools/plan_workload.c
+METER_OBJ := $(patsubst src/observe/%.c,$(BUILD)/meter/%.o,$(wildcard src/observe/*.c))
+$(BUILD)/meter/%.o: src/observe/%.c tools/bench_meter.h Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DQUAD_METER_ALLOCATIONS -include tools/bench_meter.h -MMD -MP -c $< -o $@
+
+-include $(METER_OBJ:.o=.d)
+
+$(BUILD)/plan-memory: $(BENCH_SRC) tools/plan_bench.h tools/bench_meter.c tools/bench_meter.h $(METER_OBJ) $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) -DQUAD_BENCH_MEMORY $(BENCH_SRC) tools/bench_meter.c $(METER_OBJ) $(BUILD)/libquad.a -lm -o $@
+
+$(BUILD)/plan-bench: $(BENCH_SRC) tools/plan_bench.h tools/bench_meter.h tools/plan_oracle.c $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) $(BENCH_SRC) tools/plan_oracle.c $(BUILD)/libquad.a -lm -o $@
+
+.PHONY: production-bench
+production-bench: $(BUILD)/plan-bench $(BUILD)/plan-memory
+	./$(BUILD)/plan-memory >$(BUILD)/plan-usage.txt
+	./$(BUILD)/plan-bench <$(BUILD)/plan-usage.txt

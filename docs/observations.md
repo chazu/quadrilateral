@@ -504,3 +504,12 @@ The 205 requests run under six policies on one, three and four workers.
 All 2,460 original and 1,230 additional revisions matched the ordered continuous control.
 Verification checks every requested view and every available detailed reconstruction.
 A refused projection must preserve subsequent results.
+
+## Plan comparison
+
+Run `make -s production-bench >build/comparison.csv` after a build. The 18 workloads use 128 steps each.
+The accounting executable measures each monitor separately and checks retained bytes at every revision.
+The timing executable uses the ordinary library. It enumerates every assignment of the small source laws before timing.
+It checks each requested view against those truth tables. It compares ordered signed rows with continuous execution on the same decoded trace.
+Timed delivery consumes every change. It verifies the result against the earlier digest.
+The [initial comparison](reports/production-control.csv) records the baseline before sharing identical lane states.
