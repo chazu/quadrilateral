@@ -18,3 +18,9 @@
 #Rule: {body: #Join, timing: text, support: text}
 // A pipe consumes the membership of another declared result.
 #Pipe: #Rule & { from: text }
+
+// Explicit arithmetic profiles. No implicit conversion from physical
+// quantities to wrapping words or from a Boolean to a numerical stock.
+#AffinePlan: {}
+#WordPlan: { law: text, sites: %count, history: %count, seed: %count }
+#IntervalPlan: {}

@@ -21,6 +21,7 @@ typedef struct {
 } Law;
 
 Law infer(Front *f, const char *name);
+uint32_t law_at(const Law *l,const uint32_t values[TAPS],uint32_t drive);
 uint32_t law_eval(const Law *law, const uint32_t *x, unsigned n, unsigned i, Input u);
 bool infer_one(const Plan *plan, const char *file, const char *name);
 void inference(const Plan *plan, Front *f);

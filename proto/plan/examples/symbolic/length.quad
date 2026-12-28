@@ -1,0 +1,12 @@
+%span: {dimension: "m", scale: -3}
+#Watch: {path:text, mode:text}
+#Span: #Watch & {kind:"%span"}
+#Instrument: #Phenomenon & {
+    x:%span
+    half:%span @derived
+    law: .half == .x / 2
+}
+item: #Instrument
+base: #Span & {path:"item.x",mode:"quanta"}
+fine: #Span & {path:"item.half",mode:"decimal"}
+measure: #IntervalPlan

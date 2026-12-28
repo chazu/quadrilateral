@@ -1,0 +1,3 @@
+set item.x %span 1 3
+set item.x %span -5 3
+read

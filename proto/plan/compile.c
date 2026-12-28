@@ -6,11 +6,11 @@ static const char profile[] =
 
 /* Profile types are ordinary declarations. Keep the program source in
  * diagnostics and accept no implicit truncation of paths or files. */
-bool compile_model(Model *m,const char *file)
+Front *open_program(const char *file)
 {
     enum { LIMIT=1<<20 };
     FILE *input=fopen(file,"rb");
-    if (!input) { perror(file); return false; }
+    if (!input) { perror(file); return NULL; }
     char *src=malloc(LIMIT+1);
     CHECK(src);
     size_t n=fread(src,1,LIMIT+1,input);
@@ -19,12 +19,24 @@ bool compile_model(Model *m,const char *file)
     if (!ok) {
         fprintf(stderr,"%s: expected text at most %u bytes\n",file,LIMIT);
         free(src);
-        return false;
+        return NULL;
     }
     src[n]=0;
-    bool result=compile_source(m,file,src);
+    Front *f=qf_new();
+    const char *names[]={"proto/plan/schema.quad",file},*text[]={profile,src};
+    if (!qf_load(f,names,text,2)) {
+        diagnostics(f);
+        qf_free(f);
+        f=NULL;
+    }
     free(src);
-    return result;
+    return f;
+}
+
+bool compile_model(Model *m,const char *file)
+{
+    Front *f=open_program(file);
+    return f && compile_boolean(m,f);
 }
 
 static const QfNode *field(Front *f,const QfNode *node,const char *label)
@@ -233,6 +245,12 @@ bool compile_source(Model *m,const char *file,const char *src)
         qf_free(m->front);
         return false;
     }
+    return compile_boolean(m,m->front);
+}
+
+bool compile_boolean(Model *m,Front *f)
+{
+    *m=(Model){.front=f};
     m->ir=qf_elaborate(m->front,NULL);
     if (!m->ir) diagnostics(m->front);
     else if (m->ir->ncells>BOOL_CELLS || m->ir->nprops>128) {

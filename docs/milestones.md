@@ -115,3 +115,4 @@ The implementation reports below record the tested scope of each result. The cri
 
 1. [Compositional planning](../proto/plan/COMPOSITION.md) passed for the deterministic finite split, with a joint fallback. The sparse coupled case improved. Broad demand favored the whole evaluator.
 2. [Typed computational primitives](../proto/plan/RULES.md) passed for counted and distinct joins, projection, positive closure, previous-boundary advance and membership pipes. Five policies produced identical signed rows.
+3. [Symbolic and quantitative plans](../proto/plan/SYMBOLIC.md) passed for affine Boolean equations, wrapping integer polynomials and typed interval views. The profiles share the executable and retain different arithmetic contracts.

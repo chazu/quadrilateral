@@ -1,0 +1,70 @@
+#Chain: #Phenomenon & {command:bool, reading:bool, target:bool
+    x0:bool, y0:bool
+    x1:bool, y1:bool
+    x2:bool, y2:bool
+    x3:bool, y3:bool
+    x4:bool, y4:bool
+    x5:bool, y5:bool
+    x6:bool, y6:bool
+    x7:bool, y7:bool
+    x8:bool, y8:bool
+    x9:bool, y9:bool
+    x10:bool, y10:bool
+    x11:bool, y11:bool
+    x12:bool, y12:bool
+    x13:bool, y13:bool
+    x14:bool, y14:bool
+    x15:bool, y15:bool
+    x16:bool, y16:bool
+    x17:bool, y17:bool
+    x18:bool, y18:bool
+    x19:bool, y19:bool
+    x20:bool, y20:bool
+    x21:bool, y21:bool
+    x22:bool, y22:bool
+    x23:bool, y23:bool
+    x24:bool, y24:bool
+    x25:bool, y25:bool
+    x26:bool, y26:bool
+    x27:bool, y27:bool
+    x28:bool, y28:bool
+    x29:bool, y29:bool
+    x30:bool, y30:bool
+    x31:bool, y31:bool
+    step0: .y0 == .x1
+    step1: .y1 == .x2
+    step2: .y2 == .x3
+    step3: .y3 == .x4
+    step4: .y4 == .x5
+    step5: .y5 == .x6
+    step6: .y6 == .x7
+    step7: .y7 == .x8
+    step8: .y8 == .x9
+    step9: .y9 == .x10
+    step10: .y10 == .x11
+    step11: .y11 == .x12
+    step12: .y12 == .x13
+    step13: .y13 == .x14
+    step14: .y14 == .x15
+    step15: .y15 == .command
+    step16: .y16 == .x17
+    step17: .y17 == .x18
+    step18: .y18 == .x19
+    step19: .y19 == .x20
+    step20: .y20 == .x21
+    step21: .y21 == .x22
+    step22: .y22 == .x23
+    step23: .y23 == .x24
+    step24: .y24 == .x25
+    step25: .y25 == .x26
+    step26: .y26 == .x27
+    step27: .y27 == .x28
+    step28: .y28 == .x29
+    step29: .y29 == .x30
+    step30: .y30 == .x31
+    mix: .y31 == ((.x16 && !.x0) || (!.x16 && .x0))
+    read: .reading == .x16
+    query: .target == .x0
+}
+unit: #Chain
+run: #AffinePlan

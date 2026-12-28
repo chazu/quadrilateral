@@ -371,6 +371,15 @@ void law_reference(Front *f, const Law *l, Oracle *o, unsigned n, Input u)
     o->y=old;
 }
 
+uint32_t law_at(const Law *l,const uint32_t values[TAPS],uint32_t drive)
+{
+    uint32_t v[NEXT];
+    memcpy(v,values,TAPS*sizeof *values);
+    v[DRIVE]=drive;
+    return evaluate(&l->step,v,-1);
+}
+
+#ifndef Q_PLAN_ONLY
 /* Independent two-bit semantics. Enumerate the relation before projecting
  * away next. In a three-site periodic world all pairs initially disagreeing
  * may follow the same commands. Keep distinct reachable pairs only. */
@@ -707,3 +716,4 @@ void inference(const Plan *plan, Front *f)
     cubic_sweep();
     controlled_sweep(getenv("QUAD_PRECISION_SWEEP")!=NULL);
 }
+#endif

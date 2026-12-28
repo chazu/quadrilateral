@@ -1,0 +1,5 @@
+read
+set s.x %count 1 1
+set s.x %count 2 2
+set s.x %count -3 2
+read

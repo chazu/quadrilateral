@@ -1,0 +1,11 @@
+#Watch: {path:text, mode:text}
+#Span: #Watch & {kind:"%count"}
+#Sample: #Phenomenon & {
+    x:%count
+    quarter:%count @derived
+    law: .quarter == .x / 4
+}
+s: #Sample
+coarse: #Span & {path:"s.quarter",mode:"quanta"}
+fine: #Span & {path:"s.quarter",mode:"decimal"}
+run: #IntervalPlan

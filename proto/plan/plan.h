@@ -58,6 +58,8 @@ static inline uint64_t project_tuples(uint64_t tuples,unsigned fields)
     return result;
 }
 
+Front *open_program(const char *file);
+bool compile_boolean(Model *m,Front *f);
 bool compile_model(Model *m,const char *file);
 bool compile_source(Model *m,const char *file,const char *src);
 void free_model(Model *m);

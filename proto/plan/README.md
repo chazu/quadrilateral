@@ -158,3 +158,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Compositional planning](COMPOSITION.md) adds `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
 
 [Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.
+
+[Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.

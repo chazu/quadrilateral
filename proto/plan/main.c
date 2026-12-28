@@ -1,4 +1,5 @@
 #include "reference.h"
+#include "profile.h"
 #include "bench.h"
 #include "compose.h"
 #include <inttypes.h>
@@ -234,7 +235,11 @@ int main(int argc,char **argv)
     }
     Model m;
     Proof p;
-    if (!compile_model(&m,argv[2])) return 1;
+    Front *front=open_program(argv[2]);
+    if (!front) return 1;
+    int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet);
+    if (special>=0) { qf_free(front); return special; }
+    if (!compile_boolean(&m,front)) return 1;
     bool ok=analyze(&m,&p);
     if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); }
     else if (ok && counter) witness(&m,&p,stdout);
