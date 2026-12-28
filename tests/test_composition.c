@@ -55,3 +55,27 @@ void test_compiled_cuts(void)
     CHECK(ir->relation->composition->count==1 && ir->relation->composition->parts[0].registers==3);
     qi_free(ir);
 }
+
+void test_group_feedback(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/feedback.quad");
+    if (!ir) return;
+    QpMonitor *m=NULL;
+    CHECK(!qp_open_with(ir,91,&(QpOptions){.policy=QP_COMPOSED},&m));
+    if (!m) { qi_free(ir); return; }
+    const QpFrame *f;
+    uint32_t lane=0;
+    CHECK(!qp_select(m,&(QpSelection){.fields=3,.count=1,.lanes=&lane},&f));
+    QpCheckpoint *saved=NULL;
+    for (unsigned i=1; i<=120; i++) {
+        CHECK(!qp_advance(m,&(QpInput){.time=i},&f));
+        uint32_t n;
+        const QpRow *rows=qp_view(m,&n);
+        CHECK(f->policy==QP_COMPOSED && n==1 && rows[0].tuples==(1u<<(i%2 ? 2 : 1)));
+        if (i==31) CHECK(!qp_checkpoint(m,&saved));
+    }
+    CHECK(!qp_restore(&m,saved,&f) && f->time==31 && f->policy==QP_COMPOSED);
+    CHECK(!qp_advance(m,&(QpInput){.time=32},&f));
+    CHECK(qp_view(m,NULL)[0].tuples==2);
+    qp_forget(saved); qp_close(m); qi_free(ir);
+}

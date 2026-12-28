@@ -3,6 +3,7 @@
 #include "observe/finite.h"
 
 struct QpMonitor {
+    struct QpGroups *groups;
     const QIr *ir;
     const QiRelation *law;
     QpHistory *history;
@@ -20,4 +21,11 @@ struct QpMonitor {
     QpDelta *delta;
 };
 QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFrame **out);
+typedef struct QpGroups QpGroups;
+QpGroups *qp_groups_new(const QiRelation *r);
+QpGroups *qp_groups_copy(const QpGroups *g);
+void qp_groups_free(QpGroups *g);
+size_t qp_groups_bytes(const QpGroups *g);
+unsigned qp_group_value(const QpMonitor *m, unsigned lane, unsigned fields, QpFrame *f);
+QwStatus qp_group_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFrame **out);
 #endif

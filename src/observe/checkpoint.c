@@ -6,6 +6,7 @@ struct QpCheckpoint {
     const QIr *ir;
     uint64_t id;
     QpOptions options;
+    QpGroups *groups;
     QpHistory *history;
     uint64_t *seed;
     uint32_t complete;
@@ -28,6 +29,7 @@ void qp_forget(QpCheckpoint *saved)
 {
     if (!saved) return;
     qp_history_free(saved->history);
+    qp_groups_free(saved->groups);
     free(saved->seed);
     free(saved);
 }
@@ -35,7 +37,7 @@ void qp_forget(QpCheckpoint *saved)
 size_t qp_checkpoint_bytes(const QpCheckpoint *saved)
 {
     if (!saved) return 0;
-    return sizeof *saved + saved->selection.count*sizeof *saved->lanes +
+    return sizeof *saved + qp_groups_bytes(saved->groups) + saved->selection.count*sizeof *saved->lanes +
            qp_history_bytes(saved->history) + (saved->seed ? saved->ir->relation->lanes*sizeof *saved->seed : 0);
 }
 
@@ -48,6 +50,7 @@ QwStatus qp_checkpoint(const QpMonitor *m, QpCheckpoint **out)
     if (!p) return QW_ENOMEM;
     p->ir=m->ir;
     p->id=m->frame.subscription;
+    if (m->groups && !(p->groups=qp_groups_copy(m->groups))) { qp_forget(p); return QW_ENOMEM; }
     p->options=m->opt;
     p->history=qp_clone_history(m->history);
     p->complete=m->complete;
@@ -78,6 +81,9 @@ static QwStatus recover_until(QpMonitor *m, const QpCheckpoint *p, uint64_t *wor
     m->history=h;
     m->complete=p->complete;
     m->projected=p->projected;
+    qp_groups_free(m->groups);
+    m->groups=p->groups ? qp_groups_copy(p->groups) : NULL;
+    if (p->groups && !m->groups) return QW_ENOMEM;
     if (!p->live) {
         free(m->live);
         m->live=NULL;
@@ -116,7 +122,7 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
                .lineage=old->frame.lineage+1, .restart=true, .step=m->history->steps, .time=m->history->now,
                .old_fields=old->frame.fields, .fields=p->selection.fields, .reason="restart",
                .work=work+m->frame.work, .restored=m->frame.restored,
-               .policy=m->live ? QP_CONTINUOUS : QP_DEFERRED};
+               .policy=m->groups ? QP_COMPOSED : m->live ? QP_CONTINUOUS : QP_DEFERRED};
     /* The old view stays owned by the public monitor until every
      * allocation and validation of its replacement has succeeded. */
     QpRow *view=m->view;

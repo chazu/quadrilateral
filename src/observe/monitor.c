@@ -67,15 +67,15 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
 
 const char *qp_policy_name(QpPolicy policy)
 {
-    static const char *const names[]={"continuous","incremental","deferred","auto"};
-    return (unsigned)policy <= QP_AUTO ? names[policy] : "invalid";
+    static const char *const names[]={"continuous","incremental","deferred","auto","composed"};
+    return (unsigned)policy <= QP_COMPOSED ? names[policy] : "invalid";
 }
 
 QpStorage qp_storage(const QpMonitor *m)
 {
     size_t n=m->law->lanes;
     return (QpStorage){
-        .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0),
+        .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0)+qp_groups_bytes(m->groups),
         .evidence=qp_history_bytes(m->history),
         .validation=m->anchor ? n*sizeof *m->anchor : 0,
         .view=m->count*sizeof *m->view,
@@ -94,7 +94,7 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     *out=NULL;
     QpOptions options=opt ? *opt : (QpOptions){0};
     const QiRelation *r=ir ? ir->relation : NULL;
-    if (!r || !id || (unsigned)options.policy>QP_AUTO || options.workers>1) return QW_ETYPE;
+    if (!r || !id || (unsigned)options.policy>QP_COMPOSED || options.workers>1) return QW_ETYPE;
     if (!(r->prior & r->legal)) return QW_ECONTRADICTION;
     if (options.policy==QP_DEFERRED && !eligible(r)) return QW_EINAPPLICABLE;
     bool cold=(options.policy==QP_AUTO || options.policy==QP_DEFERRED) && eligible(r);
@@ -105,7 +105,10 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     m->opt=options;
     m->history=qp_history_new(r);
     if (!m->history) { qp_close(m); return QW_ENOMEM; }
-    if (!cold) {
+    if (options.policy==QP_COMPOSED && r->composition && !r->composition->joint_reason && !r->edits) {
+        m->groups=qp_groups_new(r);
+        if (!m->groups) { qp_close(m); return QW_ENOMEM; }
+    } else if (!cold) {
         m->live=malloc(r->lanes*sizeof *m->live);
         if (!m->live) { qp_close(m); return QW_ENOMEM; }
         for (unsigned i=0; i<r->lanes; i++) m->live[i]=r->prior & r->legal;
@@ -115,7 +118,7 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
         if (!m->anchor) { qp_close(m); return QW_ENOMEM; }
         memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
     }
-    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=cold ? QP_DEFERRED : QP_CONTINUOUS};
+    m->frame=(QpFrame){.lineage=1, .subscription=id, .fields=qp_fields(r), .policy=m->groups ? QP_COMPOSED : cold ? QP_DEFERRED : QP_CONTINUOUS};
     *out=m;
     return QW_OK;
 }
@@ -131,6 +134,7 @@ void qp_close(QpMonitor *m)
 {
     if (!m) return;
     qp_history_free(m->history);
+    qp_groups_free(m->groups);
     free(m->anchor);
     free(m->stable);
     free(m->retro);
@@ -183,6 +187,10 @@ static uint64_t recover(const QpMonitor *m, uint32_t lane, uint32_t depth, bool 
 QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states)
 {
     if (!m || !states || lane>=m->law->lanes) return QW_ENAME;
+    if (m->groups && m->law->composition->retained==(1u<<m->law->registers)-1) {
+        *states=qp_bit(qp_group_value(m,lane,qp_fields(m->law),NULL));
+        return QW_OK;
+    }
     uint64_t value=m->live && !m->projected ? m->live[lane] : recover(m,lane,0,true,NULL);
     if (!value) return QW_EINAPPLICABLE;
     *states=value;
@@ -242,7 +250,8 @@ QwStatus qp_select(QpMonitor *m, const QpSelection *v, const QpFrame **out)
             free(fresh);
             return QW_ENAME;
         }
-        uint64_t states=m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[f.fields],false,&f);
+        uint64_t states=m->groups ? qp_bit(qp_group_value(m,lane,f.fields,&f)) :
+            m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[f.fields],false,&f);
         if (!states) { free(fresh); return QW_ESNAPSHOT; }
         fresh[i]=(QpRow){lane,qp_answers(m->law,states,f.fields)};
     }
@@ -279,6 +288,11 @@ static QpPolicy policy(const QpMonitor *m, unsigned complete, QpFrame *f)
     const QiRelation *r=m->law;
     unsigned h=r->recovery.predictive;
     QpPolicy requested=m->opt.policy;
+    if (requested==QP_COMPOSED) {
+        const char *why=r->composition ? r->composition->joint_reason : "unavailable";
+        f->reason=why ? why : r->edits ? "editable" : "omitted command";
+        return QP_CONTINUOUS;
+    }
     if (requested==QP_CONTINUOUS || requested==QP_INCREMENTAL) {
         f->reason="fixed";
         return requested;
@@ -296,7 +310,8 @@ static QpPolicy policy(const QpMonitor *m, unsigned complete, QpFrame *f)
 
 static uint64_t advance_lane(const QpMonitor *m, unsigned lane, QpEvidence data, QpFrame *f)
 {
-    uint64_t old=m->live ? m->live[lane] : recover(m,lane,m->law->recovery.predictive,false,f);
+    uint64_t old=m->groups ? qp_bit(qp_group_value(m,lane,qp_fields(m->law),f)) :
+        m->live ? m->live[lane] : recover(m,lane,m->law->recovery.predictive,false,f);
     return qp_image(m->law,old,data,&f->work);
 }
 
@@ -339,6 +354,17 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
     f.time=in->time;
     f.step++;
     unsigned complete=complete_suffix(m,in);
+    if (m->groups) {
+        bool known=in->count==r->lanes || qp_complete(r,in->base);
+        for (unsigned i=0; known && i<in->count; i++) known=qp_complete(r,in->overrides[i].data);
+        if (known) {
+            st=qp_group_step(m,&row,f,out);
+            if (st) { free(row.data); return st; }
+            qp_accept(m->history,row);
+            m->complete=complete;
+            return QW_OK;
+        }
+    }
     f.policy=policy(m,complete,&f);
     uint64_t *next=NULL;
     uint8_t *stable=NULL;
@@ -380,6 +406,8 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
     }
     qp_accept(m->history,row);
     m->complete=complete;
+    qp_groups_free(m->groups);
+    m->groups=NULL;
     m->projected=projected;
     m->previous=in->base;
     free(m->live);

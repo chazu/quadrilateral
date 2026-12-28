@@ -75,3 +75,15 @@ test "$(grep -c 'supplies 2 messages' "$d/net")" = 2
 "$quad" ir "$dir/shift.quad" | grep -q '^unused register phase'
 "$quad" ir "$dir/feedback.quad" | grep -q '^group 0 a.old b.old'
 "$quad" ir "$dir/joint.quad" | grep -q '^composition joint: shared branch'
+"$quad" run "$dir/coupled.quad" --trace "$dir/coupled.trace" --verify --policy composed --quiet | grep -q 'verified=yes'
+printf 'watch 0\nstep 0\nstep 1\n' | "$quad" run "$dir/joint.quad" --trace - --verify --policy composed >"$d/shared"
+grep -q 'reason=shared branch' "$d/shared"
+printf 'watch 0\nstep 1\nstep 0\nstep ?\nstep 1\n' | "$quad" run "$dir/coupled.quad" --trace - --verify --policy composed >"$d/partial"
+grep -q 'reason=omitted command' "$d/partial"
+awk '/^a: #Node/ {a=$0;next} /^b: #Node/ {print;print a;next} {print}' "$dir/feedback.quad" >"$d/swapped"
+printf 'watch 0\nstep 0\nstep 0\n' >"$d/swap"
+for src in "$d/swapped" "$dir/feedback.quad"; do
+    "$quad" run "$src" --trace "$d/swap" --policy composed --verify >"$d/result"
+    if [ "$src" = "$d/swapped" ]; then cp "$d/result" "$d/reference"; fi
+    cmp "$d/result" "$d/reference"
+done

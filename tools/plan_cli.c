@@ -253,7 +253,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     QpOptions options={.policy=QP_AUTO};
     if (opt->policy) {
         unsigned mode=0;
-        while (mode<=QP_AUTO && strcmp(opt->policy,qp_policy_name(mode))) mode++;
+        while (mode<=QP_COMPOSED && strcmp(opt->policy,qp_policy_name(mode))) mode++;
         options.policy=(QpPolicy)mode;
     }
     QwStatus open_status=qp_open_with(ir,1,&options,&run.m);
