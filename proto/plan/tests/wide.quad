@@ -1,0 +1,24 @@
+// Exercise the highest state, command and observation bits.
+#Wide: #Phenomenon & {
+    a: bool, b: bool, c: bool, d: bool, e: bool, f: bool
+    g: bool, h: bool, i: bool, j: bool, k: bool, l: bool
+    u: bool, v: bool, w: bool
+    laws: [.g == .b, .h == .c, .i == .d, .j == .e, .k == .f, .l == .w]
+}
+t: #Wide
+world: #Population & {lanes: 65, history: 6}
+a: #Register & {before:"t.a",after:"t.g"}
+b: #Register & {before:"t.b",after:"t.h"}
+c: #Register & {before:"t.c",after:"t.i"}
+d: #Register & {before:"t.d",after:"t.j"}
+e: #Register & {before:"t.e",after:"t.k"}
+f: #Register & {before:"t.f",after:"t.l"}
+u: #Command & {path:"t.u"}
+v: #Command & {path:"t.v"}
+w: #Command & {path:"t.w"}
+a0: #Observe & {path:"t.a"}
+a1: #Observe & {path:"t.b"}
+a2: #Observe & {path:"t.c"}
+a3: #Observe & {path:"t.d"}
+a4: #Observe & {path:"t.e"}
+a5: #Observe & {path:"t.f"}

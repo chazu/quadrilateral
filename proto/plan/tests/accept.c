@@ -160,7 +160,7 @@ int main(void)
     proof_checks();
     refusal();
     pressure();
-    const char *files[]={"shift","ports","constant","checked","identified","rotation","correlation","persistent"};
+    const char *files[]={"shift","ports","guard","constant","checked","identified","rotation","correlation","persistent"};
     unsigned revisions=0;
     for (unsigned j=0;j<sizeof files/sizeof *files;j++) {
         char name[96];

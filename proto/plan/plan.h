@@ -59,4 +59,5 @@ bool compile_model(Model *m,const char *file);
 void free_model(Model *m);
 bool analyze(const Model *m,Proof *p);
 void explain(const Model *m,const Proof *p,FILE *out);
+void witness(const Model *m,Proof *p,FILE *out);
 #endif

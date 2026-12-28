@@ -127,7 +127,9 @@ static void distinguish(Proof *p,unsigned pair,unsigned h)
         if (project_tuples(a,f)!=project_tuples(b,f)) p->window[f]=h;
 }
 
-static unsigned depth(Proof *p)
+typedef struct { unsigned parent, letter; } Edge;
+
+static unsigned depth(Proof *p,Edge *path,unsigned *last)
 {
     if (p->classes==1) return 0;
     unsigned size=(p->count+1)*BELIEFS;
@@ -147,7 +149,10 @@ static unsigned depth(Proof *p)
             distinguish(p,pair,h+1);
             for (unsigned a=0;a<p->letters;a++) {
                 unsigned y=successor(p,pair,a);
-                if (y && !--degree[y]) queue[tail++]=y;
+                if (y && !--degree[y]) {
+                    if (path) path[y]=(Edge){pair,a};
+                    queue[tail++]=y;
+                }
             }
         }
         h++;
@@ -155,6 +160,20 @@ static unsigned depth(Proof *p)
     bool infinite=tail!=p->classes*(p->classes-1)/2;
     if (infinite) for (unsigned i=1;i<size;i++)
         if (degree[i]) distinguish(p,i,UNBOUNDED);
+    if (path && !infinite) *last=queue[tail-1];
+    if (path && infinite) {
+        /* Follow only residual predecessors. After size steps the
+         * cursor must lie on a cycle. */
+        for (unsigned i=1;i<size;i++) if (degree[i]) {
+            *last=i;
+            for (unsigned a=0;a<p->letters;a++) {
+                unsigned y=successor(p,i,a);
+                if (y && degree[y]) path[y]=(Edge){i,a};
+            }
+        }
+        for (unsigned i=0;i<size;i++) *last=path[*last].parent;
+        CHECK(*last);
+    }
     free(queue);
     free(degree);
     return infinite ? UNBOUNDED:h;
@@ -165,7 +184,7 @@ bool analyze(const Model *m,Proof *p)
     *p=(Proof){.fields=(1u<<m->outputs)-1};
     if (!reachable(m,p)) return false;
     minimize(p);
-    p->recovery=depth(p);
+    p->recovery=depth(p,NULL,NULL);
     unique(m,false,&p->blind,&p->blind_requested);
     unique(m,m->readings!=0,&p->full,&p->requested);
     for (unsigned x=0;x<(1u<<m->bits);x++) for (unsigned u=0;u<(1u<<m->controls);u++) {
@@ -251,4 +270,131 @@ void explain(const Model *m,const Proof *p,FILE *out)
     bound(out,"replay",p->window[p->fields]);
     fputc('\n',out);
     fprintf(out,"validation=%s\n",p->conditional ? "check before eviction":"independent of prefix");
+}
+
+/* Reconstruct one path in chronological order from predecessor edges.
+ * A cycle returns to its starting unordered pair, possibly swapped. */
+static unsigned unwind(const Edge *path,unsigned last,uint8_t *word,unsigned *start)
+{
+    unsigned node=last,n=0;
+    while (path[node].parent) {
+        word[n++]=path[node].letter;
+        node=path[node].parent;
+        if (node==last) break;
+    }
+    for (unsigned i=0;i<n/2;i++) {
+        uint8_t x=word[i];
+        word[i]=word[n-i-1];
+        word[n-i-1]=x;
+    }
+    *start=node;
+    return n;
+}
+
+/* A target requests a prefix from the seed. Without a target, search
+ * ordered class pairs for a continuation that separates the answers. */
+static unsigned find_word(const Proof *p,unsigned start,unsigned target,uint8_t *word)
+{
+    unsigned size=target ? BELIEFS:(p->count+1)*BELIEFS;
+    Edge *path=calloc(size,sizeof *path);
+    unsigned *queue=malloc(size*sizeof *queue);
+    CHECK(path && queue && start);
+    queue[0]=start;
+    unsigned head=0,tail=1,last=0;
+    while (head<tail) {
+        unsigned x=queue[head++];
+        if (target ? x==target:p->result[x/BELIEFS]!=p->result[x%BELIEFS]) {
+            last=x;
+            break;
+        }
+        for (unsigned a=0;a<p->letters;a++) {
+            unsigned y=p->next[x%BELIEFS][a];
+            if (!target) y+=BELIEFS*p->next[x/BELIEFS][a];
+            if (!y || y==start || path[y].parent) continue;
+            path[y]=(Edge){x,a};
+            queue[tail++]=y;
+        }
+    }
+    unsigned first;
+    CHECK(last);
+    unsigned length=unwind(path,last,word,&first);
+    CHECK(first==start);
+    free(path);
+    free(queue);
+    return length;
+}
+
+/* Check the witness against the original relation. Neither the class
+ * numbers nor the selected representative enter this evaluation. */
+static uint64_t follow(const Model *m,uint64_t states,const uint8_t *word,unsigned n)
+{
+    for (unsigned i=0;i<n;i++) {
+        unsigned u=word[i]%(1u<<m->controls);
+        uint64_t next=0;
+        while (states) next|=m->post[take_bit(&states)][u];
+        states=next&m->filter[word[i]>>m->controls];
+    }
+    return states;
+}
+
+static void show_word(const Model *m,FILE *out,const char *label,const uint8_t *word,unsigned n)
+{
+    fprintf(out,"%s (%u)",label,n);
+    for (unsigned i=0;i<n;i++) {
+        fprintf(out," %u",word[i]%(1u<<m->controls));
+        if (m->readings) fprintf(out,":%u",word[i]>>m->controls);
+    }
+    fputc('\n',out);
+}
+
+static uint64_t show_answer(const Model *m,FILE *out,unsigned branch,uint64_t states)
+{
+    uint64_t tuples=0;
+    while (states) tuples|=bit(m->value[take_bit(&states)]);
+    fprintf(out,"answer %c",'A'+branch);
+    if (!tuples) fputs(" refused",out);
+    uint64_t remaining=tuples;
+    while (remaining) {
+        unsigned v=take_bit(&remaining);
+        for (unsigned i=0;i<m->outputs;i++)
+            fprintf(out,"%s%s=%u",i ? ",":" ",m->observe[i].name,(v>>i)&1);
+    }
+    fputc('\n',out);
+    return tuples;
+}
+
+void witness(const Model *m,Proof *p,FILE *out)
+{
+    if (!p->recovery) { fputs("One predictive class. No history required.\n",out); return; }
+    unsigned size=(p->count+1)*BELIEFS, last=0, first;
+    Edge *path=calloc(size,sizeof *path);
+    uint8_t *word=malloc(size), *common=malloc(size);
+    CHECK(path && word && common);
+    unsigned h=depth(p,path,&last);
+    CHECK(h==p->recovery);
+    unsigned n=unwind(path,last,common,&first);
+    bool cycle=h==UNBOUNDED;
+    CHECK(cycle ? first==last && n:n+1==h);
+    fprintf(out,"%s\n",cycle ? "No finite replay suffix. Repeat the cycle arbitrarily.":
+            "One fewer frame cannot preserve every future answer and refusal.");
+    uint64_t states[2],answers[2];
+    for (unsigned i=0;i<2;i++) {
+        unsigned target=i ? first%BELIEFS:first/BELIEFS;
+        unsigned count=find_word(p,1,target,word);
+        show_word(m,out,i ? "prefix B":"prefix A",word,count);
+        states[i]=follow(m,m->initial,word,count);
+        CHECK(states[i]);
+    }
+    show_word(m,out,cycle ? "cycle":"common suffix",common,n);
+    unsigned probe=find_word(p,last,0,word);
+    show_word(m,out,"probe",word,probe);
+    for (unsigned i=0;i<2;i++) {
+        states[i]=follow(m,states[i],common,n);
+        CHECK(states[i]);
+        answers[i]=show_answer(m,out,i,follow(m,states[i],word,probe));
+    }
+    CHECK(answers[0]!=answers[1]);
+    free(path);
+    free(word);
+    free(common);
 }

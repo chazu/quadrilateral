@@ -18,6 +18,7 @@ From the repository root, run
 ```sh
 make plan
 build/quad-plan explain proto/plan/examples/shift.quad
+build/quad-plan witness proto/plan/examples/shift.quad
 make plan-test
 ```
 
@@ -44,6 +45,12 @@ The [analysis](analyze.c) computes three different results.
 For replay, build a graph of distinct predictive class pairs. Follow the same valid input from both classes. Keep the edge only when the successors still differ. A surviving path of length h witnesses a suffix insufficient for restart. A cycle defeats every finite length. Otherwise the number of rounds removing sources is the minimum sufficient length. A single class needs no history.
 
 A finite replay bound concerns exact sets, even when no actual hidden state is identifiable. Conversely, a reading can distinguish states but still require validation against an earlier prefix. The planner detects this condition by comparing input validity across all reachable classes.
+
+### Inspecting a counterexample
+
+`witness` produces two command histories from the declared initial condition. Append the printed common suffix to each. Each token is the input of one `step`. A length of zero means no steps. A finite class bound h gives a common suffix of length h−1 that still leaves two distinguishable classes. An infinite bound gives a repeatable cycle. The cycle can exchange the two classes. Repeating it still preserves a difference.
+
+The probe is a common continuation that exposes the difference. The tool replays both histories through the original transition relation to verify the result. For [the guard](examples/guard.quad), even the complete output is constant. One reading still matters because a later packet is legal in only one of the two histories. A constant answer alone does not authorize ignoring input validation.
 
 ### Narrowing and widening the request
 
@@ -105,7 +112,7 @@ The [proof oracle](tests/proofs.c) checks all 65,536 deterministic two-bit updat
 
 Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. With sufficient capacity, every finite case now runs through two complete windows plus four steps. The test tries a contradictory packet before each valid step when possible. It observed 277,104 refusals with a successful retry and no extra revision.
 
-The [execution test](tests/accept.c) checks 47,616 revisions in eight programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.
+The [execution test](tests/accept.c) checks 53,760 revisions in nine programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.
 
 ## Comparing methods
 

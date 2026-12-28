@@ -65,7 +65,7 @@ run() {
     # Preserve empty revisions and tuple ordering, ignoring method counters.
     sed -e 's/ policy=.*//' -e '/^revisions=/d' "$scratch/out" >"$scratch/result"
 }
-for pair in "shift switch" "shift refine" "correlation correlation" "correlation narrow" "identified identified" "rotation rotation" "checked checked"; do
+for pair in "shift switch" "shift refine" "correlation correlation" "correlation narrow" "identified identified" "rotation rotation" "checked checked" "guard guard"; do
     set -- $pair
     run "$1" "$2" continuous
     cp "$scratch/result" "$scratch/full"
@@ -102,3 +102,26 @@ for bad in 'fields previous previous' 'fields bogus' 'fields * previous' 'fields
     test ! -s "$scratch/out"
 done
 echo 'Planner: all strategy streams agree, bad evidence and invalid requests refused'
+
+"$exe" witness "$examples/persistent.quad" >"$scratch/out"
+grep -q '^cycle (' "$scratch/out"
+"$exe" witness "$examples/guard.quad" >"$scratch/out"
+expect 'probe (1) 0:0'
+expect 'answer B refused'
+"$exe" witness "$examples/constant.quad" >"$scratch/out"
+expect 'One predictive class. No history required.'
+wide=proto/plan/tests/wide.quad
+"$exe" explain "$wide" >"$scratch/out"
+expect 'reachable_sets=127 predictive_classes=127 replay=6 deferred=eligible'
+expect 'field a5 replay=1'
+expect 'field a0 replay=6'
+expect 'predictive commands w'
+"$exe" witness "$wide" >"$scratch/out"
+grep -q '^common suffix (5)' "$scratch/out"
+printf 'watch 0 64\nstep 0 64=7\nfields a5\nstep 7\nstep 7\nstep 7\nstep 7\nstep 7\nfields *\nstep 1\n' >"$scratch/input"
+"$exe" run "$wide" "$scratch/input" --policy deferred --verify --quiet >"$scratch/out"
+grep -q 'verified=yes' "$scratch/out"
+sed -e 's/u: bool, v: bool, w: bool/noise: bool, u: bool, v: bool, w: bool/' \
+    -e 's/\.l == \.w/.l == (.w || (.v \&\& .noise))/' "$wide" >"$scratch/overflow.quad"
+refuse 'more than 255 reachable sets' explain "$scratch/overflow.quad"
+echo 'Planner: minimality witnesses, six-bit limits and state budget passed'

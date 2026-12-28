@@ -1,0 +1,11 @@
+// Every queried value is true, but a conflicting reading is illegal.
+#Keep: #Phenomenon & {
+    old: bool, next: bool, tautology: bool
+    hold: .next == .old
+    show: .tautology == (.old || !.old)
+}
+unit: #Keep
+population: #Population & {lanes: 128, history: 1}
+state: #Register & {before: "unit.old", after: "unit.next"}
+reading: #Reading & {path: "unit.old"}
+seen: #Observe & {path: "unit.tautology"}

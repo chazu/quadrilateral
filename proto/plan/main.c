@@ -4,7 +4,7 @@
 
 static int usage(FILE *out)
 {
-    fprintf(out,"usage: quad-plan explain PROGRAM.quad\n"
+    fprintf(out,"usage: quad-plan explain PROGRAM.quad\n       quad-plan witness PROGRAM.quad\n"
                 "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
                 "                     [--policy auto|continuous|incremental|deferred]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
@@ -204,7 +204,8 @@ int main(int argc,char **argv)
     if (argc==2 && !strcmp(argv[1],"--help")) return usage(stdout);
     if (argc<3) return usage(stderr);
     bool show=!strcmp(argv[1],"explain"),bench=!strcmp(argv[1],"bench"),verify=false,quiet=false;
-    if (show ? argc!=3:!bench && strcmp(argv[1],"run")) return usage(stderr);
+    bool counter=!strcmp(argv[1],"witness");
+    if (show || counter ? argc!=3:!bench && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
     for (int i=3;i<argc;i++) {
@@ -223,6 +224,7 @@ int main(int argc,char **argv)
     if (!compile_model(&m,argv[2])) return 1;
     bool ok=analyze(&m,&p);
     if (ok && show) explain(&m,&p,stdout);
+    else if (ok && counter) witness(&m,&p,stdout);
     else if (ok) {
         FILE *file=trace && strcmp(trace,"-") ? fopen(trace,"rb"):stdin;
         if (!file) { perror(trace); ok=false; }

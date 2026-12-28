@@ -287,7 +287,7 @@ static void watch(Engine *e,const Request *in)
 {
     unsigned count=in->all ? e->n:in->count;
     if (2*count>=e->n) e->credit=0;
-    if (e->mode==AUTO && !e->state && e->length && 2*count>=e->n) {
+    if (e->mode==AUTO && !e->state && e->proof->window[e->fields] && 2*count>=e->n) {
         recover_all(e);
         e->frame.reason="widen";
     }
@@ -359,6 +359,10 @@ static void fields(Engine *e,unsigned selected)
     e->fields=selected;
     e->frame.fields=selected;
     e->credit=0;
+    if (e->mode==AUTO && !e->state && e->proof->window[selected] && 2*e->demand>=e->n) {
+        recover_all(e);
+        e->frame.reason="widen";
+    }
     for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
 }
 
