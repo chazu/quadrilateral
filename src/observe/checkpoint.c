@@ -92,8 +92,9 @@ static QwStatus recover_until(QpMonitor *m, const QpCheckpoint *p, uint64_t *wor
     m->history=h;
     m->complete=p->complete;
     m->projected=p->projected;
+    qp_detail_close(m->detail);
+    m->detail=NULL;
     if (p->detail) {
-        qp_detail_close(m->detail);
         QwStatus st=qp_detail_copy(m,p->detail,&m->detail);
         if (st) return st;
     }
@@ -133,7 +134,9 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
     uint64_t work=0;
     st=recover_until(m,p,&work);
     const QpFrame *intermediate=NULL;
+    if (m->detail) m->opt.policy=QP_FIDELITY;
     if (!st) st=qp_select(m,&p->selection,&intermediate);
+    m->opt.policy=p->options.policy;
     if (!st) st=qp_detail_lineage(m,old);
     if (st) { qp_close(m); return st; }
     QpFrame f={.subscription=p->id, .previous=old->frame.revision, .revision=old->frame.revision+1,

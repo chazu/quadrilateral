@@ -58,7 +58,7 @@ const char *qi_string(Front *f, QIr *ir, const QfNode *node, const char *name)
     if (b.len && !memchr(b.s, 0, b.len)) {
         s = qf_alloc_raw(ir->mem, b.len + 1);
         memcpy(s, b.s, b.len + 1);
-    }
+    } else qf_diag(f, true, (Loc){0}, "invalid empty or embedded zero in %s", name);
     qf_buf_free(&b);
     return s;
 }

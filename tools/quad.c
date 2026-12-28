@@ -54,7 +54,7 @@ static void usage(void)
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
           "       quad run FILE... --commit FILE|- [--verify] [--quiet]\n"
-          "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME]\n"
+          "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME] [--promotion-budget N]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -383,7 +383,12 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
-        if (!strcmp(a, "--commit")) plan.commit = argv[++i];
+        if (!strcmp(a, "--promotion-budget")) {
+            int64_t value;
+            i++;
+            if (q_parse_decimal(argv[i],strlen(argv[i]),0,&value)!=Q_OK || value<=0) return 2;
+            plan.promotion_limit=(uint64_t)value;
+        } else if (!strcmp(a, "--commit")) plan.commit = argv[++i];
         else if (!strcmp(a, "--policy")) plan.policy = argv[++i];
         else if (!strcmp(a, "--trace")) plan.trace = argv[++i];
         else if (!strcmp(a, "--from")) plan.from = argv[++i];
@@ -478,6 +483,9 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    plan.options=&options;
+    plan.seed=seed;
+    if (plan.promotion_limit && !plan.trace) { usage(); qi_free(ir); return 2; }
     if (plan.commit) {
         bool bad=plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.policy ||
                  nsw || until_text || every_text || show || observe || changes || group;

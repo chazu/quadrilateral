@@ -266,7 +266,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
     if (!in) { perror(opt->trace); return 2; }
     Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
-    QpOptions options={.policy=QP_AUTO};
+    QpOptions options={.policy=QP_AUTO,.seed=opt->seed,.world_options=opt->options,.promotion_limit=opt->promotion_limit};
     if (opt->policy) {
         unsigned mode=0;
         while (mode<=QP_FIDELITY && strcmp(opt->policy,qp_policy_name(mode))) mode++;

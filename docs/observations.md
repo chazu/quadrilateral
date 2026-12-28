@@ -314,3 +314,29 @@ build/quad run "$p.quad" --trace "$p.trace" --policy fidelity --verify
 The runtime stages a private world, calls the declared map through the normal model switch, checks totals by stock kind and releases outgoing Boolean bases. After a change, the old cells have the full Boolean domain. `native.transfer` moves one dimensionless scale-zero stock named `amount`. `native.project` moves no stock. Custom maps need the same isolation contract. A refused map cannot release the authoritative state.
 
 Use `qp_switch` at a fixed tick or `switch NAME` on a trace. Inspect `qp_world` and `qp_active` after success. The borrowed world pointer can change. The owner identity and clock stay stable across the switch. Switching requires complete commands and a proof for the requested fields. Counterfactual joint analysis remains available for omitted inputs.
+
+### Automatic selection
+
+With declared representations, request `--policy auto` or `QP_AUTO`. The selector ranks eligible choices by declared cost, then by retained width.
+A positive `--promotion-budget N` limits future recovery work in table visits and writes.
+The upper bound is lanes times (one plus recovery depth times the size of the detailed state space).
+Zero means no explicit limit. A guard must be observable and true. If the next step would violate it, the selector retries at full detail.
+Missing commands force a virtual plan back to the joint relation. A physical owner requires complete commands and rejects the incomplete step.
+A failed switch preserves the old world. See [ADR 0031](adr/0031-exact-model-selection.md).
+
+Run `QUAD_MEASURE_FIDELITY=1 build/test test_fidelity_cost` for a comparison on 1,024 lanes.
+Each run alternates requests over 192 commands. The sparse case changes one lane in each command. The dense case changes 512.
+The test compares every recovered state and signed answer after every revision.
+
+| Edits | Policy | Narrow live bytes | Peak retained bytes | Visits and writes | Mean µs per revision | Worst promotion µs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Sparse | Continuous | 8192 | 8984 | 196608 | 1.92 | n/a |
+| Sparse | Fixed packed | 664 | 1456 | 196608 | 4.64 | n/a |
+| Sparse | Automatic | 280 | 1456 | 359871 | 9.11 | 27.58 |
+| Dense | Continuous | 8192 | 9728 | 196608 | 3.78 | n/a |
+| Dense | Fixed packed | 664 | 2200 | 196608 | 6.36 | n/a |
+| Dense | Automatic | 280 | 2200 | 5739520 | 18.05 | 56.13 |
+
+One local run measured 96 promotions per automatic trace. The two packed models and evidence together peaked at 1,256 and 2,000 bytes during switches.
+Retained bytes include the monitor, history and delivery buffers. They exclude the immutable law, allocator overhead and verifier. This fixture uses no physical world.
+The conversion reuses adjacent identical histories. Dense edits defeat that reuse. Frequent switching saves steady memory here and loses time.

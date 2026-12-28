@@ -254,6 +254,40 @@ static QwStatus emit(QpMonitor *m, QpDetail *next, const QpSelection *v, QpFrame
     return st;
 }
 
+/* The price of a later full promotion is bounded without assuming
+ * cache hits or a favorable input. Do not admit a cheaper model when
+ * that future work alone would exceed the caller's budget. */
+static uint64_t promotion(const QiRelation *r, const QiRepresentation *v)
+{
+    return (uint64_t)r->lanes*(1+(uint64_t)v->proof.depth*(1u<<r->registers));
+}
+
+static const QiRepresentation *automatic(const QpMonitor *m, unsigned need, const char **why)
+{
+    const QiRelation *r=m->law;
+    const QiFidelity *s=r->fidelity;
+    const QiRepresentation *best=s->items+s->full;
+    bool limited=false;
+    for (unsigned j=0; j<s->count; j++) {
+        const QiRepresentation *v=s->items+j;
+        if (v->proof.refused || (need&~v->proof.fields)) continue;
+        if (v->guard!=QI_NONE) {
+            if (!(m->detail->rep->proof.fields&(1u<<v->guard))) continue;
+            bool valid=true;
+            for (unsigned i=0; valid && i<r->lanes; i++)
+                valid=!!(r->value[read_code(m->detail,i)]&(1u<<v->guard));
+            if (!valid) continue;
+        }
+        if (m->opt.promotion_limit && v!=s->items+s->full && promotion(r,v)>m->opt.promotion_limit) {
+            limited=true;
+            continue;
+        }
+        if (v->cost<best->cost || (v->cost==best->cost && v->proof.width<best->proof.width)) best=v;
+    }
+    *why=best==s->items+s->full ? (limited ? "promotion-budget" : "detail-required") : "lowest-certified-cost";
+    return best;
+}
+
 QwStatus qp_detail_select(QpMonitor *m, const QpSelection *v, uint32_t choice, const QpFrame **out)
 {
     const QiFidelity *s=m->law->fidelity;
@@ -261,14 +295,21 @@ QwStatus qp_detail_select(QpMonitor *m, const QpSelection *v, uint32_t choice, c
     unsigned need=(v ? (v->all || v->count) : m->count!=0) ? fields : 0;
     const QiRepresentation *old=m->detail->rep;
     const QiRepresentation *target=choice==QI_NONE ? old : &s->items[choice];
-    if (choice==QI_NONE && (need&~target->proof.fields)) target=s->items+s->full;
+    const char *why=choice==QI_NONE ? "selection" : "map";
+    bool automatic_mode=choice==QI_NONE && m->opt.policy==QP_AUTO;
+    if (automatic_mode) target=automatic(m,need,&why);
+    else if (choice==QI_NONE && (need&~target->proof.fields)) target=s->items+s->full;
     if (target->proof.refused || (need & ~target->proof.fields)) return QW_EINAPPLICABLE;
     QpFrame f={.subscription=m->frame.subscription, .lineage=m->frame.lineage,
                .revision=m->frame.revision+1, .previous=m->frame.revision, .fields=fields,
                .old_fields=m->frame.fields, .time=m->frame.time, .step=m->frame.step,
-               .reason=target==old ? "selection" : "map"};
+               .reason=why};
     QpDetail *next=NULL;
     QwStatus st=target==old ? QW_OK : convert(m,target,&next,&f);
+    if (st && automatic_mode && !(need & ~old->proof.fields) && st!=QW_ENOMEM) {
+        f.reason="map-refused";
+        st=QW_OK; /* the old representation still satisfies this request */
+    }
     if (!st) st=emit(m,next,v,f,out);
     if (st) qp_detail_close(next);
     return st;
@@ -286,22 +327,35 @@ QwStatus qp_switch(QpMonitor *m, const char *name, const QpFrame **out)
 QwStatus qp_detail_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFrame **out)
 {
     const QiRelation *r=m->law;
-    QpDetail *next=allocate(m,m->detail->rep);
-    if (!next) return QW_ENOMEM;
+    const QpDetail *old=m->detail;
+    QpDetail *promoted=NULL, *next=NULL;
     f.reason="representation";
     QwStatus st=QW_OK;
-    for (uint32_t i=0; i<r->lanes; i++) {
-        QpEvidence e=qp_decode(r,row,i);
-        if (!qp_complete(r,e)) { st=QW_EINAPPLICABLE; break; }
-        unsigned x=read_code(m->detail,i);
-        unsigned y=__builtin_ctzll(r->next[x][e.command.value]);
-        write_code(next,i,y);
-        f.work++;
+    for (;;) {
+        next=allocate(m,old->rep);
+        if (!next) { st=QW_ENOMEM; break; }
+        for (uint32_t i=0; i<r->lanes; i++) {
+            QpEvidence e=qp_decode(r,row,i);
+            if (!qp_complete(r,e)) { st=QW_EINAPPLICABLE; break; }
+            unsigned x=read_code(old,i);
+            unsigned y=__builtin_ctzll(r->next[x][e.command.value]);
+            write_code(next,i,y);
+            f.work++;
+        }
+        if (st || active_guard(r,next)) break;
+        if (promoted || m->opt.policy!=QP_AUTO) { st=QW_EINAPPLICABLE; break; }
+        qp_detail_close(next);
+        next=NULL;
+        st=convert(m,r->fidelity->items+r->fidelity->full,&promoted,&f);
+        if (st) break;
+        old=promoted;
+        f.reason="guard-expired";
+        f.switch_bytes+=promoted->size;
     }
-    if (!st && !active_guard(r,next)) st=QW_EINAPPLICABLE;
-    if (!st) st=map_world(m,next,m->detail,row->after);
+    if (!st) st=map_world(m,next,old,row->after);
     if (!st) st=emit(m,next,NULL,f,out);
     if (st) qp_detail_close(next);
+    qp_detail_close(promoted);
     return st;
 }
 

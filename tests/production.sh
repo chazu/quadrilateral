@@ -208,3 +208,12 @@ grep -q '^schedule stable .*depth=3' "$d/schedules"
 grep -q 'model=thin from=full' "$d/maps"
 grep -q 'model=full from=thin' "$d/maps"
 grep -q 'revisions=13 .*verified=yes' "$d/maps"
+"$quad" run "$dir/fidelity.quad" --trace "$dir/fidelity.trace" --verify --policy auto >"$d/switch"
+grep -q '^model=recent from=coarse' "$d/switch"
+grep -q '^model=fine from=recent' "$d/switch"
+"$quad" run "$dir/fidelity.quad" --trace "$dir/fidelity.trace" --policy auto --promotion-budget 1 --verify >"$d/hold"
+grep -q 'reason=promotion-budget' "$d/hold"
+if grep -Eq '^model=(recent|coarse)' "$d/hold"; then exit 1; fi
+sed 's/cost:1,owner/cost:1,when:"",owner/' "$dir/models.quad" >"$d/bad-guard.quad"
+if "$quad" check "$d/bad-guard.quad" >"$d/bad-guard" 2>&1; then exit 1; fi
+grep -q 'invalid empty or embedded zero in when' "$d/bad-guard"

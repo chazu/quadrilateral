@@ -241,3 +241,45 @@ void test_fidelity_world(void)
         qp_close(m); qi_free(ir);
     }
 }
+
+void test_fidelity_selection(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/models.quad");
+    if (!ir) return;
+    const QpFrame *f=NULL;
+    for (unsigned limited=0; limited<2; limited++) {
+        QpOptions opt={.policy=QP_AUTO,.promotion_limit=limited ? 24 : 25};
+        QpMonitor *m=NULL;
+        CHECK(!qp_open_with(ir,1,&opt,&m));
+        QpSelection demand={.all=true,.fields=1};
+        CHECK(!qp_select(m,&demand,&f));
+        CHECK(!strcmp(qp_active(m)->name,limited?"full":"thin"));
+        if (limited) CHECK(!strcmp(f->reason,"promotion-budget"));
+        unsigned x=4;
+        for (unsigned i=1; i<=32; i++) {
+            demand.fields=i%2 ? 3 : 1;
+            CHECK(!qp_select(m,&demand,&f) && f->map_work<=opt.promotion_limit);
+            CHECK(!qp_advance(m,&(QpInput){.time=i,.base.command={i%2,1}},&f));
+            x=(x>>1)|((i%2)<<2);
+            check_world(ir,m,x,!limited && !(i%2),i);
+        }
+        qp_close(m);
+    }
+    qi_free(ir);
+    ir=variant("cost:1,owner","cost:1,when:\"newest\",owner");
+    if (!ir) return;
+    QpMonitor *m=NULL;
+    CHECK(!qp_open_with(ir,1,&(QpOptions){.policy=QP_AUTO},&m));
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=1},&f));
+    CHECK(!strcmp(qp_active(m)->name,"thin"));
+    CHECK(!qp_advance(m,&(QpInput){.time=1,.base.command={0,1}},&f));
+    CHECK(!strcmp(f->reason,"guard-expired"));
+    check_world(ir,m,2,false,1);
+    qp_close(m); qi_free(ir);
+    ir=variant("native.transfer","native.project");
+    if (!ir) return;
+    CHECK(!qp_open_with(ir,1,&(QpOptions){.policy=QP_AUTO},&m));
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=1},&f) && !strcmp(f->reason,"map-refused"));
+    check_world(ir,m,4,false,0);
+    qp_close(m); qi_free(ir);
+}

@@ -126,7 +126,8 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     if (r->relations && !m->relations) { qp_close(m); return QW_ENOMEM; }
     m->history=qp_history_new(r);
     if (!m->history) { qp_close(m); return QW_ENOMEM; }
-    if (options.policy==QP_FIDELITY) {
+    if (options.policy==QP_FIDELITY || (options.policy==QP_AUTO && r->fidelity &&
+        !r->fidelity->fallback && !r->edits)) {
         QwStatus st=qp_detail_open(m);
         if (st) { qp_close(m); return st; }
     } else if (options.policy==QP_COMPOSED && r->composition && !r->composition->joint_reason && !r->edits) {
@@ -389,6 +390,29 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
     f.step++;
     unsigned complete=complete_suffix(m,in);
     if (m->detail) {
+        bool known=in->count==r->lanes || qp_complete(r,in->base);
+        for (unsigned i=0; known && i<in->count; i++) known=qp_complete(r,in->overrides[i].data);
+        if (!known && m->opt.policy==QP_AUTO && !qp_world(m)) {
+            /* A missing command can introduce a genuine branch. Promote
+             * before applying it. Keep every alternative from that point. */
+            uint64_t *states=malloc(r->lanes*sizeof *states);
+            if (!states) { free(row.data); return QW_ENOMEM; }
+            for (unsigned i=0; !st && i<r->lanes; i++) {
+                st=qp_detail_state(m,i,&states[i]);
+                if (!st) states[i]=qp_image(r,states[i],qp_decode(r,&row,i),&f.work);
+            }
+            f.policy=QP_CONTINUOUS;
+            f.reason="uncertain command";
+            f.promoted=r->lanes;
+            if (!st) st=from_states(m,f,states,out);
+            if (st) { free(row.data); free(states); return st; }
+            qp_detail_close(m->detail);
+            m->detail=NULL;
+            m->live=states;
+            qp_accept(m->history,row);
+            m->complete=complete;
+            return QW_OK;
+        }
         st=qp_detail_step(m,&row,f,out);
         if (st) { free(row.data); return st; }
         qp_accept(m->history,row);

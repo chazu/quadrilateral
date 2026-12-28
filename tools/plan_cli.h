@@ -4,6 +4,8 @@
 typedef struct {
     const char *from, *to, *input;
     const char *trace, *policy, *commit;
+    uint64_t promotion_limit, seed;
+    const QiOptions *options;
     bool joint, verify, quiet;
 } PlanArgs;
 int plan_run(const QIr *ir, const PlanArgs *opt);
