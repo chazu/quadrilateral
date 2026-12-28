@@ -2,7 +2,9 @@
 
 The [research conclusions](reports/2026-12-26-relational-model.md) describe what an evaluator must preserve. The first [executable planner](../proto/plan/README.md) already changes execution strategy for one finite law. It runs independent replicas and publishes the joint set of possible answers. These milestones extend that result to interacting phenomena and authoritative changes.
 
-Work in order. For each milestone retain an executable reference, a case that should fail and measurements appropriate to the claim. Record which programs the proof covers. A refusal to optimize must leave a valid reference path available whenever the reference supports the program. Keep research results separate from decisions about production adoption.
+All seven milestones now have executable checks. The [evidence ledger](#evidence-ledger) links each result to its proof, counterexamples and limits. The research executable remains separate from the production runtime.
+
+**Recommendation.** Derive the information a reader needs before choosing how to compute it. Keep a joint reference when a proposed split loses information. Before discarding detail, prove that the retained history can answer every allowed later request. Then measure the cost of recovering that detail.
 
 ## 1. Compositional planning
 
@@ -111,7 +113,7 @@ Work in order. For each milestone retain an executable reference, a case that sh
 
 ## Evidence ledger
 
-The implementation reports below record the tested scope of each result. The criteria above are the starting contract for this series.
+Each result applies to the program class in its linked report. A successful test of a specialized evaluator does not establish a general algorithm for arbitrary laws.
 
 1. [Compositional planning](../proto/plan/COMPOSITION.md) passed for the deterministic finite split, with a joint fallback. The sparse coupled case improved. Broad demand favored the whole evaluator.
 2. [Typed computational primitives](../proto/plan/RULES.md) passed for counted and distinct joins, projection, positive closure, previous-boundary advance and membership pipes. Five policies produced identical signed rows.
@@ -120,3 +122,51 @@ The implementation reports below record the tested scope of each result. The cri
 5. [Automatic fidelity management](../proto/plan/FIDELITY.md) passed for projections of deterministic finite laws. Tests checked 262,144 projections and 1,152 changes of representation. Promotion can exceed the continuous memory and work costs.
 6. [Authoritative execution](../proto/plan/AUTHORITY.md) passed for full-state successor choice and isolated batches. The evaluator handled late contradictions, starts, ends, 384 corrections, checkpoint restores and deterministic replay.
 7. [Scalability and production evaluation](../proto/plan/SCALE.md) compared 164 configurations across 18 workloads. [Parallel evaluation](../proto/plan/PARALLEL.md) preserved ordered changes. Large persistent updates benefited. Small queries and frequent promotions expose overhead and latency risks.
+
+## What to adopt
+
+| Project decision | Reason |
+|---|---|
+| Keep typed structures for declarations, identities and constraints. | The host can derive dependencies and legal execution choices from shared records and equations. |
+| Give revisions, counts, closure, observations and advance distinct operations. | Duplicate support, simultaneous edits and a previous-boundary read have different effects on the same relation. |
+| Require a recovery proof before losing information. | A current observation can suffice for a query and still fail to identify the detailed state. |
+| Require separate authority and publication contracts. | A legal path can require future knowledge. A failed call can leave a changed private world. |
+| Keep continuous evaluation as a measured control. | Deferral, partitioning and smaller representations each lost on some workloads. |
+
+The [combined check](../proto/plan/PARALLEL.md#combined-check) exercises typed ports, exact projections, signed joins and a delayed pipe. It compares four policies with one, three and four workers. The other arithmetic profiles and the authoritative world use separate execution contracts. The series does not establish a mixed numerical scheduler or general rollback of external effects.
+
+## Verification
+
+Clean archives passed the research checks and all 310 runtime tests with Apple Clang 21, GCC 16.2 and Clang's address and undefined behavior sanitizers. Each runtime run reported 1,893,031 checks and zero failures. The 65,536-law precision sweep passed. All three regression modes matched the expected results for 70 kernel cases and 70 group cases each.
+
+ThreadSanitizer passed the planner, partition, integration and scale tests. The [repeat run](../proto/plan/SCALE.md#repeatability) matched all 164 configurations on work, storage and output counts. Elapsed time varies with host load.
+
+## Reproduction
+
+Run the checks from the repository root. The first command includes the planner checks. The precision sweep and the benchmarks run separately.
+
+```sh
+make -j6 test
+make precision
+make scale-bench
+```
+
+To check a clean copy, use a temporary directory. This excludes untracked examples and local build products.
+
+```sh
+dir=$(mktemp -d)
+git archive HEAD | tar -x -C "$dir"
+cd "$dir"
+make -j6 test
+make -j6 asan
+bash tests/regress/run.sh build
+QUAD_CHECK=1 bash tests/regress/run.sh build
+QUAD_LAWS=1 bash tests/regress/run.sh build
+```
+
+The [parallel report](../proto/plan/PARALLEL.md#evidence) includes the ThreadSanitizer commands. The GCC 16.2 build on this Mac used the installed Xcode SDK.
+
+```sh
+sdk=$(xcrun --show-sdk-path)
+make -j6 CC=gcc-16 BUILD=build/gcc CFLAGS="-O2 -g -isysroot $sdk -isystem $sdk/usr/include" test
+```

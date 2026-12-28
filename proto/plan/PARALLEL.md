@@ -29,6 +29,8 @@ The [stream tests](tests/parallel.sh) compared two, three and four workers acros
 make -j6 CC=clang BUILD=build/tsan CFLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" build/tsan/plan-test build/tsan/quad-plan
 TSAN_OPTIONS=halt_on_error=1 build/tsan/plan-test
 TSAN_OPTIONS=halt_on_error=1 sh proto/plan/tests/parallel.sh build/tsan/quad-plan
+TSAN_OPTIONS=halt_on_error=1 sh proto/plan/tests/combined.sh build/tsan/quad-plan
+TSAN_OPTIONS=halt_on_error=1 sh proto/plan/tests/scale.sh build/tsan/quad-plan
 ```
 
 ## Combined check

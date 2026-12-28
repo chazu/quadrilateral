@@ -36,7 +36,7 @@ first = max(0,T-H)
 last  = c - distance(T,[a,b])
 ```
 
-If the window is empty, the event is excluded. For any positive offset in the window, choose a start below the level within reach. Wait there if necessary. Reach the level at that offset and finish at the nearest allowed endpoint. At offset zero a feasible high start suffices. If both endpoints can stay below the level, a straight segment avoids a hit. Otherwise a hit is forced. At zero speed the feasible path is constant.
+An empty window excludes the event. For any positive offset in the window, choose a start below the level within reach. Wait there if necessary. Reach the level at that offset and finish at the nearest allowed endpoint. At offset zero a feasible high start suffices. If both endpoints can stay below the level, a straight segment avoids a hit. Otherwise every path hits the level. At zero speed the feasible path is constant.
 
 The advance bound ignores tentative endpoint evidence. From upper value `h < T`, a duration `k` is safe when `h + r*k < T`. Take the minimum across levels, pending inputs and the requested horizon. A currently high reading or an unresolved past hit blocks advancement. A consumer must resolve the interaction before skipping further. This is a sufficient bound. It makes no claim about future corrections to accepted evidence.
 

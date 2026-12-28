@@ -6,6 +6,26 @@ The planner builds one evaluator from a Quad relation and a set of requested Boo
 
 [Results and costs](RESULTS.md) show how the three execution methods compare on ten workloads. [Run a subscription](#run-a-subscription) gives the input grammar.
 
+## Extensions
+
+The [seven milestones](../../docs/milestones.md) give the research questions, acceptance criteria and decisions. The rest of this guide describes the original finite observation profile.
+
+[Compositional planning](COMPOSITION.md) adds `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
+
+[Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.
+
+[Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.
+
+[Temporal observations](TIME.md) derive first-hit windows and revocable advance permissions from a declared speed bound.
+
+[Automatic fidelity](FIDELITY.md) selects packed register projections and verifies restoration of the detailed state.
+
+[Authoritative execution](AUTHORITY.md) uses `commit` to choose a causal successor, isolate a batch and publish signed corrections.
+
+[Parallel evaluation](PARALLEL.md) partitions independent lanes with `--workers N`. Global rules run after the barrier.
+
+[Scaling measurements](SCALE.md) compare the verified methods, worker counts, latency and memory budgets. Run `make scale-bench`.
+
 ## Acceptance plan
 
 1. Use the existing front end and exact joint projection to compile ordinary Boolean laws. Derive dependencies, predictive equivalence and recovery bounds from the declared relation. Reject missing transitions and ambiguous query definitions.
@@ -154,19 +174,3 @@ The benchmark consumes the same trace as `run`. It verifies each admitted method
 The [first workloads](bench.sh) exercise local edits, changing inputs, sparse reads and changes of demand. On the first automatic policy the alternating trace cost 2,097,661 units of work. Continuous evaluation cost 1,048,576. Each short period of sparse demand discarded the vector before a broad read needed it again. This falsifies the claim that choosing the cheapest estimated current step suffices.
 
 The revised selector retains live state until consecutive estimated savings can pay for one reconstruction at the certified depth. It also stops collecting replay frames when broad demand rules out replay at the current prices. The alternating trace then took 1,048,576 transitions. This is a heuristic. It can delay a useful switch. On the short `switch.trace` it used 10,251 transitions instead of the previous 7,197. The selector still has to collect a complete contiguous suffix after any gap.
-
-[Compositional planning](COMPOSITION.md) adds `--policy composed` for connected groups in one replica. It chooses methods separately within a group graph. The benchmark's composed step counts refer to group advances.
-
-[Typed computational primitives](RULES.md) add counted, recursive and delayed queries over the same signed observation stream.
-
-[Symbolic and quantitative plans](SYMBOLIC.md) handle affine laws, wrapping polynomials and typed interval observations outside the finite table profile.
-
-[Temporal observations](TIME.md) derive first-hit windows and revocable advance permissions from a declared speed bound.
-
-[Automatic fidelity](FIDELITY.md) selects packed register projections and verifies restoration of the detailed state.
-
-[Authoritative execution](AUTHORITY.md) uses `commit` to choose a causal successor, isolate a batch and publish signed corrections.
-
-[Parallel evaluation](PARALLEL.md) partitions independent lanes with `--workers N`. Global rules run after the barrier.
-
-[Scaling measurements](SCALE.md) compare the verified methods, worker counts, latency and memory budgets. Run `make scale-bench`.
