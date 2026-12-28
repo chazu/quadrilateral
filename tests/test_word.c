@@ -84,3 +84,95 @@ void test_word_errors(void)
     reject("temperature:%time & 1s",".next == .temperature","fixed %count");
     reject("input:#Tap & {offset:3}",".next == .input.value","unknown or distant tap");
 }
+
+void test_word_replay(void)
+{
+    const char *laws[]={
+        ".next == 2*.here*(1+.l.value-.r.value)+.drive",
+        ".next == 4*.l.value*.r.value+.drive",
+        ".next == 8*.r.value+.drive+5"
+    };
+    const unsigned sites[]={3,4,5,19};
+    unsigned revisions=0;
+    for (unsigned j=0; j<3; j++) for (unsigned k=0; k<4; k++) {
+        unsigned n=sites[k];
+        QIr *ir=ring(laws[j],n,64);
+        if (!ir) return;
+        CHECK(ir->word->closed==(j!=1) && ir->word->recovery==QX_SUFFICIENT);
+        QxSession *s[4]={0};
+        for (unsigned i=0; i<4; i++) CHECK(!qx_open(ir,&(QpOptions){.policy=i},true,s+i));
+        for (unsigned t=0; t<96; t++) for (unsigned advance=0; advance<2; advance++) {
+            QxRequest q={.advance=advance};
+            if (advance) q.drive=t%32<16 ? (QxDrive){UINT32_MAX,UINT32_MAX} : (QxDrive){t,t*79};
+            else {
+                q.watch=t%17==0 ? QX_ALL : t%11==0 ? QX_NONE : t%5==0 ? QX_TOTAL : QX_POINT;
+                q.site=t%n;
+            }
+            const QxFrame *f[4]={0};
+            for (unsigned i=0; i<4; i++) {
+                CHECK(!qx_request(s[i],&q,&f[i]));
+                if (!f[i]) break;
+                CHECK(f[i]->revision==f[0]->revision && f[i]->step==t+advance);
+                CHECK(f[i]->watch==f[0]->watch && f[i]->value==f[0]->value);
+                if (f[i]->watch==QX_ALL) CHECK(!memcmp(f[i]->all,f[0]->all,n*sizeof(uint32_t)));
+                if (f[i]->watch==QX_TOTAL) CHECK(f[i]->scans==((!i || j==1) ? n : 0));
+                if (i==QP_DEFERRED && f[i]->watch==QX_POINT && j==2) CHECK(f[i]->work<=11);
+                revisions++;
+            }
+        }
+        for (unsigned i=0; i<4; i++) qx_close(s[i]);
+        qi_free(ir);
+    }
+    CHECK(revisions==9216);
+}
+
+void test_word_proof(void)
+{
+    const char *law=".next == 2*.here+.drive*(.here*.here*.here+.here+1)";
+    const QxFrame *f;
+    for (unsigned depth=62; depth<=63; depth++) {
+        QIr *ir=ring(law,17,depth);
+        if (!ir) return;
+        CHECK(ir->word->bound==63 && ir->word->recovery==(depth==63 ? QX_SUFFICIENT : QX_SHORT));
+        QxSession *s=NULL;
+        QpOptions options={.policy=QP_DEFERRED};
+        if (depth==62) {
+            CHECK(qx_open(ir,&options,true,&s)==QW_EINAPPLICABLE && !s);
+            options.policy=QP_AUTO;
+        }
+        CHECK(!qx_open(ir,&options,true,&s));
+        uint32_t x[17]={0},y[17]={1};
+        for (unsigned t=0; t<128; t++) {
+            QxRequest q={.advance=true,.drive={0,t%2}};
+            CHECK(!qx_request(s,&q,&f));
+            if (depth==62) CHECK(f->policy!=QP_DEFERRED);
+            else CHECK(f->work==0);
+            CHECK(!qx_reference(ir->word,x,0,q.drive,x));
+            CHECK(!qx_reference(ir->word,y,0,q.drive,y));
+            CHECK((x[0]==y[0])==(t>=62));
+        }
+        CHECK(!qx_request(s,&(QxRequest){.watch=QX_POINT},&f));
+        CHECK(f->value==x[0] && f->work==(depth==63 ? 63 : 0));
+        CHECK(!qx_request(s,&(QxRequest){.watch=QX_ALL},&f));
+        CHECK(f->restored==(depth==63 ? 17*63 : 0));
+        qx_close(s);
+        qi_free(ir);
+    }
+    QIr *ir=ring(".next == .here+.drive",19,64);
+    if (!ir) return;
+    CHECK(ir->word->recovery==QX_PERSISTENT);
+    qi_free(ir);
+    ir=ring(".next == .l.value+.r.value",19,64);
+    if (!ir) return;
+    CHECK(ir->word->recovery==QX_UNPROVED);
+    qi_free(ir);
+    ir=ring(".next == .l.value+.drive-.l.value",19,1);
+    if (!ir) return;
+    CHECK(ir->word->reads && !ir->word->deps && ir->word->bound==1);
+    QxSession *s;
+    CHECK(!qx_open(ir,&(QpOptions){.policy=QP_AUTO,.promotion_limit=18},true,&s));
+    CHECK(!qx_request(s,&(QxRequest){.advance=true},&f) && f->work==19);
+    CHECK(!qx_request(s,&(QxRequest){.advance=true},&f) && f->policy==QP_INCREMENTAL && !f->work);
+    qx_close(s);
+    qi_free(ir);
+}

@@ -172,6 +172,128 @@ static const char *isolate(QIr *ir, Context *c, QiWord *l)
     return NULL;
 }
 
+/* A state-independent output modulo two gives the first bit. For
+ * differences divisible by 2^k, k>=1, higher order terms vanish modulo
+ * 2^(k+1). Even partial derivatives then give each successive bit. */
+static bool gains_bit(QiWord *l)
+{
+    uint32_t v[NEXT]={0};
+    unsigned parity[2]={0};
+    for (unsigned mask=0; mask<(1u<<NEXT); mask++) {
+        for (unsigned i=0; i<NEXT; i++) v[i]=mask>>i&1;
+        unsigned b=qx_evaluate(&l->step,v,-1)&1;
+        if (!(mask&((1u<<QX_TAPS)-1))) parity[v[DRIVE]]=b;
+        if (b!=parity[v[DRIVE]]) return false;
+    }
+    /* If the image has one parity even across all drives, that
+     * parity is an invariant of every site from step one onward. */
+    bool restricted=false;
+    for (unsigned mask=0; mask<(1u<<NEXT); mask++) {
+        for (unsigned i=0; i<NEXT; i++) v[i]=mask>>i&1;
+        bool reachable=true;
+        if (parity[0]==parity[1])
+            for (unsigned j=0; j<QX_TAPS; j++) if (v[j]!=parity[0]) reachable=false;
+        for (unsigned i=0; i<QX_TAPS; i++) if ((l->deps>>i&1) && (qx_evaluate(&l->step,v,i)&1)) {
+            if (reachable) return false;
+            restricted=true;
+        }
+    }
+    l->invariant=restricted;
+    return true;
+}
+
+static unsigned low_equal(uint32_t x)
+{
+    unsigned k=0;
+    while (k<32 && !(x>>k&1)) k++;
+    return k;
+}
+
+/* A single dependency follows one predecessor at every step. Compare
+ * pairs with given residues modulo four. For a polynomial P, the
+ * divided difference (P(x)-P(y))/(x-y) is itself a polynomial, with
+ * the derivative on the diagonal. Its first two bits depend only on
+ * these residues and the drive modulo four. */
+unsigned qx_scalar_bound(const QiWord *l,unsigned width)
+{
+    if (width<2 || width>32 || !l->deps || (l->deps&(l->deps-1))) return 0;
+    unsigned tap=0;
+    while (!(l->deps>>tap&1)) tap++;
+    unsigned gain[16][4], post[16][4], min[16];
+    for (unsigned i=0;i<16;i++) {
+        unsigned x=i/4,y=i%4;
+        min[i]=x==y ? 2:low_equal(x-y);
+        for (unsigned u=0;u<4;u++) {
+            uint32_t v[NEXT]={0};
+            v[DRIVE]=u;
+            v[tap]=x;
+            uint32_t a=qx_evaluate(&l->step,v,-1);
+            v[tap]=y;
+            uint32_t b=qx_evaluate(&l->step,v,-1);
+            unsigned bits=x==y ? low_equal(qx_evaluate(&l->step,v,tap)):low_equal(a-b)-min[i];
+            gain[i][u]=bits<2 ? bits:2;
+            post[i][u]=4*(a&3)+(b&3);
+        }
+    }
+    for (unsigned t=1;t<2*width;t++) {
+        unsigned next[16];
+        for (unsigned i=0;i<16;i++) next[i]=width;
+        bool any=false;
+        for (unsigned i=0;i<16;i++) for (unsigned u=0;u<4;u++) {
+            unsigned j=post[i][u], k=min[i]+gain[i][u];
+            if (k<next[j]) { next[j]=k; any=true; }
+        }
+        if (!any) return t;
+        if (!memcmp(min,next,sizeof min)) return 0;
+        memcpy(min,next,sizeof min);
+    }
+    /* Either some common drive permutes parities or a cycle of odd
+     * derivatives preserves a difference in the top bit. Otherwise
+     * every two steps after the first would gain at least one bit. */
+    return 0;
+}
+
+/* Summing over a periodic ring identifies translated state monomials.
+ * A linear total survives if every nonlinear orbit cancels. */
+static void analyze(QiWord *l)
+{
+    QiPolynomial sums={0};
+    unsigned gain=32;
+    bool supported=true;
+    for (unsigned i=0; i<l->step.n; i++) {
+        QiTerm m=l->step.v[i];
+        if (!m.powers) { l->sum_bias=m.coefficient; continue; }
+        if (m.powers==var(DRIVE)) { l->sum_drive=m.coefficient; continue; }
+        if (degree(m.powers,DRIVE)) supported=false;
+        unsigned first=QX_TAPS;
+        for (unsigned j=0; j<QX_TAPS; j++) if (degree(m.powers,j)) {
+            if (first==QX_TAPS) first=j;
+            unsigned d=j>QX_RADIUS ? j-QX_RADIUS : QX_RADIUS-j;
+            if (d>l->radius) l->radius=d;
+            l->deps|=1u<<j;
+        }
+        if (first==QX_TAPS) continue;
+        unsigned bits=0;
+        while (!(m.coefficient>>bits&1)) bits++;
+        if (bits<gain) gain=bits;
+        if (!degree(m.powers,DRIVE) && !add(&sums,m.powers>>(4*first),m.coefficient)) supported=false;
+    }
+    for (unsigned i=0; i<sums.n; i++) {
+        if (sums.v[i].powers!=1) supported=false;
+        else l->sum_scale=sums.v[i].coefficient;
+    }
+    l->closed=supported;
+    if (!gain && gains_bit(l)) { gain=1; l->parity=true; }
+    l->gain=gain;
+    if (gain) l->bound=(32+gain-1)/gain;
+    if (l->deps && !(l->deps&(l->deps-1))) {
+        unsigned scalar=qx_scalar_bound(l,32);
+        if (scalar && (!l->bound || scalar<l->bound)) l->bound=scalar;
+        if (!l->bound) l->recovery=QX_PERSISTENT;
+    }
+    if (l->bound) l->recovery=l->bound<=l->history ? QX_SUFFICIENT : QX_SHORT;
+}
+
 bool qi_compile_word(Front *f, QIr *ir, const InstInfo **order)
 {
     for (size_t i=0; i<f->insts.n; i++) {
@@ -199,6 +321,7 @@ bool qi_compile_word(Front *f, QIr *ir, const InstInfo **order)
             qf_diag(f,true,in->decls.v[0]->loc,"%s: cannot compile word law %s: %s",in->name,l->law,why);
             return false;
         }
+        analyze(l);
         ir->word=l;
     }
     return true;
@@ -212,4 +335,10 @@ void qi_word_text(Buf *out, const QIr *ir)
                   l->name,l->law,l->sites,l->seed,l->width);
     for (int i=0; i<QX_TAPS; i++) if (l->reads&(1u<<i)) qf_buf_printf(out,"%+d ",i-QX_RADIUS);
     qf_buf_printf(out,"drive=current a*(i+1)+b history=%u\n  equation %s\n",l->history,l->equation);
+    qf_buf_puts(out,"  offsets=");
+    for (int i=0; i<QX_TAPS; i++) if (l->deps&(1u<<i)) qf_buf_printf(out,"%+d ",i-QX_RADIUS);
+    const char *proof=l->bound ? "sufficient" : l->recovery==QX_PERSISTENT ? "persistent" : "unknown";
+    qf_buf_printf(out,"sum=%s proof=%s bound=%u budget=%u replay=%s\n",l->closed ? "closed" : "scan",proof,
+                  l->bound,l->history,l->recovery==QX_SUFFICIENT ? "eligible" :
+                  l->recovery==QX_SHORT ? "insufficient history" : "refused");
 }

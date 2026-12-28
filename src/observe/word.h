@@ -8,6 +8,7 @@ static inline unsigned wrap(unsigned n, unsigned i, unsigned k)
 {
     return (n+i+k-QX_RADIUS)%n;
 }
+unsigned qx_scalar_bound(const QiWord *law, unsigned width);
 uint32_t qx_evaluate(const QiPolynomial *p, const uint32_t *v, int derivative);
 typedef struct QxRing QxRing;
 QwStatus qx_ring_open(const QiWord *law, const QpOptions *opt, bool verify, QxRing **out);

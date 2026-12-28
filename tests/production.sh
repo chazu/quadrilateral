@@ -247,3 +247,17 @@ grep -q '^@2 tick=1 policy=continuous 4294967280 0 16$' "$d/words"
 grep -q '^@3 tick=2 policy=continuous 4294965118 4294967293 2172$' "$d/words"
 grep -q '^@4 tick=2 policy=continuous total=4294967287$' "$d/words"
 if printf 'step 4294967296 0\n' | "$quad" run "$dir/ring.quad" --trace - 2>/dev/null; then exit 1; fi
+"$quad" explain "$dir/ring.quad" | grep -q 'sum=closed proof=sufficient bound=11 budget=11 replay=eligible'
+for policy in auto deferred incremental; do
+    "$quad" run "$dir/ring.quad" --trace "$dir/ring.trace" --verify --policy "$policy" >"$d/ring-$policy"
+    sed -e 's/ policy=[^ ]*//' -e '/^revisions=/d' "$d/ring" >"$d/word-ref"
+    sed -e 's/ policy=[^ ]*//' -e '/^revisions=/d' "$d/ring-$policy" | cmp "$d/word-ref" -
+done
+grep -q 'work=484 scans=0' "$d/ring-auto"
+"$quad" explain "$dir/alternating.quad" | grep -q 'bound=63 budget=63 replay=eligible'
+sed 's/history:63/history:62/' "$dir/alternating.quad" >"$d/short.quad"
+"$quad" explain "$d/short.quad" | grep -q 'bound=63 budget=62 replay=insufficient history'
+if "$quad" run "$d/short.quad" --trace - --policy deferred </dev/null 2>/dev/null; then exit 1; fi
+awk 'BEGIN {for(i=0;i<130;i++) print "step 0 " (i%2); print "watch 0\nwatch all"}' |
+    "$quad" run "$dir/alternating.quad" --trace - --policy deferred --verify --quiet |
+    grep -q 'max_restore=1071 .*verified=yes'

@@ -9,11 +9,15 @@ typedef struct { uint32_t a,b; } QxDrive;
 typedef struct { uint32_t powers, coefficient; } QiTerm;
 typedef struct { uint32_t n; QiTerm v[QX_TERMS]; } QiPolynomial;
 typedef struct { char op; uint32_t value; } QiInstruction;
+typedef enum { QX_UNPROVED, QX_PERSISTENT, QX_SHORT, QX_SUFFICIENT } QxRecovery;
 typedef struct QiWord {
     const char *name, *law, *equation;
     unsigned width, sites, seed, history;
     bool wrapping, periodic, previous_taps, current_drive;
-    unsigned reads;
+    unsigned reads, deps, radius, gain, bound;
+    QxRecovery recovery; /* a proved bound survives a short cache */
+    bool parity, invariant, closed;
+    uint32_t sum_scale, sum_drive, sum_bias;
     const QiInstruction *source; /* postfix expression for left minus right */
     unsigned length;
     QiPolynomial step; /* powers occupy four bits per tap, then four for drive */

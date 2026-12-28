@@ -391,3 +391,31 @@ In [quad/word.h](../include/quad/word.h), open a session with `qx_open`. Pass a 
 The resulting `QxFrame` borrows any vector until the next successful request. Inspect the world clock through `qx_world`.
 Call `qx_close` before freeing the program. The reference function `qx_reference` evaluates the original equality using the complete previous vector.
 It tests the residual at zero and one, solves for the next value and checks the residual at that value.
+
+### Selecting word evaluation
+
+The compiler combines equal terms and derives the surviving offsets. It groups translated monomials to test whether the periodic total has a closed update.
+If that proof fails, a total request requires a full scan. A known sum alone cannot restore a vector.
+A separate proof tracks agreement in low bits. The [single-tap test](../proto/observations/PRECISION.md) checks paths between residues modulo four.
+
+| Result | Consequence |
+| --- | --- |
+| Sufficient bound within history | A point can replay its dependencies. The vector can also replay from this suffix. |
+| Sufficient bound above history | Retain the vector. An explicit deferred request fails. |
+| Persistent | A single-tap counterexample survives every common suffix length. |
+| Unknown | The proof did not decide this coupled law. Keep the vector. |
+
+`--policy continuous` maintains both vectors and scans requested totals. This is the default.
+`incremental` tracks affected sites and can skip unchanged inputs. `deferred` requires enough history and retains a vector under full demand.
+`auto` compares point replay with the cost of maintaining the vector. An explicit promotion limit below sites times bound keeps the vector live.
+Before a complete suffix exists, replay starts from the declared seed.
+
+On the 4,096-site example, continuous execution evaluated 69,632 sites and scanned 69,632 entries for totals.
+Automatic replay evaluated 484 sites and needed no total scans. These are work counts.
+`retained` counts peak session and ring storage, excluding the physical world, compiled descriptor and verification arrays.
+`transient` counts extra cone storage. `max_restore` counts site evaluations during the largest vector reconstruction.
+[The alternating input](../tests/data/observe/alternating.quad) requires 63 steps. Restoring its 17 sites can take 1,071 evaluations.
+
+Run `make precision` for all 65,536 controlled cubics in the compiler and the research harness.
+Both found 61,952 persistent laws. Of 3,584 positive results, 768 bounds exceed a 32-entry history.
+The four-bit reference found the sufficient bound tight for 3,536 positive cases at that width.

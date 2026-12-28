@@ -1,0 +1,7 @@
+#Single: #Word32 & {
+    here: #Tap & {offset:0}
+    x: .here.value
+    law: .next == 2*.x + .drive*(.x*.x*.x + .x + 1)
+}
+s: #Single
+run: #WordPlan & {law:"s",sites:17,history:63,seed:1}

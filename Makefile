@@ -134,7 +134,8 @@ switching: $(BUILD)/observations
 	QUAD_SWITCH_ONLY=1 ./$(BUILD)/observations
 
 .PHONY: precision
-precision: $(BUILD)/observations
+precision: $(BUILD)/observations $(BUILD)/test
+	QUAD_WORD_SWEEP=1 ./$(BUILD)/test test_word_precision
 	QUAD_INFER_ONLY=1 QUAD_PRECISION_SWEEP=1 ./$(BUILD)/observations
 
 # Interaction and observation experiments use the same front end.
