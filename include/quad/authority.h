@@ -15,4 +15,41 @@ typedef struct QiAuthority {
 QwStatus qa_strategy(const QiRelation *law, uint32_t allowed, QiAuthority *out);
 QwStatus qa_choose(const QiRelation *law, unsigned state, unsigned command,
                    uint64_t *legal, unsigned *choice);
+
+typedef enum { QA_START, QA_STEP, QA_END } QaAction;
+typedef struct {
+    QaAction action;
+    unsigned input;
+    bool check;
+    unsigned expected; /* postcondition only, never an input to selection */
+} QaCommand;
+typedef struct {
+    QaCommand command;
+    uint64_t lifetime;
+    int64_t tick;
+    unsigned state, answer;
+} QaRecord;
+typedef struct {
+    uint32_t position; /* one-based */
+    QaRecord remove, add; /* lifetime zero denotes absence */
+} QaChange;
+typedef struct {
+    uint64_t previous, revision;
+    int64_t time;
+    uint32_t length, count;
+    const QaChange *changes;
+    QaRecord prior, live;
+} QaFrame;
+typedef struct QaSession QaSession;
+
+/* Sessions borrow the immutable program and kernel registry. The world
+ * and frame are read-only and remain valid until the next commit. */
+QwStatus qa_open(const QIr *ir, uint64_t seed, const QiOptions *opt, QaSession **out);
+void qa_close(QaSession *s);
+const QWorld *qa_world(const QaSession *s);
+const QaRecord *qa_history(const QaSession *s, uint32_t *size);
+uint64_t qa_revision(const QaSession *s);
+QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *commands,
+                   size_t count, const QaFrame **out);
+bool qa_verify(const QaSession *s);
 #endif

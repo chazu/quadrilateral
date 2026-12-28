@@ -56,3 +56,46 @@ void test_authority_strategy(void)
     CHECK(ir->relation->next[2][0]==5);
     qi_free(ir);
 }
+
+void test_authority_commit(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/authority.quad");
+    if (!ir) return;
+    QaSession *s=NULL;
+    CHECK(!qa_open(ir,1,NULL,&s));
+    QpProjection possible;
+    CHECK(!qp_project(ir->relation,ir->relation->prior,(QpEvidence){.command={0,1}},15,1,&possible));
+    CHECK(possible.count==2 && possible.after==5);
+    const QaFrame *f=NULL;
+    CHECK(!qa_commit(s,0,&(QaCommand){.action=QA_START},1,&f));
+    CHECK(f && f->revision==1 && f->live.lifetime==1 && f->live.state==2);
+    uint64_t h=qw_hash(qa_world(s));
+    uint32_t size;
+    const QaRecord *rows=qa_history(s,&size);
+    CHECK(size==1 && rows[0].state==2);
+    QaCommand commands[32];
+    for (unsigned i=0; i<32; i++) {
+        commands[i]=(QaCommand){QA_STEP,0,true,0}; /* valid row, losing state */
+        CHECK(qa_commit(s,1,commands,i+1,&f)==QW_ECONTRADICTION);
+        CHECK(qa_history(s,&size)==rows && size==1 && qa_revision(s)==1);
+        CHECK(qw_hash(qa_world(s))==h && !qw_now(qa_world(s)) && qa_verify(s));
+        commands[i].expected=2;
+    }
+    CHECK(qa_commit(s,0,commands,32,&f)==QW_ETIME);
+    CHECK(!qa_commit(s,1,commands,32,&f));
+    CHECK(qa_revision(s)==2 && f->count==32 && f->time==32 && f->live.state==2 && qa_verify(s));
+    QoValue value;
+    CHECK(!qo_read(ir,qa_world(s),0,&value) && value.truth==QO_FALSE);
+    CHECK(!qa_commit(s,2,&(QaCommand){.action=QA_STEP,.input=1},1,&f));
+    CHECK(!qo_read(ir,qa_world(s),0,&value) && value.truth==QO_TRUE && qa_verify(s));
+    qa_close(s);
+    qi_free(ir);
+    ir=t_fixture("tests/data/observe/guess.quad");
+    if (!ir) return;
+    CHECK(qa_open(ir,1,NULL,&s)==QW_EINAPPLICABLE && !s);
+    qi_free(ir);
+    ir=t_fixture("tests/data/observe/joint.quad");
+    if (!ir) return;
+    CHECK(qa_open(ir,1,NULL,&s)==QW_EOWNER && !s);
+    qi_free(ir);
+}

@@ -39,8 +39,8 @@ $(BUILD)/test: $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 # The command-line tool: quad check, quad ir, quad run.
-$(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/plan_cli.h $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
-	$(CC) $(CFLAGS) tools/quad.c tools/plan_cli.c tools/time_cli.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
+$(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c tools/plan_cli.h $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: production-test
 production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench

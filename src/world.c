@@ -3837,7 +3837,7 @@ static bool isolated_kernel(const QkKernel *k, bool temporary)
     return !temporary && k->create && k->save && k->restore;
 }
 
-static bool isolatable(const QWorld *w)
+bool qw_isolated(const QWorld *w)
 {
     if (w->stepper) return false;
     for (size_t i = 0; i < w->nopctx; i++)
@@ -3857,7 +3857,7 @@ static bool isolatable(const QWorld *w)
 QwStatus qw_stage_world(QWorld *w, QWorld *b)
 {
     if (w->depth || b->depth || b->on_boundary || b->nlog || b->ncalls ||
-        !isolatable(w) || !isolatable(b))
+        !qw_isolated(w) || !qw_isolated(b))
         return fail(w, QW_EKERNEL, "the batch requires an isolated, snapshot-capable world");
     if (w->seed != b->seed || w->tick != b->tick || structure_hash(w) != structure_hash(b) ||
         w->nnctx != b->nnctx || w->nopctx != b->nopctx ||
@@ -3930,5 +3930,26 @@ QwStatus qw_batch(QWorld **current, QWorld *b, const QwCall *calls, size_t n, si
     }
     if (!st && n) st = qw_publish_world(current, b);
     if (st || !n) qw_free(b);
+    return st;
+}
+
+/* A private branch may install a joint assignment. The caller discards
+ * the entire branch on failure, including partially staged inputs. */
+QwStatus qw_stage_sets(QWorld *w, const QnCell *cells, const uint64_t *values, size_t count)
+{
+    if (!log_reserve(w,count)) return QW_ENOMEM;
+    size_t logged=w->nlog;
+    for (size_t i=0; i<count; i++) {
+        QnCell c=cells[i];
+        if (c>=w->ncells || w->cells[c].host_only || w->cells[c].derived || !set_cell(w,c) ||
+            !values[i] || (values[i]&~qn_universe(w->net,c))) return QW_ETYPE;
+        QInterval base=qn_base(w->net,c);
+        log_change(w,c,QW_CHANGE_VALUE,base,qn_set_value(values[i],word(base.hi)),0);
+        if (qn_stage_set(w->net,c,values[i])!=QN_OK) return QW_ECONTRADICTION;
+    }
+    if (qn_begin_epoch(w->net)!=QN_OK) return QW_EKERNEL;
+    log_stamp(w,logged);
+    QwStatus st=settle(w);
+    invalidate(w);
     return st;
 }

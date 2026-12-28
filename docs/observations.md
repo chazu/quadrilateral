@@ -261,3 +261,15 @@ World snapshots include rates, scheduled inputs, evidence, prefix summaries and 
 A declaration of `#Authority` must specify `reads:"state"`, `choose:"successor"` and `publish:"batch"`. Use `inputs:"all"` or `inputs:"set"` with a positive command mask called `allowed`. The environment supplies the current command before the evaluator chooses. The production profile requires one lane and a known initial state.
 
 Inspect the [causal choice](../tests/data/observe/authority.quad) and the [future guess](../tests/data/observe/guess.quad) with `quad explain`. The first program can stay within a set of states that always admit a successor. The second can answer any given finite sequence offline. It cannot commit a first choice that survives both possible next commands. The compiler reports the defeating command and removal round. The C API offers `qa_strategy` and `qa_choose` in `quad/authority.h`.
+
+### Publish a chosen history
+
+Use `quad run FILE --commit TRACE --verify` for a declared authority. A `batch` contains one or more `start`, decimal command or `end` entries. A suffix such as `1:3` requires the chosen successor to be state 3. It tests a postcondition. The assertion cannot choose among legal rows. Prefix an attempted batch with `try` to continue after a semantic refusal.
+
+```text
+batch start 1 0
+try batch 0 1 0:3
+batch 0 1 0:2
+```
+
+`qa_open` starts an isolated session with a dormant instance. `qa_commit` requires the current public revision. It installs the predecessor, command and successor in one private epoch, advances the world and exposes the chosen successor as the new current state. The journal records accepted choices. A failed batch leaves the entire public world and journal unchanged. Use `qa_verify` to compare with deterministic replay. The ordinary `--joint` query still returns all legal choices.
