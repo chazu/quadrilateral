@@ -82,6 +82,12 @@ Reference *start_reference(const Model *m)
     return r;
 }
 
+uint64_t reference_state(const Reference *r,unsigned lane)
+{
+    CHECK(lane<r->m->lanes);
+    return r->states[lane];
+}
+
 void stop_reference(Reference *r)
 {
     if (!r) return;

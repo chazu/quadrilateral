@@ -57,7 +57,7 @@ int request(Profile *p)
 
 /* A typed plan selects an arithmetic interpretation. No numerical
  * profile silently reinterprets a finite planner declaration. */
-int specialized(Front *f,const char *verb,const char *trace,const char *policy,bool verify,bool quiet)
+int specialized(Front *f,const char *verb,const char *trace,const char *policy,bool verify,bool quiet,unsigned workers)
 {
     static const struct { const char *tag; bool (*run)(Profile *); } options[]={
         {"#AffinePlan",affine_plan},{"#WordPlan",word_plan},{"#IntervalPlan",interval_plan},{"#Timeline",time_plan}
@@ -77,6 +77,10 @@ int specialized(Front *f,const char *verb,const char *trace,const char *policy,b
         }
     }
     if (!run) return -1;
+    if (workers!=1) {
+        fprintf(stderr,"this profile requires one worker\n");
+        return 1;
+    }
     /* A profile cannot silently absorb someone else's declarations. */
     unsigned phen=type_lookup(f,qf_sym(f,"#Phenomenon"));
     unsigned word=type_lookup(f,qf_sym(f,"#Word32"));

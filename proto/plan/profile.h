@@ -16,7 +16,7 @@ typedef struct {
     char *arg[10];
 } Profile;
 
-int specialized(Front *f,const char *verb,const char *trace,const char *policy,bool verify,bool quiet);
+int specialized(Front *f,const char *verb,const char *trace,const char *policy,bool verify,bool quiet,unsigned workers);
 const char *param(Profile *p,const char *key);
 bool scalar(Profile *p,const char *key,unsigned max,unsigned *out);
 bool natural(const char *s,unsigned max,unsigned *out);

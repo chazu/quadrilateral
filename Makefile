@@ -165,7 +165,7 @@ $(BUILD)/plan_schema.h: proto/plan/schema.quad
 	@sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $< > $@.tmp && mv $@.tmp $@
 
 $(BUILD)/quad-plan: $(PLANNER) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) -DQ_PLAN_ONLY -I$(BUILD) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -pthread -DQ_PLAN_ONLY -I$(BUILD) $(PLANNER) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan
 plan: $(BUILD)/quad-plan
@@ -173,7 +173,7 @@ plan: $(BUILD)/quad-plan
 PLAN_CORE := $(filter-out proto/plan/main.c,$(PLANNER))
 PLAN_TESTS := $(wildcard proto/plan/tests/*.c)
 $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.a
-	$(CC) $(CFLAGS) -DQ_PLAN_ONLY -I$(BUILD) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
+	$(CC) $(CFLAGS) -pthread -DQ_PLAN_ONLY -I$(BUILD) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: plan-test
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
@@ -183,6 +183,7 @@ plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/tests/symbolic.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/fidelity.sh ./$(BUILD)/quad-plan
 	sh proto/plan/tests/authority.sh ./$(BUILD)/quad-plan
+	sh proto/plan/tests/parallel.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
 
 .PHONY: plan-bench

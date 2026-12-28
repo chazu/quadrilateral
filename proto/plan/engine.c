@@ -286,6 +286,7 @@ static void choose(Engine *e,const Request *in)
         if (next->keep&~old->keep) {
             x=detailed(e,i,&e->frame.map_work,&last);
             e->frame.restored++;
+            e->frame.promoted++;
         } else {
             unsigned a=unpack(e->state,i,old->width);
             x=__builtin_ctzll(old->fiber[a]);
@@ -350,6 +351,7 @@ static void recover_all(Engine *e)
 {
     CHECK(!e->state && (e->used==e->length || e->used==e->frame.tick));
     allocate_live(e);
+    e->frame.promoted+=e->n;
     for (unsigned i=0;i<e->n;i++) e->state[i]=replay(e,i,e->length);
     e->frame.policy=CONTINUOUS;
 }
@@ -659,13 +661,17 @@ static bool validate(const Engine *e,const Request *in,Frame *f,char *why,size_t
     return true;
 }
 
-bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
+bool prepare(const Engine *e,const Request *in,Frame *f,char *why,size_t length)
 {
-    Frame f={.revision=e->frame.revision+1,.tick=e->frame.tick,
+    *f=(Frame){.revision=e->frame.revision+1,.tick=e->frame.tick,
              .previous_fields=e->fields,.fields=e->fields,
              .policy=e->frame.policy,.reason="demand"};
-    if (!validate(e,in,&f,why,length)) return false;
-    e->frame=f;
+    return validate(e,in,f,why,length);
+}
+
+void accept_request(Engine *e,const Request *in,Frame *out)
+{
+    e->frame=*out;
     if (e->rep) choose(e,in);
     if (in->step && e->rep) {
         evolve(e,in);
@@ -701,5 +707,13 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
     e->frame.packed=e->packed;
     if (e->derived) publish_relations(e->derived,e,&e->frame,in->step);
     *out=e->frame;
+}
+
+bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
+{
+    Frame f;
+    if (!prepare(e,in,&f,why,length)) return false;
+    accept_request(e,in,&f);
+    *out=f;
     return true;
 }

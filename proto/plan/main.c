@@ -4,13 +4,14 @@
 #include "compose.h"
 #include "fidelity.h"
 #include "authority.h"
+#include "parallel.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
 {
     fprintf(out,"usage: quad-plan explain PROGRAM.quad\n       quad-plan witness PROGRAM.quad\n"
                 "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet|--decisions]\n"
-                "                     [--policy auto|continuous|incremental|deferred|composed]\n"
+                "                     [--policy auto|continuous|incremental|deferred|composed] [--workers N]\n"
                 "       quad-plan commit PROGRAM.quad [TRACE|-] [--verify] [--quiet]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
@@ -174,13 +175,15 @@ static bool compare(const Model *m,const Proof *p,FILE *file)
     return ok;
 }
 
-static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify,bool quiet,bool decisions)
+static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify,bool quiet,bool decisions,unsigned workers)
 {
-    Engine *e=start_engine(m,p,mode);
-    if (!e) { fprintf(stderr,"deferred refused: %s\n",p->blocked); return false; }
+    if (mode==DEFERRED && p->blocked) { fprintf(stderr,"deferred refused: %s\n",p->blocked); return false; }
+    Team *team=workers>1 ? team_new(m,p,mode,workers):NULL;
+    if (workers>1 && !team) { fprintf(stderr,"cannot partition population across %u workers\n",workers); return false; }
+    Engine *e=!team || verify ? start_engine(m,p,team ? CONTINUOUS:mode):NULL;
     Reference *oracle=verify ? start_reference(m):NULL;
-    if (verify && !oracle) { stop_engine(e); return false; }
-    size_t cap=0,peak=retained(e);
+    if (verify && !oracle) { stop_engine(e); team_free(team); return false; }
+    size_t cap=0,peak=team ? team_payload(team):retained(e);
     char *line=NULL;
     int status;
     Action action={0};
@@ -188,24 +191,35 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
     while ((status=read_action(file,m,&line,&cap,&action))>0) {
         Frame frame;
         char why[128];
-        if (!execute(e,&action.request,&frame,why,sizeof why)) {
+        bool accepted=team ? team_execute(team,&action.request,&frame,why,sizeof why):
+                             execute(e,&action.request,&frame,why,sizeof why);
+        if (!accepted) {
             fprintf(stderr,"line %u refused: %s\n",action.line,why);
             free(action.request.patch);
             status=-1;
             break;
         }
-        if (oracle) compare_reference(oracle,&action.request,e,&frame);
-        if (!quiet) print_frame(m,&frame,retained(e),decisions);
-        if (action.request.step) steps[frame.policy]++;
+        if (oracle && team) {
+            Frame serial;
+            CHECK(execute(e,&action.request,&serial,why,sizeof why));
+            compare_reference(oracle,&action.request,e,&serial);
+            compare_team(team,&frame,e,&serial,oracle);
+        } else if (oracle) compare_reference(oracle,&action.request,e,&frame);
+        size_t bytes=team ? team_payload(team):retained(e);
+        if (!quiet) print_frame(m,&frame,bytes,decisions);
+        if (team) {
+            for (unsigned i=CONTINUOUS;i<=DEFERRED;i++) steps[i]+=frame.parts[i];
+        } else if (action.request.step) steps[frame.policy]++;
         transitions+=frame.transitions+frame.map_work;
         validation+=frame.validations+frame.guard_work;
         changes+=frame.count;
         revisions++;
         if (frame.switch_bytes>peak) peak=frame.switch_bytes;
-        if (retained(e)>peak) peak=retained(e);
+        if (bytes>peak) peak=bytes;
         free(action.request.patch);
     }
     bool ok=status==0;
+    if (ok && team) printf("workers=%u ",workers);
     if (ok && steps[COMPOSED]) printf("composed=%" PRIu64 " ",steps[COMPOSED]);
     if (ok) printf("revisions=%" PRIu64 " continuous=%" PRIu64 " incremental=%" PRIu64
                    " deferred=%" PRIu64 " transitions=%" PRIu64 " changed_lanes=%" PRIu64
@@ -213,6 +227,7 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
                    steps[INCREMENTAL],steps[DEFERRED],transitions,changes,validation,peak,oracle ? "yes":"no");
     free(line);
     stop_engine(e);
+    team_free(team);
     stop_reference(oracle);
     return ok;
 }
@@ -228,11 +243,14 @@ int main(int argc,char **argv)
     } else if (!bench && !commit && strcmp(argv[1],"run")) return usage(stderr);
     const char *trace=NULL;
     Policy mode=AUTO;
+    unsigned workers=1;
     for (int i=3;i<argc;i++) {
         if (!bench && !strcmp(argv[i],"--verify")) verify=true;
         else if (!bench && !decisions && !strcmp(argv[i],"--quiet")) quiet=true;
         else if (!bench && !commit && !quiet && !strcmp(argv[i],"--decisions")) decisions=true;
-        else if (!bench && !commit && !strcmp(argv[i],"--policy") && i+1<argc) {
+        else if (!bench && !commit && !strcmp(argv[i],"--workers") && i+1<argc) {
+            if (!natural(argv[++i],MAX_WORKERS,&workers) || !workers) return usage(stderr);
+        } else if (!bench && !commit && !strcmp(argv[i],"--policy") && i+1<argc) {
             i++;
             mode=0;
             while (mode<POLICIES && strcmp(argv[i],policy_name[mode])) mode++;
@@ -244,7 +262,7 @@ int main(int argc,char **argv)
     Proof p;
     Front *front=open_program(argv[2]);
     if (!front) return 1;
-    int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet);
+    int special=specialized(front,argv[1],trace,policy_name[mode],verify,quiet,workers);
     if (special>=0) { qf_free(front); return special; }
     if (!compile_boolean(&m,front)) return 1;
     if (m.subject || commit) {
@@ -275,7 +293,7 @@ int main(int argc,char **argv)
         FILE *file=opened ? fopen(trace,"rb"):stdin;
         if (!file) { perror(trace); ok=false; }
         else {
-            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet,decisions);
+            ok=bench ? compare(&m,&p,file):run(&m,&p,file,mode,verify,quiet,decisions,workers);
             if (opened) fclose(file);
         }
     }

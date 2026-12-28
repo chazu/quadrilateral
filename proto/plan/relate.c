@@ -212,17 +212,25 @@ static uint64_t find(const Row *rows,unsigned n,unsigned lane)
     return i<n && rows[i].lane==lane ? rows[i].tuples:0;
 }
 
-void publish_relations(RelationState *s,const Engine *e,Frame *f,bool advance)
+static void contribute(RelationState *s,const Engine *e,const Frame *f)
 {
     unsigned n;
     const Row *rows=current_view(e,&n);
-    Weights before=s->base;
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
         uint64_t now=find(rows,n,d->lane);
         tell(s->r,&s->base,f->previous_fields,(now&~d->add)|d->remove,-1);
         tell(s->r,&s->base,f->fields,now,1);
     }
+}
+
+/* Count every contribution before evaluating a join. Two witnesses
+ * in different partitions can jointly support one result. */
+void publish_partitions(RelationState *s,const Engine *const *parts,const Frame *frames,unsigned n,
+                        Frame *f,bool advance)
+{
+    Weights before=s->base;
+    for (unsigned i=0;i<n;i++) contribute(s,parts[i],&frames[i]);
     Weights prior[RULE_LIMIT];
     memcpy(prior,s->result,sizeof prior);
     f->relations=s->changes;
@@ -255,6 +263,11 @@ void publish_relations(RelationState *s,const Engine *e,Frame *f,bool advance)
             if (change) s->changes[f->nrelations++]=(RuleChange){c->name,i,change};
         }
     }
+}
+
+void publish_relations(RelationState *s,const Engine *e,Frame *f,bool advance)
+{
+    publish_partitions(s,&e,f,1,f,advance);
 }
 
 void check_relations(RelationState *s,const Engine *e,const Frame *f,bool advance)

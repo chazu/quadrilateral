@@ -21,7 +21,7 @@ typedef struct {
     unsigned parts[POLICIES];
     const char *reason;
     const char *representation, *previous_model;
-    uint64_t map_work;
+    uint64_t map_work, promoted;
     size_t switch_bytes;
     unsigned count, previous_fields, fields, demand, history, packed;
     const Delta *changes;
@@ -34,6 +34,10 @@ void stop_engine(Engine *e);
  * revision changes. The next accepted request replaces the frame. */
 bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length);
 void check_representation(const Engine *e,unsigned lane,uint64_t actual);
+/* Use these two phases only with an unchanged request and engine.
+ * The parallel coordinator validates every partition before any advance. */
+bool prepare(const Engine *e,const Request *in,Frame *f,char *why,size_t length);
+void accept_request(Engine *e,const Request *in,Frame *f);
 size_t retained(const Engine *e);
 size_t allocated(const Engine *e);
 const Row *current_view(const Engine *e,unsigned *count);

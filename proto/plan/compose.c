@@ -293,6 +293,7 @@ static void mark(Part *g,unsigned lane)
 
 static void restore(Network *net,Part *g,Frame *f)
 {
+    f->promoted+=net->model->lanes;
     g->value=malloc(net->model->lanes);
     g->dirty=calloc(net->words,sizeof *g->dirty);
     CHECK(g->value && g->dirty);

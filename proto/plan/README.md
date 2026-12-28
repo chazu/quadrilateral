@@ -166,3 +166,5 @@ The revised selector retains live state until consecutive estimated savings can 
 [Automatic fidelity](FIDELITY.md) selects packed register projections and verifies restoration of the detailed state.
 
 [Authoritative execution](AUTHORITY.md) uses `commit` to choose a causal successor, isolate a batch and publish signed corrections.
+
+[Parallel evaluation](PARALLEL.md) partitions independent lanes with `--workers N`. Global rules run after the barrier.

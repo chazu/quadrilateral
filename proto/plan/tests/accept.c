@@ -4,6 +4,7 @@ void generated_sources(void);
 void time_checks(void);
 void fidelity_checks(void);
 void authority_checks(void);
+void parallel_checks(void);
 void component_checks(void);
 void field_checks(const Model *m,const Proof *p);
 
@@ -171,6 +172,7 @@ int main(void)
     time_checks();
     fidelity_checks();
     authority_checks();
+    parallel_checks();
     generated_sources();
     component_checks();
     proof_checks();
