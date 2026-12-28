@@ -81,7 +81,7 @@ static void refusal(void)
     Proof p;
     CHECK(compile_model(&m,"proto/plan/examples/rotation.quad") && analyze(&m,&p));
     CHECK(p.conditional && p.recovery==2);
-    for (Policy mode=AUTO;mode<=INCREMENTAL;mode++) {
+    for (Policy mode=AUTO;mode<POLICIES;mode++) {
         Engine *e=start_engine(&m,&p,mode);
         Reference *ref=start_reference(&m);
         CHECK(e && ref);
@@ -146,7 +146,7 @@ int main(void)
     proof_checks();
     refusal();
     pressure();
-    const char *files[]={"shift","ports","constant","identified","rotation","correlation","persistent"};
+    const char *files[]={"shift","ports","constant","checked","identified","rotation","correlation","persistent"};
     unsigned revisions=0;
     for (unsigned j=0;j<sizeof files/sizeof *files;j++) {
         char name[96];

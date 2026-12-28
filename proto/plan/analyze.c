@@ -157,8 +157,7 @@ bool analyze(const Model *m,Proof *p)
         uint64_t s=m->post[x][u];
         p->branching|=(s&(s-1))!=0;
     }
-    if (p->conditional) p->blocked="prefix needed to validate readings";
-    else if (p->recovery==UNBOUNDED) p->blocked="persistent observer differences";
+    if (p->recovery==UNBOUNDED) p->blocked="persistent observer differences";
     else if (p->recovery>m->capacity) p->blocked="insufficient history capacity";
     return true;
 }
@@ -228,4 +227,5 @@ void explain(const Model *m,const Proof *p,FILE *out)
     fprintf(out,"\nreachable_sets=%u predictive_classes=%u",p->count,p->classes);
     bound(out,"replay",p->recovery);
     fprintf(out," deferred=%s\n",p->blocked ? p->blocked:"eligible");
+    fprintf(out,"validation=%s\n",p->conditional ? "check before eviction":"independent of prefix");
 }

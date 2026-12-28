@@ -1,0 +1,12 @@
+// The reading reveals the state, but some suffixes cannot begin at
+// the original seed. A later reset would reject a legal continuation.
+#Bit: #Phenomenon & {
+    current: bool, input: bool, next: bool
+    flip: .next == ((.current && !.input) || (!.current && .input))
+}
+value: #Bit
+population: #Population & {lanes: 128, history: 1}
+reg: #Register & {before: "value.current", after: "value.next", initial: false}
+toggle: #Command & {path: "value.input"}
+report: #Reading & {path: "value.current"}
+actual: #Observe & {path: "value.current"}

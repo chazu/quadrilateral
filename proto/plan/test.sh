@@ -30,7 +30,8 @@ expect 'reachable_sets=3 predictive_classes=3 replay=1 deferred=eligible'
 "$exe" explain "$examples/identified.quad" >"$scratch/out"
 expect 'unique from any start: state_commands=never answer_commands=never state_evidence=2 answer_evidence=2'
 "$exe" explain "$examples/rotation.quad" >"$scratch/out"
-expect 'reachable_sets=7 predictive_classes=7 replay=2 deferred=prefix needed to validate readings'
+expect 'reachable_sets=7 predictive_classes=7 replay=2 deferred=eligible'
+expect 'validation=check before eviction'
 "$exe" explain "$examples/persistent.quad" >"$scratch/out"
 expect 'reachable_sets=2 predictive_classes=2 replay=never deferred=persistent observer differences'
 
@@ -59,7 +60,7 @@ run() {
     # Preserve empty revisions and tuple ordering, ignoring method counters.
     sed -e 's/ policy=.*//' -e '/^revisions=/d' "$scratch/out" >"$scratch/result"
 }
-for pair in "shift switch" "correlation correlation" "identified identified"; do
+for pair in "shift switch" "correlation correlation" "identified identified" "rotation rotation" "checked checked"; do
     set -- $pair
     run "$1" "$2" continuous
     cp "$scratch/result" "$scratch/full"
@@ -76,10 +77,12 @@ expect '+ lane=0 left=1 right=0'
 expect '- lane=0 left=1 right=1'
 refuse 'insufficient history' run "$scratch/short.quad" --policy deferred
 refuse 'persistent observer' run "$examples/persistent.quad" --policy deferred
-refuse 'validate readings' run "$examples/rotation.quad" --policy deferred
+run checked checked deferred
+grep -q 'checks=2 guard_work=3' "$scratch/out"
 
 printf 'watch 0\nstep 0:1\nstep 0:0\nstep 0:0\n' >"$scratch/input"
 refuse 'reading contradicts history for lane 0' run "$examples/rotation.quad" "$scratch/input" --verify
+refuse 'reading contradicts history for lane 0' run "$examples/rotation.quad" "$scratch/input" --verify --policy deferred
 grep -q '^@3 tick=2' "$scratch/out"
 if grep -q '^@4 ' "$scratch/out"; then exit 1; fi
 for bad in 'step 0' 'step 0:2' 'step 2:1' 'step 0:1 4=1:1 4=0:0' 'watch 256' 'watch all none' 'watch 1 0' 'step 0:0 1=missing'; do

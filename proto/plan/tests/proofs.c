@@ -1,4 +1,4 @@
-#include "plan.h"
+#include "engine.h"
 
 /* This oracle uses concrete subsets, including empty, rather than the
  * compiler's reachable numbering or its minimized transition graph. */
@@ -122,13 +122,46 @@ static void check(const Model *m,const Proof *p)
     CHECK(expected==p->recovery);
 }
 
+/* In each finite case drive a fresh deferred reader past wraparound.
+ * Try a conflicting reading first whenever one exists. */
+static unsigned exercise(const Model *m,const Proof *p,unsigned seed)
+{
+    Observer o=observer(m,true);
+    Engine *e=start_engine(m,p,DEFERRED);
+    CHECK(e);
+    unsigned now=m->initial,refused=0;
+    Frame frame;
+    char why[128];
+    CHECK(execute(e,&(Request){.all=true},&frame,why,sizeof why));
+    for (unsigned t=0;t<2*p->recovery+4;t++) {
+        seed=seed*1664525u+1013904223u;
+        unsigned a=seed>>30;
+        for (unsigned j=0;j<o.letters;j++) if (!o.step[now][j]) {
+            CHECK(!execute(e,&(Request){.step=true,.base=j},&frame,why,sizeof why));
+            refused++;
+            break;
+        }
+        while (!o.step[now][a]) a=(a+1)%o.letters;
+        unsigned next=o.step[now][a];
+        CHECK(execute(e,&(Request){.step=true,.base=a},&frame,why,sizeof why));
+        CHECK(frame.revision==t+2 && frame.tick==t+1);
+        unsigned n;
+        const Row *rows=current_view(e,&n);
+        CHECK(n==m->lanes && frame.count==(o.answer[now]==o.answer[next] ? 0:n));
+        for (unsigned i=0;i<n;i++) CHECK(rows[i].tuples==o.answer[next]);
+        now=next;
+    }
+    stop_engine(e);
+    return refused;
+}
+
 void proof_checks(void)
 {
-    unsigned tested=0,sync=0,guarded=0;
+    unsigned tested=0,sync=0,guarded=0,refused=0;
     for (unsigned bits=1;bits<=2;bits++) {
         unsigned limit=bits==1 ? 81:65536;
         for (unsigned code=0;code<limit;code++) {
-            Model m={.lanes=5,.bits=bits,.controls=1,.outputs=1,.readings=1,.capacity=16};
+            Model m={.lanes=5,.bits=bits,.controls=1,.outputs=1,.readings=1,.capacity=MAX_HISTORY};
             unsigned n=1u<<bits, v=code;
             m.initial=(code&1) ? 1:bit(n)-1;
             for (unsigned x=0;x<n;x++) {
@@ -143,12 +176,14 @@ void proof_checks(void)
             Proof p;
             CHECK(analyze(&m,&p));
             check(&m,&p);
+            if (!p.blocked) refused+=exercise(&m,&p,code);
             tested++;
             sync+=p.recovery!=UNBOUNDED;
             guarded+=p.recovery!=UNBOUNDED && p.conditional;
         }
     }
-    CHECK(tested==65617 && guarded && guarded<sync);
+    CHECK(tested==65617 && guarded && guarded<sync && refused);
+    printf("Planner evidence: %u invalid packets refused before a valid retry\n",refused);
     printf("Planner proofs: %u relations, %u finite observer bounds, %u require prefix validation\n",
            tested,sync,guarded);
 }

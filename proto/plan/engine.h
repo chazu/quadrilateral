@@ -13,7 +13,7 @@ typedef struct { bool step, all; unsigned base, count; Patch *patch; } Request;
 typedef struct { unsigned lane; uint64_t tuples; } Row;
 typedef struct { unsigned lane; uint64_t remove, add; } Delta;
 typedef struct {
-    uint64_t tick, revision, transitions, restored;
+    uint64_t tick, revision, transitions, restored, validations, guard_work;
     Policy policy;
     const char *reason;
     unsigned count;

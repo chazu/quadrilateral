@@ -88,8 +88,10 @@ static void tuples(const Model *m,unsigned lane,char sign,uint64_t mask)
 static void print_frame(const Model *m,const Frame *f,size_t bytes)
 {
     printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s reason=%s transitions=%" PRIu64
-           " reconstructed=%" PRIu64 " bytes=%zu changed=%u\n",f->revision,f->tick,
-           policy_name[f->policy],f->reason,f->transitions,f->restored,bytes,f->count);
+           " reconstructed=%" PRIu64 " checks=%" PRIu64 " guard_work=%" PRIu64
+           " bytes=%zu changed=%u\n",f->revision,f->tick,
+           policy_name[f->policy],f->reason,f->transitions,f->restored,
+           f->validations,f->guard_work,bytes,f->count);
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
         tuples(m,d->lane,'-',d->remove);
@@ -108,7 +110,7 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
     ssize_t n;
     unsigned lineno=0;
     bool ok=true;
-    uint64_t steps[POLICIES]={0}, changes=0, transitions=0, revisions=0;
+    uint64_t steps[POLICIES]={0}, changes=0, transitions=0, revisions=0, validation=0;
     while ((n=getline(&line,&cap,file))>=0) {
         lineno++;
         if (memchr(line,0,(size_t)n)) { fprintf(stderr,"line %u: unexpected NUL\n",lineno); ok=false; break; }
@@ -125,6 +127,7 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
             if (!quiet) print_frame(m,&frame,retained(e));
             if (in.step) steps[frame.policy]++;
             transitions+=frame.transitions;
+            validation+=frame.validations+frame.guard_work;
             changes+=frame.count;
             revisions++;
             if (retained(e)>peak) peak=retained(e);
@@ -135,8 +138,8 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
     if (ferror(file)) { perror("trace"); ok=false; }
     if (ok) printf("revisions=%" PRIu64 " continuous=%" PRIu64 " incremental=%" PRIu64
                    " deferred=%" PRIu64 " transitions=%" PRIu64 " changed_lanes=%" PRIu64
-                   " peak_bytes=%zu verified=%s\n",revisions,steps[CONTINUOUS],steps[INCREMENTAL],
-                   steps[DEFERRED],transitions,changes,peak,oracle ? "yes":"no");
+                   " validation_work=%" PRIu64 " peak_bytes=%zu verified=%s\n",revisions,steps[CONTINUOUS],
+                   steps[INCREMENTAL],steps[DEFERRED],transitions,changes,validation,peak,oracle ? "yes":"no");
     free(line);
     stop_engine(e);
     stop_reference(oracle);

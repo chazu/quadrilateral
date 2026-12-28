@@ -43,7 +43,15 @@ The [analysis](analyze.c) computes three different results.
 
 For replay, build a graph of distinct predictive class pairs. Follow the same valid input from both classes. Keep the edge only when the successors still differ. A surviving path of length h witnesses a suffix insufficient for restart. A cycle defeats every finite length. Otherwise the number of rounds removing sources is the minimum sufficient length. A single class needs no history.
 
-A finite replay bound concerns exact sets, even when no actual hidden state is identifiable. Conversely, a reading can distinguish states but still require validation against an earlier prefix. The current plan refuses deferred execution if an input can be valid in one reachable class and invalid in another. On the remaining plans each accepted symbol works from every reachable class. Replay from the initial class therefore works on any complete retained suffix of sufficient length. Before that length the log must begin at the actual start.
+A finite replay bound concerns exact sets, even when no actual hidden state is identifiable. Conversely, a reading can distinguish states but still require validation against an earlier prefix. The planner detects this condition by comparing input validity across all reachable classes.
+
+### Validity across eviction
+
+Validate the next frame before evicting the oldest one. Check against the live class when available. Otherwise reconstruct the previous class first. Before the log fills, replay starts at the declared prior. Once older entries expire, try reachable classes until one accepts the suffix. Such a class exists because the accepted prefix was valid. All successful starts give the same class by the suffix proof. A new reading must be valid there. This induction permits online validation without checking all expired entries again.
+
+Lanes with no exceptions in the entire retained suffix and the new frame share one validation. Check each exceptional lane separately. A plan whose letters are valid independently of prior class needs only a static alphabet check. These decisions use the same minimized relation as execution. Frame counters `checks` and `guard_work` cover conditional input checks and their replay lookups. They do not count structural parsing.
+
+The [checked example](examples/checked.trace) shows why the declared initial state alone is unsafe for replay. After an earlier flip, a retained command zero and reading one can be correct even though the initial state was zero. The reader can validate a running stream. A suffix alone cannot certify an untrusted prefix supplied after a restart.
 
 ## Run a subscription
 
@@ -83,6 +91,6 @@ The automatic policy budgets at most the payload of one incremental vector for i
 
 The [proof oracle](tests/proofs.c) checks all 65,536 deterministic two-bit updates with one command bit and 81 total branching one-bit relations. It varies the prior with the relation and observes the high bit while requesting the low bit. It follows families of possible sets for uniqueness. For suffix recovery it marks distinguishable prefixes by future responses and pulls disagreements backward. These checks are independent of the planner's pair elimination and partition numbering.
 
-Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. It motivates testing a stronger validation rule.
+Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. With sufficient capacity, every finite case now runs through two complete windows plus four steps. The test tries a contradictory packet before each valid step when possible. It observed 277,104 refusals with a successful retry and no extra revision.
 
-The [execution test](tests/accept.c) checks 39,936 revisions in the initial seven programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.
+The [execution test](tests/accept.c) checks 47,616 revisions in eight programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.

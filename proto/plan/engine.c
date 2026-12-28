@@ -119,20 +119,35 @@ static unsigned lookup(const Entry *slot,unsigned lane)
     return slot->base;
 }
 
+/* A short log still begins at the real prior. Otherwise at least one
+ * reachable class accepts the retained suffix. All successful starts
+ * end in the same class. A failed candidate is not a failed history. */
+static uint8_t recover(const Engine *e,unsigned lane,uint64_t *work)
+{
+    const Proof *p=e->proof;
+    CHECK(!p->blocked && e->length==p->recovery);
+    CHECK(e->used==e->length || e->used==e->frame.tick);
+    unsigned candidates=p->conditional && e->frame.tick>e->used ? p->count:1;
+    for (unsigned start=1;start<=candidates;start++) {
+        if (p->rep[start]!=start) continue;
+        uint8_t state=start;
+        unsigned i=e->used==e->length ? e->head:0;
+        for (unsigned j=0;j<e->used && state;j++) {
+            unsigned a=lookup(&e->log[i],lane);
+            state=p->next[state][a];
+            (*work)++;
+            if (++i==e->length) i=0;
+        }
+        if (state) return state;
+    }
+    CHECK(0);
+    return 0;
+}
+
 static uint8_t replay(Engine *e,unsigned lane)
 {
-    CHECK(!e->proof->blocked && e->length==e->proof->recovery);
-    uint8_t state=1;
-    unsigned i=e->used==e->length ? e->head:0;
-    for (unsigned j=0;j<e->used;j++) {
-        unsigned a=lookup(&e->log[i],lane);
-        state=e->proof->next[state][a];
-        if (++i==e->length) i=0;
-    }
-    CHECK(state);
-    e->frame.transitions+=e->used;
     e->frame.restored++;
-    return state;
+    return recover(e,lane,&e->frame.transitions);
 }
 
 static void recover_all(Engine *e)
@@ -221,6 +236,10 @@ static Policy select_step(Engine *e,const Request *in,bool store,const char **re
         if (e->used<e->length) lookups++;
         if (e->length) for (unsigned k=in->count;k;k>>=1) lookups++;
         uint64_t sparse=(lookups+1)*e->demand;
+        if (p->conditional) {
+            uint64_t groups=1+e->patches+in->count;
+            sparse+=groups*(1+lookups)*p->classes;
+        }
         if (sparse<e->n && sparse<incremental) {
             *reason="sparse-demand";
             return DEFERRED;
@@ -327,7 +346,42 @@ static void step(Engine *e,const Request *in)
     for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
 }
 
-static bool validate(const Engine *e,const Request *in,char *why,size_t length)
+/* In the absence of a live vector, two lanes untouched by every
+ * retained exception and the new input have one common history.
+ * Validate one representative of that group and every exception. */
+static bool validate_readings(const Engine *e,const Request *in,Frame *f,char *why,size_t length)
+{
+    unsigned cursor[MAX_HISTORY]={0}, j=0;
+    bool default_checked=false;
+    for (unsigned i=0;i<e->n;) {
+        if (!e->state) {
+            unsigned first=j<in->count ? in->patch[j].lane:e->n;
+            for (unsigned k=0;k<e->used;k++) {
+                const Entry *old=&e->log[k];
+                while (cursor[k]<old->count && old->patch[cursor[k]].lane<i) cursor[k]++;
+                if (cursor[k]<old->count && old->patch[cursor[k]].lane<first)
+                    first=old->patch[cursor[k]].lane;
+            }
+            if (i<first && default_checked) {
+                i=first;
+                continue;
+            }
+            if (i<first) default_checked=true;
+        }
+        unsigned a=in->base;
+        if (j<in->count && in->patch[j].lane==i) a=in->patch[j++].symbol;
+        unsigned old=e->state ? e->state[i]:recover(e,i,&f->guard_work);
+        f->validations++;
+        if (!e->proof->next[old][a]) {
+            snprintf(why,length,"reading contradicts history for lane %u",i);
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+static bool validate(const Engine *e,const Request *in,Frame *f,char *why,size_t length)
 {
     const Proof *p=e->proof;
     if (in->base>=p->letters || (in->all && (in->step || in->count)) ||
@@ -353,26 +407,16 @@ static bool validate(const Engine *e,const Request *in,char *why,size_t length)
             snprintf(why,length,"impossible reading for lane %u",in->patch[j].lane);
             return false;
         }
-    } else {
-        CHECK(e->state);
-        unsigned j=0;
-        for (unsigned i=0;i<e->n;i++) {
-            unsigned a=in->base;
-            if (j<in->count && in->patch[j].lane==i) a=in->patch[j++].symbol;
-            if (!p->next[e->state[i]][a]) {
-                snprintf(why,length,"reading contradicts history for lane %u",i);
-                return false;
-            }
-        }
-    }
+    } else return validate_readings(e,in,f,why,length);
     return true;
 }
 
 bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
 {
-    if (!validate(e,in,why,length)) return false;
-    e->frame=(Frame){.revision=e->frame.revision+1,.tick=e->frame.tick,
-                     .policy=e->frame.policy,.reason="demand"};
+    Frame f={.revision=e->frame.revision+1,.tick=e->frame.tick,
+             .policy=e->frame.policy,.reason="demand"};
+    if (!validate(e,in,&f,why,length)) return false;
+    e->frame=f;
     if (in->step) {
         /* Coalesce equivalent inputs before pricing or retaining them. */
         const uint8_t *symbol=e->proof->symbol;
