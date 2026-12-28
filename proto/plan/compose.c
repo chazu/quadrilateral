@@ -42,7 +42,7 @@ static unsigned changed_inputs(const Network *net,unsigned result,bool commands)
 static void components(Network *net)
 {
     const Model *m=net->model;
-    unsigned deps[REGISTERS], live=0;
+    unsigned deps[REGISTERS]={0}, live=0;
     for (unsigned i=0;i<m->bits;i++) {
         deps[i]=changed_inputs(net,1u<<i,false);
         for (unsigned x=0;x<(1u<<m->bits);x++) {
@@ -152,6 +152,7 @@ static const char *joint(const Model *m,const Proof *p)
 Network *network_new(const Model *m,const Proof *p)
 {
     if (joint(m,p)) return NULL;
+    CHECK(m->bits && m->bits<=REGISTERS && m->controls<=CONTROLS);
     Network *net=calloc(1,sizeof *net);
     CHECK(net);
     net->model=m;

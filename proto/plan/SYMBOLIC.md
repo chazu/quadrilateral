@@ -1,6 +1,6 @@
 # 3. Symbolic and quantitative plans
 
-Run `make plan`. The same front end now recognizes three arithmetic profiles. Each declares what the host means by a step. A file selects one profile. These are specialized evaluators with different observation contracts. They cannot exchange arbitrary units or silently mix clocks.
+Run `make plan`. The same front end now recognizes three arithmetic profiles. Each declares what the host means by a step. A file selects one profile. Each evaluator has its own observation contract. They cannot exchange arbitrary units or silently mix clocks.
 
 ```sh
 p=proto/plan/examples/symbolic
@@ -25,6 +25,8 @@ The 32-bit program has over four billion possible initial states. It needs 16 st
 [The planner](word.c) uses the inferred support for dirty sites, the total recurrence when proved and the replay depth for a shrinking spatial region. Unchanged drive permits skipping sites with unchanged operands. Whole demand or an unavailable proof keeps or restores the vector. The planner distinguishes sufficient bounds, persistent single-tap laws, unknown coupled laws and insufficient capacity. A bound permits replay only when it fits. The cache here accepts up to 64 steps. [The 63-step case](../observations/PRECISION.md) exercises the distinction.
 
 At 4,096 sites the example certifies 11 commands and a closed total. The trace took 484 point updates under automatic evaluation versus 69,632 continuous updates. The largest numeric payloads were 2,144 and 40,960 bytes respectively. Payload includes the history allocation, live arrays and cone scratch, excluding metadata and the verifier. The full reference evaluates the original inherited equation separately at every site. These are work counts, not speed measurements.
+
+The [short-ring test](tests/symbolic.sh) checks offsets of minus two and plus two at 3, 4, 5 and 19 sites. At four sites the two taps read the same physical value. The test starts at the largest unsigned word. It changes demand during 96 steps and exercises a closed sum, a scanned sum and a single tap. All 9,216 revisions across four methods agreed with evaluation of the source equality. A closed total now needs no traversal of the vector outside verification.
 
 ## Quantity intervals
 

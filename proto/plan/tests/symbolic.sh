@@ -76,3 +76,29 @@ grep -q 'stale or unsafe' "$d/err"
 printf 'predict 20\nadvance 18446744073709551617 1\n' >"$d/overflow"
 refuse run proto/plan/examples/clock.quad "$d/overflow"
 echo 'Time: conditional windows, retraction, interruption and revision checks passed'
+
+# The dependency cone crosses the same physical site more than once
+# on a short ring. Verify both closed and scanned totals after rollover.
+awk 'BEGIN {
+    for(t=0;t<96;t++) {
+        if (t%17==0) print "watch all"
+        else if (t%11==0) print "watch none"
+        else if (t%5==0) print "watch total"
+        else print "watch " (t%3)
+        if (t%32<16) print "step 4294967295 4294967295"
+        else print "step " t " " (t*79)
+    }
+}' >"$d/rollover"
+for sites in 3 4 5 19; do
+    for body in '2*.x.value*(1+.l.value-.r.value)+.drive' '4*.l.value*.r.value+.drive' '8*.r.value+.drive+5'; do
+        sed -e 's/offset:-1/offset:-2/' -e 's/offset:1/offset:2/' \
+            -e "s/\.next == .*/.next == $body/" -e "s/sites:4096/sites:$sites/" \
+            -e 's/seed:31/seed:4294967295/' -e 's/history:11/history:64/' "$p/ring.quad" >"$d/small"
+        for mode in continuous incremental deferred auto; do
+            "$exe" run "$d/small" "$d/rollover" --verify --policy "$mode" >"$d/log"
+            sed -e 's/ policy=[^ ]*//' -e '/^revisions=/d' "$d/log" >"$d/$mode"
+            cmp "$d/continuous" "$d/$mode"
+        done
+    done
+done
+echo 'Polynomial: 9216 wraparound revisions matched the source equations across four methods'

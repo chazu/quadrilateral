@@ -106,8 +106,9 @@ static bool execute_word(Profile *p,Ring *r)
     if (!auto_mode && !delay) r->h=0;
     p->snapshots=true;
     if (r->h) { r->log=calloc(r->h,sizeof *r->log); CHECK(r->log); }
+    const bool verify=p->verify;
     Oracle o={0};
-    if (p->verify) {
+    if (verify) {
         o.x=calloc(r->n,sizeof *o.x); o.y=calloc(r->n,sizeof *o.y);
         CHECK(o.x && o.y);
         for (unsigned i=0;i<r->n;i++) o.x[i]=start(r,i);
@@ -141,7 +142,7 @@ static bool execute_word(Profile *p,Ring *r)
         if (defer) discard(r);
         else restore(p,r);
         if (step) {
-            if (p->verify) law_reference(p->front,&r->law,&o,r->n,u);
+            if (verify) law_reference(p->front,&r->law,&o,r->n,u);
             if (r->h) r->log[p->tick%r->h]=u;
             if (r->x) evolve_ring(p,r,u,incremental);
             if (r->law.closed)
@@ -150,25 +151,33 @@ static bool execute_word(Profile *p,Ring *r)
             p->tick++;
         }
         if (wide) restore(p,r);
-        if (p->verify && r->x) CHECK(!memcmp(r->x,o.x,r->n*sizeof *o.x));
+        if (verify) {
+            CHECK(o.x && o.y);
+            if (r->x) CHECK(!memcmp(r->x,o.x,r->n*sizeof *o.x));
+        }
         p->revision++;
         if (!p->quiet) printf("@%" PRIu64 " tick=%" PRIu64 " policy=%s",p->revision,p->tick,
                               defer ? "deferred":incremental ? "incremental":"continuous");
         p->changes+=r->kind!=NONE;
         if (r->kind==POINT) {
             uint32_t v=point(p,r);
-            if (p->verify) CHECK(v==o.x[r->site]);
+            if (verify) CHECK(v==o.x[r->site]);
             if (!p->quiet) printf(" site=%u value=%u",r->site,v);
         } else if (r->kind==TOTAL) {
             uint32_t sum=r->law.closed ? r->sum:0,ref=0;
-            for (unsigned i=0;i<r->n;i++) {
-                if (!r->law.closed) sum+=r->x[i];
-                if (p->verify) ref+=o.x[i];
+            if (!r->law.closed) {
+                CHECK(r->x);
+                for (unsigned i=0;i<r->n;i++) sum+=r->x[i];
             }
-            if (p->verify) CHECK(sum==ref);
+            if (verify) {
+                for (unsigned i=0;i<r->n;i++) ref+=o.x[i];
+                CHECK(sum==ref);
+            }
             if (!p->quiet) printf(" total=%u",sum);
-        } else if (r->kind==ALL && !p->quiet)
+        } else if (r->kind==ALL && !p->quiet) {
+            CHECK(r->x);
             for (unsigned i=0;i<r->n;i++) printf(" %u",r->x[i]);
+        }
         if (!p->quiet) putchar('\n');
         if (delay && r->x) discard(r);
     }
