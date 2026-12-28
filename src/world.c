@@ -3363,6 +3363,11 @@ static uint64_t get(In *in)
     return v;
 }
 
+static void time_put(void *ctx, uint64_t value) { put(ctx,value); }
+static uint64_t time_get(void *ctx) { return get(ctx); }
+static void time_hash(void *ctx, uint64_t value) { uint64_t *h=ctx; *h=fnv(*h,value); }
+
+#define SNAP_SCHEDULE 0x3430504e53575151ULL
 #define SNAP_LIFETIME 0x3330504e53575151ULL
 #define SNAP_MAGIC 0x3230504e53575151ULL       /* "QQWSNP02" */
 
@@ -3436,11 +3441,11 @@ static uint64_t structure_hash(const QWorld *w)
 
 QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
 {
-    if (w->schedule) return fail(w,QW_ESNAPSHOT,"this snapshot cannot omit interval history");
     Out o = { 0 };
     bool lives = false;
     for (size_t i = 0; i < w->nphens; i++) lives |= w->phens[i].instance;
-    put(&o, lives ? SNAP_LIFETIME : SNAP_MAGIC);
+    lives |= w->schedule != NULL;
+    put(&o, w->schedule ? SNAP_SCHEDULE : lives ? SNAP_LIFETIME : SNAP_MAGIC);
     put(&o, structure_hash(w));
     const uint64_t head[] = { (uint64_t) w->now, qn_epoch(w->net), w->boundaries, w->advances, w->switches, w->starts,
                               w->ends, w->life_step, w->life_round };
@@ -3536,6 +3541,7 @@ QwStatus qw_snapshot(QWorld *w, void **bytes, size_t *len)
         for (size_t k = 0; k < w->ngflows; k++) put(&o, w->gwas[k]);
         put(&o, w->gfresh);
     }
+    if (w->schedule) qt_save(w->schedule,time_put,&o,true);
     if (o.oom) {
         free(o.p);
         return fail(w, QW_ENOMEM, "out of memory");
@@ -3573,7 +3579,8 @@ static QwStatus rebind_all(QWorld *w)
 static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len, bool lives)
 {
     In in = { bytes, len, 16, false };
-    for (int i = 0; i < 9; i++) get(&in);
+    int64_t time = (int64_t)get(&in);
+    for (int i = 1; i < 9; i++) get(&in);
     for (size_t c = 0; c < w->ncells; c++) {
         QInterval b = { (int64_t) get(&in), (int64_t) get(&in) };
         if (!in.bad && !w->cells[c].derived && !set_cell(w, (QnCell) c) && !qi_valid(b)) return false;
@@ -3621,6 +3628,11 @@ static bool snapshot_whole(const QWorld *w, const void *bytes, size_t len, bool 
         in.at += (size_t) need;
         for (size_t k = 0; k <= w->ngflows; k++) (void) get(&in);
     }
+    if (w->schedule) {
+        QtSchedule *decoded = qt_restore(w->schedule,time_get,&in,time);
+        if (!decoded) return false;
+        qt_free(decoded);
+    }
     return !in.bad && in.at == in.n;
 }
 
@@ -3629,7 +3641,8 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
     In in = { bytes, len, 0, false };
     if (w->lineage == UINT64_MAX) return QW_ETIME;
     uint64_t magic = get(&in);
-    bool lives = magic == SNAP_LIFETIME;
+    if ((magic == SNAP_SCHEDULE) != !!w->schedule) return QW_ESNAPSHOT;
+    bool lives = magic == SNAP_LIFETIME || magic == SNAP_SCHEDULE;
     if ((!lives && magic != SNAP_MAGIC) || in.bad) return fail(w, QW_ESNAPSHOT, "the bytes are not a snapshot of a world");
     if (get(&in) != structure_hash(w))
         return fail(w, QW_ESNAPSHOT, "the snapshot is of a world with another structure: the phenomena, the cells, the models "
@@ -3764,6 +3777,12 @@ QwStatus qw_restore(QWorld *w, const void *bytes, size_t len)
         w->gfresh = get(&in) != 0;
         w->gaway = false;
     }
+    if (w->schedule) {
+        QtSchedule *decoded = qt_restore(w->schedule,time_get,&in,w->now);
+        if (!decoded) return QW_ESNAPSHOT;
+        qt_free(w->schedule);
+        w->schedule = decoded;
+    }
     refresh_conditions(w);
     if (in.bad) return fail(w, QW_ESNAPSHOT, "the snapshot is cut or damaged");
     w->lineage++;
@@ -3804,6 +3823,7 @@ uint64_t qw_hash(const QWorld *w)
         for (size_t k = 0; k < w->ngflows; k++) g = fnv(g, w->gwas[k]);
         h = fnv(fnv(h, g), w->gfresh);
     }
+    if (w->schedule) qt_save(w->schedule,time_hash,&h,false);
     return fnv(h, sum);
 }
 

@@ -51,4 +51,17 @@ QwStatus qt_latest(const QWorld *w, uint32_t timeline, QtPermit *out);
 bool qt_valid(const QWorld *w, const QtPermit *permit);
 QwStatus qt_advance(QWorld *w, const QtPermit *permit, int64_t until);
 QwStatus qt_range(const QWorld *w, uint32_t timeline, QInterval *out, uint32_t *rate);
+
+/* Records include unsampled scheduler boundaries. Corrections replace
+ * endpoint evidence but leave the movement budget and clock intact. */
+typedef struct {
+    uint64_t index;
+    int64_t time, movement;
+    bool measured;
+    QInterval value;
+} QtRecord;
+QwStatus qt_record(const QWorld *w, uint32_t id, uint64_t index, QtRecord *out);
+QwStatus qt_correct(QWorld *w, uint32_t id, uint64_t index, const QInterval *replacement);
+QwStatus qt_seal(QWorld *w, uint32_t id);
+uint64_t qt_records(const QWorld *w, uint32_t id);
 #endif

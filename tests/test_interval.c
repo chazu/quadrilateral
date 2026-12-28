@@ -135,3 +135,86 @@ void test_interval_boundaries(void)
     CHECK(qw_run(w,13)==QW_EINAPPLICABLE && qw_now(w)==12);
     qw_free(w); qw_free(ref); qi_free(ir);
 }
+
+static unsigned histories(int x, int step, bool hit, const QInterval *sample)
+{
+    if (step && !(step%2)) {
+        QInterval v=sample[step/2-1];
+        if (x<v.lo || x>v.hi) return 0;
+    }
+    hit|=x>=2;
+    if (step==6) return hit ? 2:1;
+    unsigned result=0;
+    for (int d=-1; d<=1; d++) result|=histories(x+d,step+1,hit,sample);
+    return result;
+}
+
+void test_interval_corrections(void)
+{
+    QIr *ir=t_program("clock:#Timeline & {low:0,high:0,rate:1,history:3}\n"
+                      "hit:#Crossing & {level:2}\n");
+    if (!ir) return;
+    QWorld *w=NULL;
+    CHECK(!qi_instantiate(ir,2,NULL,&w,NULL));
+    QInterval samples[3]={qi_point(0),qi_point(0),qi_point(0)};
+    for (int i=1; i<=3; i++) CHECK(!qt_sample(w,0,2*i,samples[i-1]));
+    unsigned ok=0,failed=0;
+    uint64_t seed=91;
+    for (unsigned i=0; i<320; i++) {
+        unsigned index=i%3;
+        QInterval before=samples[index];
+        int lo=(int)(t_rand(&seed)%13)-6;
+        samples[index]=(QInterval){lo,lo+(int)(t_rand(&seed)%7)};
+        unsigned possible=histories(0,0,false,samples);
+        QtPermit permit;
+        CHECK(!qt_predict(w,0,8,NULL,&permit));
+        uint64_t hash=qw_hash(w);
+        QwStatus status=qt_correct(w,0,index+1,samples+index);
+        if (!possible) {
+            failed++;
+            samples[index]=before;
+            CHECK(status==QW_ECONTRADICTION && hash==qw_hash(w) && qt_valid(w,&permit));
+        } else {
+            QtEvent event;
+            CHECK(!status && !qt_valid(w,&permit) && !qt_event(w,0,&event));
+            CHECK(!event.tentative && event.hit.verdict==(possible==3 ? QT_POSSIBLE : possible==2 ? QT_FORCED : QT_EXCLUDED));
+            CHECK(qw_now(w)==6 && qt_records(w,0)==3);
+            ok++;
+        }
+    }
+    CHECK(ok && failed);
+    CHECK(!qt_sample(w,0,8,(QInterval){-8,8}));
+    CHECK(qt_correct(w,0,1,NULL)==QW_ETIME);
+    CHECK(!qt_announce(w,0,10,2));
+    QtPermit old;
+    CHECK(!qt_predict(w,0,11,NULL,&old) && old.end==10);
+    uint64_t hash=qw_hash(w);
+    size_t n;
+    void *snapshot=NULL;
+    CHECK(!qw_snapshot(w,&snapshot,&n));
+    CHECK(!qt_announce(w,0,10,3) && qw_hash(w)!=hash);
+    CHECK(qw_restore(w,snapshot,n-1)==QW_ESNAPSHOT);
+    CHECK(!qw_restore(w,snapshot,n) && qw_hash(w)==hash && !qt_valid(w,&old));
+    CHECK(!qt_sample(w,0,10,(QInterval){-10,10}));
+    uint32_t rate;
+    QInterval range;
+    CHECK(!qt_range(w,0,&range,&rate) && rate==2);
+    free(snapshot);
+    qw_free(w);
+    qi_free(ir);
+
+    ir=t_fixture("tests/data/observe/clock.quad");
+    if (!ir) return;
+    CHECK(!qi_instantiate(ir,1,NULL,&w,NULL));
+    CHECK(!qt_sample(w,0,10,qi_point(0)) && !qt_sample(w,0,20,qi_point(0)));
+    uint32_t warning=qo_find(ir,"warning");
+    QtEvent e;
+    CHECK(!qt_event(w,warning,&e) && e.hit.verdict==QT_EXCLUDED);
+    CHECK(!qt_correct(w,0,1,NULL));
+    CHECK(!qt_event(w,warning,&e) && e.hit.verdict==QT_POSSIBLE);
+    CHECK(qt_seal(w,0)==QW_EINAPPLICABLE);
+    CHECK(!qt_correct(w,0,1,&(QInterval){10,10}) && !qt_seal(w,0));
+    CHECK(!qt_event(w,warning,&e) && e.hit.verdict==QT_FORCED && e.sealed);
+    CHECK(qt_correct(w,0,1,NULL)==QW_ETIME && qt_sample(w,0,20,qi_point(0))==QW_ETIME);
+    qw_free(w); qi_free(ir);
+}

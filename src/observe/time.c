@@ -18,6 +18,10 @@ typedef struct {
     QoValue watched;
     unsigned pending;
     Rate rates[MAX_RATES];
+    uint64_t records, sealed;
+    QInterval anchor;
+    int64_t anchor_time, sealed_time;
+    QtRecord *log;
 } Path;
 
 struct QtSchedule {
@@ -26,7 +30,7 @@ struct QtSchedule {
     uint32_t sample_id;
     int64_t sample_time;
     QInterval sample_value;
-    Hit *hits;
+    Hit *hits, *prefix;
     QtEvent *events;
     Path paths[];
 };
@@ -75,16 +79,22 @@ QtSchedule *qt_new(const QIr *ir)
     qf_arena_retain(ir->mem);
     s->hits=calloc(ir->nobservations+1,sizeof *s->hits);
     s->events=calloc(ir->nobservations+1,sizeof *s->events);
-    if (!s->hits || !s->events) { qt_free(s); return NULL; }
+    s->prefix=calloc(ir->nobservations+1,sizeof *s->prefix);
+    if (!s->hits || !s->events || !s->prefix) { qt_free(s); return NULL; }
     for (unsigned i=0; i<ir->ntimelines; i++) {
-        s->paths[i].range=ir->timelines[i].initial;
+        s->paths[i].range=s->paths[i].anchor=ir->timelines[i].initial;
+        s->paths[i].sealed_time=-1;
+        if (ir->timelines[i].history) {
+            s->paths[i].log=calloc(ir->timelines[i].history,sizeof(QtRecord));
+            if (!s->paths[i].log) { qt_free(s); return NULL; }
+        }
         s->paths[i].rate=ir->timelines[i].rate;
     }
     for (unsigned i=0; i<ir->nobservations; i++) {
         const QiObservation *q=ir->observations+i;
         if (q->mode!=QI_CROSSING) continue;
         QInterval a=s->paths[q->owner].range;
-        s->hits[i]=(Hit){upper(a.lo,q->threshold), a.lo>=q->threshold};
+        s->prefix[i]=s->hits[i]=(Hit){upper(a.lo,q->threshold), a.lo>=q->threshold};
     }
     return s;
 }
@@ -92,6 +102,8 @@ QtSchedule *qt_new(const QIr *ir)
 void qt_free(QtSchedule *s)
 {
     if (!s) return;
+    for (unsigned i=0; i<s->ir->ntimelines; i++) free(s->paths[i].log);
+    free(s->prefix);
     qf_arena_free(s->ir->mem);
     free(s->hits);
     free(s->events);
@@ -271,6 +283,99 @@ static void extend(const QtSchedule *s, unsigned id, Path *p, Hit *hits,
     p->at=at;
 }
 
+static bool apply(const QtSchedule *s, uint32_t id, Path *p, Hit *hits, QtRecord e)
+{
+    if (e.movement<0 || e.movement>INT64_MAX/4 || e.time<p->at) return false;
+    QInterval next={p->range.lo-e.movement,p->range.hi+e.movement};
+    if (!range(next)) return false;
+    if (e.measured) {
+        if (!range(e.value) || e.value.lo>next.hi || e.value.hi<next.lo) return false;
+        next=e.value;
+    }
+    extend(s,id,p,hits,e.time,e.movement,next);
+    return true;
+}
+
+static void append(QtSchedule *s, uint32_t id, Path *p, int64_t at, int64_t c, bool measured, QInterval x)
+{
+    unsigned n=s->ir->timelines[id].history;
+    if (n && p->records>=n) {
+        Path before={.range=p->anchor,.at=p->anchor_time};
+        QtRecord old=p->log[p->records%n];
+        apply(s,id,&before,s->prefix,old);
+        p->anchor_time=before.at;
+        p->anchor=before.range;
+    }
+    p->records++;
+    if (n) p->log[(p->records-1)%n]=(QtRecord){p->records,at,c,measured,measured ? x : qi_point(0)};
+    extend(s,id,p,s->hits,at,c,x);
+    if (!n) {
+        p->anchor_time=p->at;
+        p->anchor=p->range;
+        for (unsigned i=0; i<s->ir->nobservations; i++) if (question(s,i,id)) s->prefix[i]=s->hits[i];
+    }
+}
+
+uint64_t qt_records(const QWorld *w, uint32_t id)
+{
+    const QtSchedule *s=qw_schedule(w);
+    return s && id<s->ir->ntimelines ? s->paths[id].records : 0;
+}
+
+QwStatus qt_record(const QWorld *w, uint32_t id, uint64_t index, QtRecord *out)
+{
+    const QtSchedule *s=qw_schedule(w);
+    if (!s || !out || id>=s->ir->ntimelines) return QW_ENAME;
+    const Path *p=s->paths+id;
+    uint32_t n=s->ir->timelines[id].history;
+    if (!index || index>p->records || p->records-index>=n) return QW_ETIME;
+    *out=p->log[(index-1)%n];
+    return QW_OK;
+}
+
+QwStatus qt_correct(QWorld *w, uint32_t id, uint64_t index, const QInterval *v)
+{
+    QtRecord edit;
+    QwStatus status=qt_record(w,id,index,&edit);
+    if (status) return status;
+    QtSchedule *s=qw_schedule(w);
+    Path *p=&s->paths[id];
+    if (index<=p->sealed || p->revision==UINT64_MAX) return QW_ETIME;
+    if (v && !range(*v)) return QW_ETYPE;
+    edit.measured=v!=NULL;
+    edit.value=v ? *v : qi_point(0);
+    uint32_t n=s->ir->timelines[id].history;
+    size_t bytes=(s->ir->nobservations+1)*sizeof(Hit);
+    Hit *trial=malloc(bytes);
+    if (!trial) return QW_ENOMEM;
+    memcpy(trial,s->prefix,bytes);
+    Path fresh={.range=p->anchor,.at=p->anchor_time};
+    for (uint64_t i=p->records>n ? p->records-n : 0; i<p->records; i++) {
+        QtRecord record=i+1==index ? edit : p->log[i%n];
+        if (!apply(s,id,&fresh,trial,record)) { free(trial); return QW_ECONTRADICTION; }
+    }
+    for (unsigned i=0; i<s->ir->nobservations; i++) if (question(s,i,id)) s->hits[i]=trial[i];
+    free(trial);
+    p->range=fresh.range;
+    p->log[(index-1)%n]=edit;
+    revoke(p);
+    return QW_OK;
+}
+
+QwStatus qt_seal(QWorld *w, uint32_t id)
+{
+    QtSchedule *s=qw_schedule(w);
+    if (!s || id>=s->ir->ntimelines) return QW_ENAME;
+    Path *p=&s->paths[id];
+    if (p->revision==UINT64_MAX) return QW_ETIME;
+    for (unsigned j=0; j<s->ir->nobservations; j++) if (question(s,j,id) && past(p,s->hits[j])==QT_POSSIBLE)
+        return QW_EINAPPLICABLE;
+    p->sealed=p->records;
+    p->sealed_time=p->at;
+    revoke(p);
+    return QW_OK;
+}
+
 void qt_arrive(QWorld *w)
 {
     QtSchedule *s=qw_schedule(w);
@@ -280,7 +385,7 @@ void qt_arrive(QWorld *w)
         int64_t c=(qw_now(w)-p->at)*p->rate;
         QInterval value=s->sampling && s->sample_id==i && s->sample_time==qw_now(w) ?
             s->sample_value : (QInterval){p->range.lo-c,p->range.hi+c};
-        extend(s,i,p,s->hits,qw_now(w),c,value);
+        append(s,i,p,qw_now(w),c,s->sampling && s->sample_id==i && s->sample_time==qw_now(w),value);
         if (p->pending && p->rates[0].at==p->at) {
             p->rate=p->rates[0].rate;
             p->pending--;
@@ -296,12 +401,12 @@ QwStatus qt_sample(QWorld *w, uint32_t id, int64_t at, QInterval value)
     if (!s || id>=s->ir->ntimelines) return QW_ENAME;
     Path *p=&s->paths[id];
     int64_t c;
-    if (!range(value) || at<p->at || p->revision==UINT64_MAX || s->sampling ||
+    if (!range(value) || at<=p->sealed_time || at<p->at || p->revision==UINT64_MAX || s->sampling ||
         (p->pending && at>p->rates[0].at) || __builtin_mul_overflow(at-p->at,p->rate,&c) ||
         c>INT64_MAX/4) return QW_ETIME;
     if (value.hi<p->range.lo-c || value.lo>p->range.hi+c) return QW_ECONTRADICTION;
     if (at==p->at) {
-        extend(s,id,p,s->hits,at,0,value);
+        append(s,id,p,at,0,true,value);
         revoke(p);
         return QW_OK;
     }
@@ -327,7 +432,7 @@ QwStatus qt_event(const QWorld *w, uint32_t i, QtEvent *out)
         out->permit=p->current;
     } else {
         *out=(QtEvent){.permit={q->owner,qw_lineage(w),p->revision,0,p->at,p->at},
-                       .hit={.verdict=past(p,s->hits[i])},.divisor=1};
+                       .hit={.verdict=past(p,s->hits[i])},.divisor=1,.sealed=p->sealed_time==p->at};
     }
     return QW_OK;
 }
@@ -372,4 +477,102 @@ QwStatus qt_predict(QWorld *w, uint32_t id, int64_t end, const QInterval *endpoi
     p->current=(QtPermit){id,qw_lineage(w),++p->revision,p->at,end,safe};
     *out=p->current;
     return QW_OK;
+}
+
+static uint64_t identifier(const char *s) { return s ? qr_name_hash(s,strlen(s)) : 0; }
+
+/* The world supplies its portable integer encoding. Only the compacted
+ * prefix and the retained suffix are needed to reconstruct current hits.
+ * Forecast permissions do not survive a restore. */
+void qt_save(const QtSchedule *s, void (*put)(void *,uint64_t), void *ctx, bool delivery)
+{
+    const QIr *ir=s->ir;
+    put(ctx,ir->ntimelines);
+    for (unsigned i=0; i<ir->ntimelines; i++) {
+        const QiTimeline *law=ir->timelines+i;
+        const Path *p=s->paths+i;
+        put(ctx,identifier(law->name)); put(ctx,identifier(law->watch));
+        put(ctx,law->initial.lo); put(ctx,law->initial.hi); put(ctx,law->rate); put(ctx,law->history);
+        if (delivery) put(ctx,p->revision);
+        put(ctx,p->anchor_time); put(ctx,p->anchor.lo); put(ctx,p->anchor.hi);
+        put(ctx,p->rate); put(ctx,p->records); put(ctx,p->sealed); put(ctx,p->sealed_time);
+        for (unsigned j=0; j<ir->nobservations; j++) if (question(s,j,i)) {
+            put(ctx,identifier(ir->observations[j].name));
+            put(ctx,ir->observations[j].threshold);
+            put(ctx,s->prefix[j].cut); put(ctx,s->prefix[j].forced);
+        }
+        unsigned n=law->history;
+        for (uint64_t j=p->records>n ? p->records-n : 0; j<p->records; j++) {
+            const QtRecord *e=p->log+j%n;
+            put(ctx,e->time); put(ctx,e->movement); put(ctx,e->measured);
+            put(ctx,e->value.lo); put(ctx,e->value.hi);
+        }
+        put(ctx,p->pending);
+        for (unsigned j=0; j<p->pending; j++) {
+            put(ctx,p->rates[j].at);
+            put(ctx,p->rates[j].rate);
+        }
+    }
+}
+
+QtSchedule *qt_restore(const QtSchedule *program, uint64_t (*get)(void *), void *ctx, int64_t now)
+{
+    const QIr *ir=program->ir;
+    if (get(ctx)!=ir->ntimelines) return NULL;
+    QtSchedule *s=qt_new(ir);
+    if (!s) return NULL;
+    for (unsigned i=0; i<ir->ntimelines; i++) {
+        const QiTimeline *law=ir->timelines+i;
+        Path *p=s->paths+i;
+        if (get(ctx)!=identifier(law->name) || get(ctx)!=identifier(law->watch) ||
+            (int64_t)get(ctx)!=law->initial.lo || (int64_t)get(ctx)!=law->initial.hi ||
+            get(ctx)!=law->rate || get(ctx)!=law->history) goto bad;
+        p->revision=get(ctx);
+        p->at=p->anchor_time=(int64_t)get(ctx);
+        p->anchor.lo=(int64_t)get(ctx);
+        p->anchor.hi=(int64_t)get(ctx);
+        p->range=p->anchor;
+        uint64_t rate=get(ctx);
+        p->records=get(ctx);
+        p->sealed=get(ctx);
+        p->sealed_time=(int64_t)get(ctx);
+        if (p->revision==UINT64_MAX || p->records>p->revision || p->sealed>p->records ||
+            p->at<0 || p->at>now || p->sealed_time < -1 || p->sealed_time>now ||
+            rate>1000000 || !range(p->range)) goto bad;
+        p->rate=(uint32_t)rate;
+        for (unsigned j=0; j<ir->nobservations; j++) if (question(s,j,i)) {
+            if (get(ctx)!=identifier(ir->observations[j].name) ||
+                (int64_t)get(ctx)!=ir->observations[j].threshold) goto bad;
+            int64_t cut=(int64_t)get(ctx);
+            uint64_t forced=get(ctx);
+            if (cut<p->anchor.lo || cut>INT64_MAX/4+1 || forced>1) goto bad;
+            s->prefix[j]=s->hits[j]=(Hit){cut,!!forced};
+        }
+        unsigned n=law->history;
+        for (uint64_t j=p->records>n ? p->records-n : 0; j<p->records; j++) {
+            QtRecord *e=p->log+j%n;
+            e->index=j+1;
+            e->time=(int64_t)get(ctx);
+            e->movement=(int64_t)get(ctx);
+            uint64_t measured=get(ctx);
+            e->measured=!!measured;
+            e->value.lo=(int64_t)get(ctx);
+            e->value.hi=(int64_t)get(ctx);
+            if (measured>1 || e->time>now || e->time<p->at || (e->time==p->at && e->movement) ||
+                !apply(s,i,p,s->hits,*e)) goto bad;
+        }
+        uint64_t pending=get(ctx);
+        if (pending>MAX_RATES || p->at!=now) goto bad;
+        p->pending=(unsigned)pending;
+        for (unsigned j=0; j<p->pending; j++) {
+            int64_t at=(int64_t)get(ctx);
+            rate=get(ctx);
+            if (rate>1000000 || at<=(j ? p->rates[j-1].at : now)) goto bad;
+            p->rates[j]=(Rate){at,(uint32_t)rate};
+        }
+    }
+    return s;
+bad:
+    qt_free(s);
+    return NULL;
 }

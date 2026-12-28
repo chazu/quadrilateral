@@ -17,8 +17,10 @@ static QwStatus action(QWorld *w, const QIr *ir, uint32_t *id, unsigned n, char 
         *id=i;
         return QW_OK;
     }
+    if (n==1 && !strcmp(v[0],"seal")) return qt_seal(w,*id);
     int64_t at;
     if (n<2 || !integer(v[1],&at) || at<0) return QW_ETYPE;
+    if (n==3 && !strcmp(v[0],"correct") && !strcmp(v[2],"?")) return qt_correct(w,*id,at,NULL);
     if (n==3) {
         int64_t value;
         if (!integer(v[2],&value) || value<0) return QW_ETYPE;
@@ -32,6 +34,7 @@ static QwStatus action(QWorld *w, const QIr *ir, uint32_t *id, unsigned n, char 
     }
     QInterval bound;
     if (n==4 && (!integer(v[2],&bound.lo) || !integer(v[3],&bound.hi))) return QW_ETYPE;
+    if (!strcmp(v[0],"correct") && n==4) return qt_correct(w,*id,at,&bound);
     if (!strcmp(v[0],"sample") && n==4) return qt_sample(w,*id,at,bound);
     if (!strcmp(v[0],"predict") && (n==2 || n==4)) {
         QtPermit permit;

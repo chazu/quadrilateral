@@ -247,3 +247,11 @@ Set `watch` on a timeline to the name of an observation on which its forecast de
 `qt_limit` returns the earliest applicable limit and its producer or observation. It considers a requested horizon, kernel events, scheduled inputs and every unresolved crossing. The same calculation limits the actual world scheduler. `qt_advance` checks the active permission before changing any state. `qw_run` can reach an earlier certified boundary and then report that the next step needs evidence.
 
 `sample T LOW HIGH` supplies observed endpoint evidence instead of a permission to skip. It can reveal a past interior event. An unresolved hit prevents a later skip. A sample cannot span a pending input. Run [the worked trace](../tests/data/observe/clock.trace) with `build/quad run tests/data/observe/clock.quad --trace tests/data/observe/clock.trace --verify`. At tick four, the new speed permits a first hit after 10/3 ticks. Tick seven is safe and tick eight requires more evidence.
+
+### Correcting and sealing intervals
+
+A timeline keeps a bounded suffix of endpoint evidence and a compacted summary before that suffix. Each record retains its movement budget, time and optional measurement. The prefix records the feasible range, the least endpoint compatible with an earlier hit and whether every path already hit. Inspect records with `qt_records` and `qt_record`. A scheduler boundary counts as a record even without an external reading.
+
+Use `correct INDEX LOW HIGH` to replace a reading, or `correct INDEX ?` to withdraw it. Indices start at one. The evaluator privately replays the suffix before accepting the edit. Impossible evidence or an expired record leaves the public state unchanged. `seal` closes the current interval against further edits. It succeeds only when every level has a forced or excluded answer. A possible hit prevents sealing.
+
+World snapshots include rates, scheduled inputs, evidence, prefix summaries and seals. Restore revokes prior forecast permissions. The state hash includes this evidence and excludes tentative permissions. The supported speed range is zero through one million quanta per tick. The compiler and runtime enforce bounded integer arithmetic. Use a fresh prediction after a restore.

@@ -158,3 +158,7 @@ grep -q '^tick=12 verified=yes' "$d/clock"
 sed 's/advance 6 7/advance 6 8/' "$dir/clock.trace" >"$d/unsafe"
 if "$quad" run "$dir/clock.quad" --trace "$d/unsafe" >"$d/log" 2>&1; then exit 1; fi
 grep -q 'time trace line 7' "$d/log"
+printf 'sample 10 0 0\nsample 20 0 0\ncorrect 1 ?\ncorrect 1 10 10\nseal\n' | \
+    "$quad" run "$dir/clock.quad" --trace - --verify >"$d/history-event"
+grep -q '^+ warning history possible' "$d/history-event"
+grep -q '^+ warning sealed forced' "$d/history-event"

@@ -11,4 +11,6 @@ void qt_invalidate(QWorld *w);
 QwStatus qt_boundary(QWorld *w, int64_t *until);
 void qt_arrive(QWorld *w);
 QwStatus qw_kernel_limit(QWorld *w, QtLimit *limit);
+void qt_save(const QtSchedule *s, void (*put)(void *,uint64_t), void *ctx, bool delivery);
+QtSchedule *qt_restore(const QtSchedule *program, uint64_t (*get)(void *), void *ctx, int64_t now);
 #endif
