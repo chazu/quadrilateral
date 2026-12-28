@@ -44,3 +44,37 @@ The [analysis](analyze.c) computes three different results.
 For replay, build a graph of distinct predictive class pairs. Follow the same valid input from both classes. Keep the edge only when the successors still differ. A surviving path of length h witnesses a suffix insufficient for restart. A cycle defeats every finite length. Otherwise the number of rounds removing sources is the minimum sufficient length. A single class needs no history.
 
 A finite replay bound concerns exact sets, even when no actual hidden state is identifiable. Conversely, a reading can distinguish states but still require validation against an earlier prefix. The current plan refuses deferred execution if an input can be valid in one reachable class and invalid in another. On the remaining plans each accepted symbol works from every reachable class. Replay from the initial class therefore works on any complete retained suffix of sufficient length. Before that length the log must begin at the actual start.
+
+## Run a subscription
+
+```sh
+p=proto/plan/examples
+build/quad-plan run "$p/shift.quad" "$p/switch.trace" --verify --quiet
+build/quad-plan run "$p/correlation.quad" "$p/correlation.trace" --verify
+build/quad-plan run "$p/identified.quad" "$p/identified.trace" --policy deferred --verify
+printf 'watch 1 7\nstep 0 7=1\nstep 1\n' | build/quad-plan run "$p/ports.quad" --verify
+```
+
+The stream starts with no demand. Supply one request per line on standard input or in a trace file. Use `#` for comments.
+
+- `watch none`, `watch all` or `watch 2 7 11` replaces the subscription at the current tick.
+- `step 1 2=0 7=0` advances every lane once with command 1 except lanes 2 and 7. An exception lasts for one step.
+- With a declared reading, every step supplies a command and the following reading, as in `step 1:0 2=0:1`. The producer supplies evidence for all lanes, including unobserved ones.
+
+A command is a decimal number. Bit i specifies the i-th command in `explain`. Lane numbers start at zero. List lanes in strictly increasing order. Every accepted request increments the revision, even if the view stays equal. Only `step` advances time. A malformed request or impossible reading ends the CLI run with an error before the offending revision.
+
+A frame header gives the tick, evaluation method, decision reason, lookup count, lanes reconstructed, retained payload and changed lanes. Apply `-` and `+` rows together to the previous view. Multiple rows for one lane are joint alternatives. One remaining row identifies the actual requested tuple. Removing all rows drops a lane. An empty difference does not mean the world stood still. This is a single local session with no network transport.
+
+`--quiet` prints only a summary. `--verify` grounds the original IR with the actual propagator network for up to 20 free Boolean cells. It checks the complete projected table. It then advances every lane's uncompressed belief from the beginning and checks every revision, tuple and signed change. This reference shares parsing and role binding. It does not use the optimized projection, minimized classes, planner, replay or dirty set.
+
+## Choosing the work
+
+`--policy auto` is the default. The three fixed policies exercise the same interface. A forced deferred run requires a recovery proof and sufficient declared history.
+
+- `continuous` advances the predictive class for every lane.
+- `incremental` retains all classes and a bit set. Revisit each lane whose class changed or which had an exception. Include the new exceptions. When the effective default changes, visit all lanes. Every skipped lane kept its previous class under the same effective input, so it remains fixed.
+- `deferred` drops the class vector. Keep at most the proved number of input frames. Rebuild only demanded lanes by replaying that suffix. A known prior supplies the initial class before the suffix fills. No continuous producer runs inside this method.
+
+Automatic execution prices a full pass at the lane count and a sparse pass at one unit per bit-set word plus four per candidate. Replay uses the number of demanded lanes and the length and exception counts of the retained frames. The estimates guide selection. The proof determines eligibility. On a broad resubscription, reconstruct all lanes once and keep the result. A promotion after a step includes that step in the suffix, so it must not advance the recovered value a second time.
+
+The automatic policy budgets at most the payload of one incremental vector for its additional log. Before dropping an oversized frame it restores any missing state. It waits for a new contiguous suffix before discarding state again. Fixed deferred execution allows a larger exception payload for comparisons. Byte counts cover the live class vector, dirty bits and replay records. They exclude the input, compiled tables, allocator overhead, demanded view, delivery buffers and verification data.

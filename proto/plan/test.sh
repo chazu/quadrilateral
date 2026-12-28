@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 expect() {
-    grep -Fqx "$1" "$scratch/out" || { cat "$scratch/out"; echo "missing $1" >&2; exit 1; }
+    grep -Fqx -e "$1" "$scratch/out" || { cat "$scratch/out"; echo "missing $1" >&2; exit 1; }
 }
 refuse() {
     message=$1
@@ -52,3 +52,39 @@ illegal: #Guard & {path: "unit.a", lo: 2, hi: 1}
 END
 refuse 'put equations on the phenomenon' explain "$scratch/bad.quad"
 echo 'Planner: source dependencies, bounds and compile refusals passed'
+
+run() {
+    "$exe" run "$examples/$1.quad" "$examples/$2.trace" --verify --policy "$3" >"$scratch/out"
+    grep -q 'verified=yes$' "$scratch/out"
+    # Preserve empty revisions and tuple ordering, ignoring method counters.
+    sed -e 's/ policy=.*//' -e '/^revisions=/d' "$scratch/out" >"$scratch/result"
+}
+for pair in "shift switch" "correlation correlation" "identified identified"; do
+    set -- $pair
+    run "$1" "$2" continuous
+    cp "$scratch/result" "$scratch/full"
+    for policy in incremental deferred auto; do
+        run "$1" "$2" "$policy"
+        cmp "$scratch/full" "$scratch/result"
+    done
+done
+run shift switch auto
+grep -Eq 'continuous=[1-9][0-9]* incremental=[1-9][0-9]* deferred=[1-9][0-9]* ' "$scratch/out"
+grep -q 'tick=10 policy=continuous reason=widen' "$scratch/out"
+run correlation correlation auto
+expect '+ lane=0 left=1 right=0'
+expect '- lane=0 left=1 right=1'
+refuse 'insufficient history' run "$scratch/short.quad" --policy deferred
+refuse 'persistent observer' run "$examples/persistent.quad" --policy deferred
+refuse 'validate readings' run "$examples/rotation.quad" --policy deferred
+
+printf 'watch 0\nstep 0:1\nstep 0:0\nstep 0:0\n' >"$scratch/input"
+refuse 'reading contradicts history for lane 0' run "$examples/rotation.quad" "$scratch/input" --verify
+grep -q '^@3 tick=2' "$scratch/out"
+if grep -q '^@4 ' "$scratch/out"; then exit 1; fi
+for bad in 'step 0' 'step 0:2' 'step 2:1' 'step 0:1 4=1:1 4=0:0' 'watch 256' 'watch all none' 'watch 1 0' 'step 0:0 1=missing'; do
+    echo "$bad" >"$scratch/input"
+    refuse 'line 1 refused' run "$examples/identified.quad" "$scratch/input"
+    test ! -s "$scratch/out"
+done
+echo 'Planner: all strategy streams agree, bad evidence and invalid requests refused'

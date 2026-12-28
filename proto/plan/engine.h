@@ -1,0 +1,31 @@
+#ifndef QUAD_PROTOTYPE_ENGINE_H
+#define QUAD_PROTOTYPE_ENGINE_H
+
+#include "plan.h"
+
+typedef enum { AUTO, CONTINUOUS, INCREMENTAL, DEFERRED, POLICIES } Policy;
+extern const char *const policy_name[POLICIES];
+
+typedef struct { unsigned lane, symbol; } Patch;
+/* The default plus exceptions represents one full simultaneous input.
+ * On a watch line only the lane column matters. */
+typedef struct { bool step, all; unsigned base, count; Patch *patch; } Request;
+typedef struct { unsigned lane; uint64_t tuples; } Row;
+typedef struct { unsigned lane; uint64_t remove, add; } Delta;
+typedef struct {
+    uint64_t tick, revision, transitions, restored;
+    Policy policy;
+    const char *reason;
+    unsigned count;
+    const Delta *changes;
+} Frame;
+
+typedef struct Engine Engine;
+Engine *start_engine(const Model *m,const Proof *p,Policy mode);
+void stop_engine(Engine *e);
+/* The caller supplies sorted, distinct lanes. On refusal no state or
+ * revision changes. The next accepted request replaces the frame. */
+bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length);
+size_t retained(const Engine *e);
+const Row *current_view(const Engine *e,unsigned *count);
+#endif

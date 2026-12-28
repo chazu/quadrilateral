@@ -1,0 +1,399 @@
+#include "engine.h"
+
+const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred"};
+
+typedef struct { unsigned base,count; Patch *patch; } Entry;
+struct Engine {
+    const Proof *proof;
+    unsigned n;
+    Policy mode;
+    uint8_t *state;
+    uint64_t *again;
+    unsigned words, active, previous;
+    Entry *log;
+    unsigned length, used, head;
+    bool headers_fit;
+    size_t patches;
+    Row *view;
+    unsigned demand;
+    Delta *delta;
+    unsigned room;
+    Frame frame;
+};
+
+static void allocate_live(Engine *e)
+{
+    e->state=malloc(e->n);
+    CHECK(e->state);
+    if (e->mode!=CONTINUOUS) {
+        e->again=calloc(e->words,sizeof *e->again);
+        CHECK(e->again);
+    }
+    e->previous=LETTERS;
+}
+
+static void discard(Engine *e)
+{
+    free(e->state);
+    free(e->again);
+    e->state=NULL;
+    e->again=NULL;
+    e->active=0;
+}
+
+Engine *start_engine(const Model *m,const Proof *p,Policy mode)
+{
+    if (mode>=POLICIES || (mode==DEFERRED && p->blocked)) return NULL;
+    Engine *e=calloc(1,sizeof *e);
+    CHECK(e);
+    e->n=m->lanes;
+    e->words=(e->n+63)/64;
+    e->proof=p;
+    e->mode=mode;
+    e->headers_fit=mode!=AUTO || p->blocked ||
+        p->recovery*sizeof(Entry)<=e->n+e->words*sizeof *e->again;
+    if (e->headers_fit && (mode==AUTO || mode==DEFERRED) && !p->blocked && p->recovery) {
+        e->length=p->recovery;
+        e->log=calloc(e->length,sizeof *e->log);
+        CHECK(e->log);
+    }
+    if (mode!=DEFERRED && (mode!=AUTO || p->blocked || !e->headers_fit)) {
+        allocate_live(e);
+        memset(e->state,1,e->n);
+    }
+    e->frame.policy=mode==AUTO ? (e->state ? CONTINUOUS:DEFERRED):mode;
+    return e;
+}
+
+void stop_engine(Engine *e)
+{
+    if (!e) return;
+    discard(e);
+    for (unsigned i=0;i<e->length;i++) free(e->log[i].patch);
+    free(e->log);
+    free(e->view);
+    free(e->delta);
+    free(e);
+}
+
+/* State payload excludes the immutable program, incoming request,
+ * demanded view and delivery buffer shared by all methods. */
+size_t retained(const Engine *e)
+{
+    return (e->state ? e->n:0)+(e->again ? e->words*sizeof *e->again:0)
+        +e->length*sizeof *e->log+e->patches*sizeof(Patch);
+}
+
+const Row *current_view(const Engine *e,unsigned *count)
+{
+    *count=e->demand;
+    return e->view;
+}
+
+static void remember(Engine *e,const Request *in)
+{
+    if (!e->length) return;
+    Entry *slot=&e->log[e->head];
+    e->patches-=slot->count;
+    free(slot->patch);
+    *slot=(Entry){.base=in->base,.count=in->count};
+    if (in->count) {
+        slot->patch=malloc(in->count*sizeof *slot->patch);
+        CHECK(slot->patch);
+        memcpy(slot->patch,in->patch,in->count*sizeof *slot->patch);
+    }
+    e->patches+=in->count;
+    if (e->used<e->length) e->used++;
+    e->head=(e->head+1)%e->length;
+}
+
+static unsigned lookup(const Entry *slot,unsigned lane)
+{
+    unsigned low=0,high=slot->count;
+    while (low<high) {
+        unsigned mid=low+(high-low)/2;
+        if (slot->patch[mid].lane<lane) low=mid+1;
+        else high=mid;
+    }
+    if (low<slot->count && slot->patch[low].lane==lane) return slot->patch[low].symbol;
+    return slot->base;
+}
+
+static uint8_t replay(Engine *e,unsigned lane)
+{
+    CHECK(!e->proof->blocked && e->length==e->proof->recovery);
+    uint8_t state=1;
+    unsigned i=e->used==e->length ? e->head:0;
+    for (unsigned j=0;j<e->used;j++) {
+        unsigned a=lookup(&e->log[i],lane);
+        state=e->proof->next[state][a];
+        if (++i==e->length) i=0;
+    }
+    CHECK(state);
+    e->frame.transitions+=e->used;
+    e->frame.restored++;
+    return state;
+}
+
+static void recover_all(Engine *e)
+{
+    CHECK(!e->state && (e->used==e->length || e->used==e->frame.tick));
+    allocate_live(e);
+    for (unsigned i=0;i<e->n;i++) e->state[i]=replay(e,i);
+    e->frame.policy=CONTINUOUS;
+}
+
+/* Automatic evaluation reserves at most one live vector's payload
+ * for a sparse log. Never evict a necessary frame while cold. */
+static bool fits_log(const Engine *e,const Request *in)
+{
+    if (!e->headers_fit) return false;
+    if (!e->length || e->mode!=AUTO) return true;
+    size_t count=e->patches-e->log[e->head].count+in->count;
+    size_t live=e->n+e->words*sizeof *e->again;
+    return e->length*sizeof *e->log+count*sizeof(Patch)<=live;
+}
+
+static void forget_log(Engine *e)
+{
+    for (unsigned i=0;i<e->length;i++) {
+        free(e->log[i].patch);
+        e->log[i]=(Entry){0};
+    }
+    e->head=e->used=0;
+    e->patches=0;
+}
+
+static uint64_t result(Engine *e,unsigned lane)
+{
+    return e->proof->result[e->state ? e->state[lane]:replay(e,lane)];
+}
+
+static void emit(Engine *e,unsigned lane,uint64_t old,uint64_t fresh)
+{
+    if (old==fresh) return;
+    unsigned i=e->frame.count++;
+    if (i==e->room) {
+        e->room=e->room ? 2*e->room:16;
+        e->delta=realloc(e->delta,e->room*sizeof *e->delta);
+        CHECK(e->delta);
+    }
+    e->delta[i]=(Delta){lane,old&~fresh,fresh&~old};
+}
+
+static void refresh(Engine *e,Row *row)
+{
+    uint64_t fresh=result(e,row->lane);
+    emit(e,row->lane,row->tuples,fresh);
+    row->tuples=fresh;
+}
+
+static Row *find_row(Engine *e,unsigned lane)
+{
+    if (e->demand==e->n) return &e->view[lane];
+    unsigned low=0, high=e->demand;
+    while (low<high) {
+        unsigned mid=low+(high-low)/2;
+        if (e->view[mid].lane<lane) low=mid+1;
+        else high=mid;
+    }
+    return low<e->demand && e->view[low].lane==lane ? &e->view[low]:NULL;
+}
+
+/* Prefer maintaining a small changing frontier over discarding it.
+ * Estimate replay from current demand and the retained frame sizes.
+ * These are work estimates, not a promise about elapsed time. */
+static Policy select_step(Engine *e,const Request *in,bool store,const char **reason)
+{
+    const Proof *p=e->proof;
+    if (e->mode!=AUTO) { *reason="forced"; return e->mode; }
+    bool local=e->state && e->previous==p->symbol[in->base];
+    uint64_t dirty=local ? e->active+in->count:e->n;
+    uint64_t incremental=e->words+4*dirty;
+    bool complete=e->used+1>=e->length || e->used==e->frame.tick;
+    if (!p->blocked && store && complete) {
+        if (!p->recovery) { *reason="constant"; return DEFERRED; }
+        uint64_t lookups=e->used;
+        for (unsigned i=0;i<e->used;i++) {
+            if (e->used==e->length && i==e->head) continue;
+            for (unsigned k=e->log[i].count;k;k>>=1) lookups++;
+        }
+        if (e->used<e->length) lookups++;
+        if (e->length) for (unsigned k=in->count;k;k>>=1) lookups++;
+        uint64_t sparse=(lookups+1)*e->demand;
+        if (sparse<e->n && sparse<incremental) {
+            *reason="sparse-demand";
+            return DEFERRED;
+        }
+    }
+    if (incremental<e->n) {
+        *reason="small-frontier";
+        return INCREMENTAL;
+    }
+    *reason=!store ? "log-budget":!complete ? "refill":e->state ? "bulk":"recover-all";
+    return CONTINUOUS;
+}
+
+/* The membership request changes no simulated state. Keep previous
+ * values for retained lanes, even when no detailed state is live. */
+static void watch(Engine *e,const Request *in)
+{
+    unsigned count=in->all ? e->n:in->count;
+    if (e->mode==AUTO && !e->state && e->length && 2*count>=e->n) {
+        recover_all(e);
+        e->frame.reason="widen";
+    }
+    Row *next=count ? malloc(count*sizeof *next):NULL;
+    CHECK(!count || next);
+    unsigned j=0;
+    for (unsigned i=0;i<count;i++) {
+        unsigned lane=in->all ? i:in->patch[i].lane;
+        while (j<e->demand && e->view[j].lane<lane) {
+            emit(e,e->view[j].lane,e->view[j].tuples,0);
+            j++;
+        }
+        if (j<e->demand && e->view[j].lane==lane) next[i]=e->view[j++];
+        else {
+            next[i]=(Row){lane,result(e,lane)};
+            emit(e,lane,0,next[i].tuples);
+        }
+    }
+    for (;j<e->demand;j++) emit(e,e->view[j].lane,e->view[j].tuples,0);
+    free(e->view);
+    e->view=next;
+    e->demand=count;
+}
+
+/* A clean lane had no exception, kept its class and will receive the
+ * same effective input. Its successor and its answer cannot change. */
+static void advance(Engine *e,const Request *in,bool sparse)
+{
+    const Proof *p=e->proof;
+    sparse=sparse && e->previous==p->symbol[in->base];
+    if (sparse) for (unsigned i=0;i<in->count;i++) {
+        unsigned lane=in->patch[i].lane;
+        e->again[lane/64]|=bit(lane%64);
+    }
+    unsigned j=0;
+    e->active=0;
+    for (unsigned w=0;w<e->words;w++) {
+        unsigned left=e->n-64*w;
+        uint64_t pending=sparse ? e->again[w]:left>=64 ? UINT64_MAX:bit(left)-1;
+        uint64_t again=0;
+        while (pending) {
+            unsigned lane=64*w+take_bit(&pending);
+            unsigned a=in->base;
+            if (j<in->count && in->patch[j].lane==lane) a=in->patch[j++].symbol;
+            uint8_t old=e->state[lane], next=p->next[old][a];
+            CHECK(next);
+            e->state[lane]=next;
+            e->frame.transitions++;
+            if (e->again && (next!=old || p->symbol[a]!=p->symbol[in->base])) {
+                again|=bit(lane%64);
+                e->active++;
+            }
+            if (sparse && p->result[next]!=p->result[old]) {
+                Row *row=find_row(e,lane);
+                if (row) refresh(e,row);
+            }
+        }
+        if (e->again) e->again[w]=again;
+    }
+    CHECK(j==in->count);
+    e->previous=p->symbol[in->base];
+    if (!sparse) for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
+}
+
+static void step(Engine *e,const Request *in)
+{
+    bool store=fits_log(e,in);
+    if (!store) {
+        if (!e->state) recover_all(e);
+        forget_log(e);
+    }
+    Policy mode=select_step(e,in,store,&e->frame.reason);
+    e->frame.policy=mode;
+    e->frame.tick++;
+    if (store) remember(e,in);
+    if (mode==DEFERRED) discard(e);
+    else if (e->state) {
+        advance(e,in,mode==INCREMENTAL);
+        return;
+    } else {
+        /* The log includes this step. Do not advance those values twice. */
+        recover_all(e);
+    }
+    if (!e->proof->recovery) return;
+    for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
+}
+
+static bool validate(const Engine *e,const Request *in,char *why,size_t length)
+{
+    const Proof *p=e->proof;
+    if (in->base>=p->letters || (in->all && (in->step || in->count)) ||
+        in->count>e->n || (in->count && !in->patch)) {
+        snprintf(why,length,"invalid default or selection");
+        return false;
+    }
+    for (unsigned i=0;i<in->count;i++) {
+        Patch patch=in->patch[i];
+        if (patch.lane>=e->n || (i && patch.lane<=in->patch[i-1].lane) ||
+            (in->step && patch.symbol>=p->letters)) {
+            snprintf(why,length,"invalid lane, input or ordering at index %u",i);
+            return false;
+        }
+    }
+    if (!in->step) return true;
+    if (!p->conditional) {
+        if (in->count<e->n && !p->next[1][in->base]) {
+            snprintf(why,length,"impossible default reading");
+            return false;
+        }
+        for (unsigned j=0;j<in->count;j++) if (!p->next[1][in->patch[j].symbol]) {
+            snprintf(why,length,"impossible reading for lane %u",in->patch[j].lane);
+            return false;
+        }
+    } else {
+        CHECK(e->state);
+        unsigned j=0;
+        for (unsigned i=0;i<e->n;i++) {
+            unsigned a=in->base;
+            if (j<in->count && in->patch[j].lane==i) a=in->patch[j++].symbol;
+            if (!p->next[e->state[i]][a]) {
+                snprintf(why,length,"reading contradicts history for lane %u",i);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
+{
+    if (!validate(e,in,why,length)) return false;
+    e->frame=(Frame){.revision=e->frame.revision+1,.tick=e->frame.tick,
+                     .policy=e->frame.policy,.reason="demand"};
+    if (in->step) {
+        /* Coalesce equivalent inputs before pricing or retaining them. */
+        const uint8_t *symbol=e->proof->symbol;
+        Request effective=*in;
+        Patch *small=NULL;
+        for (unsigned j=0;j<in->count;j++) {
+            Patch v=in->patch[j];
+            if (symbol[v.symbol]==symbol[in->base]) {
+                if (!small) {
+                    small=malloc(in->count*sizeof *small);
+                    CHECK(small);
+                    memcpy(small,in->patch,j*sizeof *small);
+                    effective.patch=small;
+                    effective.count=j;
+                }
+            } else if (small) small[effective.count++]=v;
+        }
+        step(e,&effective);
+        free(small);
+    } else watch(e,in);
+    e->frame.changes=e->delta;
+    *out=e->frame;
+    return true;
+}

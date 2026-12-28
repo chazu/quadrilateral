@@ -1,0 +1,5 @@
+watch 1
+step 1:0 1=0:1
+step 0:1 1=1:0
+watch 0 1 2
+step 1:1
