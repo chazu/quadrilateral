@@ -78,3 +78,11 @@ A frame header gives the tick, evaluation method, decision reason, lookup count,
 Automatic execution prices a full pass at the lane count and a sparse pass at one unit per bit-set word plus four per candidate. Replay uses the number of demanded lanes and the length and exception counts of the retained frames. The estimates guide selection. The proof determines eligibility. On a broad resubscription, reconstruct all lanes once and keep the result. A promotion after a step includes that step in the suffix, so it must not advance the recovered value a second time.
 
 The automatic policy budgets at most the payload of one incremental vector for its additional log. Before dropping an oversized frame it restores any missing state. It waits for a new contiguous suffix before discarding state again. Fixed deferred execution allows a larger exception payload for comparisons. Byte counts cover the live class vector, dirty bits and replay records. They exclude the input, compiled tables, allocator overhead, demanded view, delivery buffers and verification data.
+
+## Initial acceptance checks
+
+The [proof oracle](tests/proofs.c) checks all 65,536 deterministic two-bit updates with one command bit and 81 total branching one-bit relations. It varies the prior with the relation and observes the high bit while requesting the low bit. It follows families of possible sets for uniqueness. For suffix recovery it marks distinguishable prefixes by future responses and pulls disagreements backward. These checks are independent of the planner's pair elimination and partition numbering.
+
+Of 65,617 cases, 37,975 had a finite observer suffix. Among those, 36,477 needed prefix validation because some readings were legal only after particular histories. This count concerns the chosen projections and initial conditions. It motivates testing a stronger validation rule.
+
+The [execution test](tests/accept.c) checks 39,936 revisions in the initial seven programs, with changing demand, skipped work, dense edits, wraparound and nonmultiples of 64 lanes. A last-lane contradiction must leave the entire accepted state unchanged. A log overflow must recover old state before eviction and refill a complete window before discarding it again.

@@ -58,7 +58,7 @@ RESEARCH := $(wildcard proto/semantics/*.c)
 $(BUILD)/research: $(RESEARCH) proto/semantics/lab.h $(BUILD)/libquad.a
 	$(CC) $(CFLAGS) $(RESEARCH) $(BUILD)/libquad.a -lm -o $@
 
-research: $(BUILD)/research observations interfaces
+research: $(BUILD)/research observations interfaces plan-test
 	./$(BUILD)/research
 
 # Second research series. Reuse the stateless test clock for boundary checks.
@@ -160,6 +160,12 @@ $(BUILD)/quad-plan: $(PLANNER) $(PLAN_HEADERS) $(BUILD)/libquad.a
 .PHONY: plan
 plan: $(BUILD)/quad-plan
 
+PLAN_CORE := $(filter-out proto/plan/main.c,$(PLANNER))
+PLAN_TESTS := $(wildcard proto/plan/tests/*.c)
+$(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.a
+	$(CC) $(CFLAGS) -Iproto/plan $(PLAN_CORE) $(PLAN_TESTS) $(BUILD)/libquad.a -lm -o $@
+
 .PHONY: plan-test
-plan-test: $(BUILD)/quad-plan
+plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/test.sh ./$(BUILD)/quad-plan
+	./$(BUILD)/plan-test

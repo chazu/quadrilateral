@@ -1,0 +1,11 @@
+// Hidden state changes can never change this observation.
+#Static: #Phenomenon & {
+    x: bool, u: bool, y: bool, seen: bool
+    update: .y == .u
+    query: .seen == (.x || !.x)
+}
+cell: #Static
+set: #Population & { lanes: 17, history: 0 }
+reg: #Register & {before: "cell.x", after: "cell.y"}
+cmd: #Command & {path: "cell.u"}
+certain: #Observe & {path: "cell.seen"}
