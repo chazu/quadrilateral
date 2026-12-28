@@ -3,14 +3,14 @@ CFLAGS  ?= -O2 -g
 override CFLAGS += -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Werror -Iinclude -Isrc -Ikernels
 BUILD   ?= build
 
-SRC   := $(wildcard src/*.c src/kernels/*.c src/front/*.c)
+SRC   := $(wildcard src/*.c src/kernels/*.c src/front/*.c src/observe/*.c)
 OBJ   := $(SRC:src/%.c=$(BUILD)/obj/%.o)
 # The standard set of kernels (ADR 0029): a library of its own, and no part of libquad.a.
 KSRC  := $(wildcard kernels/*.c)
 KOBJ  := $(KSRC:kernels/%.c=$(BUILD)/obj/std/%.o)
 TSRC  := $(wildcard tests/*.c)
 TOBJ  := $(TSRC:tests/%.c=$(BUILD)/obj/tests/%.o)
-HDR   := $(wildcard include/quad/*.h) $(wildcard src/*.h) $(wildcard src/front/*.h) $(wildcard tests/*.h) tests/tests.def \
+HDR   := $(wildcard include/quad/*.h) $(wildcard src/*.h) $(wildcard src/front/*.h) $(wildcard src/observe/*.h) $(wildcard tests/*.h) tests/tests.def \
          $(wildcard kernels/*.h)
 
 .PHONY: all test asan clean
@@ -42,8 +42,12 @@ $(BUILD)/test: $(TOBJ) $(BUILD)/libquadkernels.a $(BUILD)/libquad.a
 $(BUILD)/quad: tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a $(HDR)
 	$(CC) $(CFLAGS) tools/quad.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
-test: $(BUILD)/test research
+.PHONY: production-test
+production-test: $(BUILD)/test $(BUILD)/quad
 	./$(BUILD)/test
+	sh tests/production.sh ./$(BUILD)/quad
+
+test: production-test research
 
 # The same tests with the address and undefined-behaviour sanitizers.
 asan:

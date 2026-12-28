@@ -316,6 +316,15 @@ typedef struct {
     QiUse    use;
 } QiDep;
 
+/* Observations are ordered by their public names. An alias retains its
+ * source path but resolves to the same cell as its canonical path. */
+typedef enum { QI_TRUTH } QiObservationMode;
+typedef struct {
+    const char *name, *path;
+    QiObservationMode mode;
+    uint32_t cell;
+} QiObservation;
+
 typedef struct QIr {
     int8_t        tick_scale;    /* the scale of the world's tick: the scale of %time */
     const char  **bases;         /* the declared base dimensions: base Q_NSI + i */
@@ -342,6 +351,8 @@ typedef struct QIr {
     uint32_t      ndeps;
     QiOpUse      *ops;           /* the things that name an operation of a kernel, in the order of the phenomena */
     uint32_t      nops;
+    QiObservation *observations;
+    uint32_t      nobservations;
     void         *mem;           /* owns the strings and the arrays */
 } QIr;
 

@@ -231,6 +231,10 @@ char *qi_text(const QIr *ir)
                               cell_path(ir, mp->binds[s2].cell));
         }
     }
+    for (uint32_t i = 0; i < ir->nobservations; i++) {
+        const QiObservation *v = &ir->observations[i];
+        qf_buf_printf(&b, "observe %s: bool %s -> %s\n", v->name, v->path, ir->cells[v->cell].path);
+    }
     qf_buf_puts(&b, "dependencies\n");
     for (uint32_t i = 0; i < ir->ndeps; i++) {
         const QiDep *d = &ir->deps[i];
@@ -286,6 +290,7 @@ void qi_free(QIr *ir)
 QIr *qi_compile(const char *const *names, const char *const *sources, size_t n, const QiOptions *opt, char **diagnostics)
 {
     Front *f = qf_new();
+    f->program = true;
     QIr *ir = qf_load(f, names, sources, n) ? qf_elaborate(f, opt) : NULL;
     if (diagnostics) {
         Buf b = { 0 };

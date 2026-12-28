@@ -2158,6 +2158,7 @@ bool qf_load(Front *c, const char *const *names, const char *const *sources, siz
     }
     bool ok = qf_parse(c, PRELUDE_FILE, prelude, &c->decls);
     ok &= qf_parse(c, PRELUDE_FILE, prelude_quad, &c->decls);
+    if (c->program) ok &= qf_parse(c, PRELUDE_FILE, qi_query_prelude, &c->decls);
     size_t own = c->decls.n;
     for (size_t i = 0; i < n; i++) ok &= qf_parse(c, names[i], sources[i], &c->decls);
     /* the package of the prelude has only the prelude's declarations */

@@ -410,6 +410,7 @@ typedef struct { uint32_t type; U32Vec path; Loc loc; } DerivedMark;
 /* --- the front end -------------------------------------------------------------------- */
 
 typedef struct Front {
+    bool      program;       /* compile the public execution declarations */
     QfArena  *arena;        /* syntax trees and their strings */
     SymTable  syms;
     VEC(Diag) diags;
@@ -672,6 +673,8 @@ QfNode  *fs_generalise(QfOp *c, QfStore *out, QfNode *a, QfNode *b);
  *
  * The result does not depend on the order of the sources or on the order of
  * the declarations in a source. */
+extern const char qi_query_prelude[];
+bool qi_compile_queries(Front *f, QIr *ir);
 bool     qf_load(Front *f, const char *const *names, const char *const *sources, size_t n);
 /* The result of a load as text: the kinds, the types with their expansions,
  * the features, the instances, and the constraint records. The content hash

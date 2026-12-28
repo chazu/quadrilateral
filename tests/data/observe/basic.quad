@@ -1,0 +1,5 @@
+#Flag: #Phenomenon & { active:bool, inverse:bool, law: .inverse == !.active }
+#Active: #Observe & { path:"flag.active" }
+flag: #Flag
+signal: #Active
+opposite: #Observe & {path: "flag.inverse"}

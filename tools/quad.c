@@ -6,6 +6,7 @@
 
 #include "kernels.h"
 #include "quad/ir.h"
+#include "quad/observe.h"
 #include "quad/world.h"
 
 /* quad: a command-line tool for Quadrilateral source.
@@ -20,6 +21,7 @@
  *   --until TIME    runs the world to this time: 1000s, 20min, 2h, 1d
  *   --every TIME    prints a row at each step of this length
  *   --show PATHS    the cells to print, with commas: roomA.temperature,wall.power
+ *   --observe NAMES print named observations (a comma list or *)
  *   --seed N        the seed of the world (the default is 1)
  *   --switch P=M@T  switches the phenomenon P to its model M at the time T, with
  *                   the map that the content gives: roomB=fine@200s
@@ -46,7 +48,7 @@ static void usage(void)
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
-          "                        [--laws] [--check-kernels]\n"
+          "                        [--laws] [--check-kernels] [--observe NAME,NAME]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -274,6 +276,22 @@ static bool switches_to(const QIr *ir, QWorld *w, Switch *sw, size_t nsw, int64_
     }
 }
 
+static bool observations(const QIr *ir, const QWorld *w, const bool *selected, bool table)
+{
+    for (uint32_t i = 0; i < ir->nobservations; i++) if (selected[i]) {
+        QoValue v;
+        if (qo_read(ir, w, i, &v) != QW_OK) {
+            fprintf(stderr, "quad: cannot read %s\n", ir->observations[i].name);
+            return false;
+        }
+        char text[512];
+        qo_format(v, text, sizeof text);
+        if (table) printf("  %14s", text);
+        else printf("%s  %s\n", ir->observations[i].name, text);
+    }
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -287,7 +305,7 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    const char *names[64], *until_text = NULL, *every_text = NULL, *show = NULL;
+    const char *names[64], *until_text = NULL, *every_text = NULL, *show = NULL, *observe = NULL;
     char *sources[64];
     size_t n = 0, nsw = 0;
     uint64_t seed = 1;
@@ -317,6 +335,7 @@ int main(int argc, char **argv)
         if (!strcmp(a, "--until")) until_text = argv[++i];
         else if (!strcmp(a, "--every")) every_text = argv[++i];
         else if (!strcmp(a, "--show")) show = argv[++i];
+        else if (!strcmp(a, "--observe")) observe = argv[++i];
         else if (!strcmp(a, "--seed")) seed = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(a, "--switch") || !strcmp(a, "--set")) {
             const char *v = argv[++i], *eq = strchr(v, '='), *at = eq ? strchr(eq, '@') : NULL;
@@ -393,6 +412,27 @@ int main(int argc, char **argv)
         }
     }
 
+    bool *selected = calloc(ir->nobservations + 1, sizeof *selected);
+    if (!selected) { qi_free(ir); return 1; }
+    if (observe && strcmp(observe, "*")) {
+        char *list = strdup(observe);
+        bool ok = list && *list;
+        for (char *p = ok ? strtok(list, ",") : NULL; p; p = strtok(NULL, ",")) {
+            uint32_t i = qo_find(ir, p);
+            if (i == QI_NONE || selected[i]) { ok = false; break; }
+            selected[i] = true;
+        }
+        free(list);
+        if (!ok) {
+            fprintf(stderr, "quad: invalid observation list %s\n", observe);
+            free(selected);
+            qi_free(ir);
+            return 2;
+        }
+    } else if (observe || !show) {
+        for (uint32_t i = 0; i < ir->nobservations; i++) selected[i] = true;
+    }
+
     /* the cells to print: the ones that --show names, or every field */
     const QiCell **cols = calloc(ir->ncells + 1, sizeof *cols);
     size_t ncols = 0;
@@ -407,7 +447,7 @@ int main(int argc, char **argv)
             cols[ncols++] = c;
         }
         free(list);
-    } else {
+    } else if (!ir->nobservations && !observe) {
         for (uint32_t i = 0; i < ir->ncells; i++)
             if (!ir->cells[i].inner) cols[ncols++] = &ir->cells[i];
     }
@@ -434,6 +474,7 @@ int main(int argc, char **argv)
             format_value(ir, w, cols[i], text, sizeof text);
             printf("%-*s  %s %s\n", (int) width, cols[i]->path, text, cell_unit(ir, cols[i]));
         }
+        if (!status && !observations(ir, w, selected, false)) status = 1;
     } else {
         /* a table: one row for each step */
         printf("%-10s", "time [s]");
@@ -442,6 +483,8 @@ int main(int argc, char **argv)
             snprintf(text, sizeof text, "%s%s%s%s", cols[i]->path, *u ? " [" : "", u, *u ? "]" : "");
             printf("  %*s", 14, text);
         }
+        for (uint32_t i = 0; i < ir->nobservations; i++)
+            if (selected[i]) printf("  %14s", ir->observations[i].name);
         putchar('\n');
         for (int64_t t = 0; !status; t = t + every > until ? until : t + every) {
             if (!switches_to(ir, w, sw, nsw, t)) {
@@ -461,10 +504,12 @@ int main(int argc, char **argv)
                 format_value(ir, w, cols[i], text, sizeof text);
                 printf("  %*s", (int) (head > 14 ? head : 14), text);
             }
+            if (!observations(ir, w, selected, true)) status = 1;
             putchar('\n');
             if (t >= until) break;
         }
     }
+    free(selected);
     free(cols);
     qw_free(w);
     qi_free(ir);

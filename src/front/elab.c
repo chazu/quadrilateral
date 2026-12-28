@@ -5165,6 +5165,7 @@ QIr *qf_elaborate(Front *f, const QiOptions *opt)
     /* after the start: the pass uses the size of each stock at the start */
     if (f->nerrors == errors0) gains(&e);
     QIr *ir = f->nerrors == errors0 ? finish(&e) : NULL;
+    if (ir && f->program && !qi_compile_queries(f, ir)) ir = NULL;
 
     VEC_FREE(conn0);
     for (size_t c = 0; c < e.conns.n; c++) {
