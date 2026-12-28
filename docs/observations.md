@@ -209,3 +209,9 @@ The exhaustive test compares every ordered pair of three-node graphs with an ind
 A `#Pipe` reads another rule's membership by name. The compiler orders same-boundary inputs and rejects cycles without a legal delay. Use `timing:"next"` and `support:"presence"` for a join of the previous output with the previous input. The first transition uses the identity relation. A selection edit at a fixed time cannot advance the delayed output. An explicit advance of `qrel_revise` does so once. Joint checkpoints retain the preceding result for each delayed rule.
 
 The name `quad.#Pipe` always denotes the built-in declaration. A file that defines its own `#Pipe` keeps its type. See [the pipeline example](../tests/data/observe/counts.quad).
+
+### Positive feedback
+
+Use `#Entail` to let a base or positive membership row narrow a world Boolean to true. [The feedback program](../tests/data/observe/feedback-rule.quad) derives a path, narrows a cell and supplies another path through a law. A retraction starts a new epoch and removes the unsupported cycle. The rule reads every entailed input independent of subscriber demand. The runtime keeps the compiled program alive while the network needs it.
+
+The compiler rejects delayed and counted feedback, unknown targets and feedback into a static finite projection. A propagation budget stop cannot authorize a complete frame.

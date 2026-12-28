@@ -3,6 +3,7 @@
 
 #include "front/front.h"
 #include "observe/guard.h"
+#include "observe/feedback.h"
 #include "quad/kernels.h"
 
 /* Builds a world from an IR, through the C API of quad/world.h (ADR 0011
@@ -405,6 +406,7 @@ QwStatus qi_instantiate_group(const QIr *ir, uint64_t seed, const QiOptions *opt
         s = qw_instance(w, life->name, &id);
         if (!s && life->when) s = qw_exists_when(w, id, life->when);
     }
+    if (!s && ir->relations && ir->relations->entails) s = qw_add_feedback(w, ir);
     for (uint32_t i = 0; i < taken; i++) free(names[i]);
     free(names);
     free(kinds);

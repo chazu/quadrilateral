@@ -3,6 +3,7 @@
 #include "group.h"
 #include "batch.h"
 #include "observe/guard.h"
+#include "observe/feedback.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -141,6 +142,7 @@ struct QkCall {
 
 struct QWorld {
     QNet      *net;
+    QrelFeedback *feedback;
     uint64_t   seed;
     int8_t     tick;
 
@@ -576,6 +578,7 @@ QWorld *qw_new(uint64_t seed, int8_t tick_scale)
 void qw_free(QWorld *w)
 {
     if (!w) return;
+    qrel_feedback_free(w->feedback);
     for (size_t i = 0; i < w->ngflows; i++) free((char *) w->gflows[i].f.model);
     free(w->gflows);
     free(w->ggains);
@@ -1564,9 +1567,20 @@ static QwStatus audit_output(QWorld *w, OpCtx *o)
     return QW_OK;
 }
 
+QwStatus qw_add_feedback(QWorld *w, const QIr *ir)
+{
+    if (w->feedback) return QW_EDUP;
+    return qrel_feedback_new(w,ir,&w->feedback);
+}
+
 static QwStatus settle(QWorld *w)
 {
     QnStatus s = qn_propagate(w->net);
+    if (w->feedback) {
+        if (s == QN_BUDGET) return fail(w,QW_EINAPPLICABLE,"propagation budget before relation closure");
+        QwStatus status = qrel_feedback_status(w->feedback);
+        if (status) return fail(w,status,"could not derive positive relation support");
+    }
     if (w->op_failed) return fail(w, QW_EKERNEL, "%s", w->op_msg);
     if (w->narrow_failed) {
         w->narrow_failed = false;
@@ -3730,7 +3744,7 @@ QwStatus qw_stage_world(QWorld *w, QWorld *b)
         return fail(w, QW_EKERNEL, "the batch requires an isolated, snapshot-capable world");
     if (w->seed != b->seed || w->tick != b->tick || structure_hash(w) != structure_hash(b) ||
         w->nnctx != b->nnctx || w->nopctx != b->nopctx ||
-        !qn_same_layout(w->net, b->net, w->nopctx + w->nnctx))
+        !!w->feedback != !!b->feedback || !qn_same_layout(w->net, b->net, w->nopctx + w->nnctx + !!w->feedback))
         return fail(w, QW_ESNAPSHOT, "the batch requires the same world, seed and laws");
     for (size_t i = 0; i < w->ncells; i++) {
         const CellInfo *p = &w->cells[i], *q = &b->cells[i];

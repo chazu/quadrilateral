@@ -73,4 +73,41 @@ void qi_facts_text(Buf *b, const QIr *ir)
         qf_buf_printf(b,"relation %s %s input=%s matches=%u\n",r->name,mode[r->mode],
                       qrel_table(s,r->input),r->length);
     }
+    for (unsigned i=0; i<s->entails; i++) {
+        const QiEntailment *q=s->tells+i;
+        qf_buf_printf(b,"entail %s: %s(%s,%s) narrows %s to true\n",q->name,qrel_table(s,q->table),
+                      s->names[q->key/s->size],s->names[q->key%s->size],ir->cells[q->cell].path);
+    }
+}
+
+bool qi_feedback(Front *f, QIr *ir, const InstInfo **order)
+{
+    QiRelations *s=ir->relations;
+    for (size_t j=0; j<f->insts.n; j++) {
+        const InstInfo *in=order[j];
+        if (!qi_has_role(f,in,"quad.#Entail")) continue;
+        if (!s || !qi_structural(f,in)) goto bad;
+        if (!s->tells) s->tells=qf_alloc(ir->mem,f->insts.n*sizeof *s->tells);
+        const QfNode *arc=qi_field(f,in->node,"row");
+        if (!arc) goto bad;
+        uint32_t key=qrel_key(s,qi_string(f,ir,arc,"source"),qi_string(f,ir,arc,"target"));
+        uint32_t table=qrel_find(s,qi_string(f,ir,in->node,"from"));
+        uint32_t cell=qi_cell_index(ir,qi_string(f,ir,in->node,"path"));
+        if (key==QI_NONE || table==QI_NONE || cell==QI_NONE) goto bad;
+        const QiCell *c=&ir->cells[cell];
+        if (c->domain!=QI_SET || strcmp(ir->enums[c->kind].name,"bool") || c->inner || c->model!=QI_NONE) goto bad;
+        for (uint32_t t=table; t; t=s->rules[t-1].input) {
+            QiRuleMode mode=s->rules[t-1].mode;
+            if (mode!=QREL_PRESENT && mode!=QREL_CLOSURE) goto bad;
+        }
+        /* Do not permit a static transition projection to bypass a
+         * current-epoch obligation. */
+        if (ir->relation) goto bad;
+        s->tells[s->entails++]=(QiEntailment){qi_keep_string(ir,in->name),table,key,cell};
+        continue;
+bad:
+        qf_diag(f,true,in->decls.v[0]->loc,"%s: feedback requires a positive current rule and a world Boolean",in->name);
+        return false;
+    }
+    return true;
 }

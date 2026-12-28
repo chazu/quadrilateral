@@ -255,3 +255,37 @@ void test_relations_time(void)
     CHECK(!qp_support(v,next,qrel_key(s,"a","b")));
     qp_forget(saved); qp_release(v); qp_close(m); qi_free(ir);
 }
+
+void test_relation_feedback(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/feedback-rule.quad");
+    if (!ir) return;
+    QWorld *w=NULL;
+    CHECK(!qi_instantiate(ir,1,NULL,&w,NULL));
+    QoStream *stream=qo_subscribe(ir,1,2);
+    QoReplica *reader=qo_replica(ir,1);
+    const QoFrame *frame;
+    qn_set_budget(qw_net(w),1);
+    CHECK(qw_run(w,0)==QW_EINAPPLICABLE);
+    CHECK(qo_sample(stream,w,NULL,&frame)==QW_EINAPPLICABLE && !qo_revision(reader));
+    qn_set_budget(qw_net(w),0);
+    CHECK(!qw_run(w,0));
+    unsigned table=qrel_find(ir->relations,"paths"), key=qrel_key(ir->relations,"a","d");
+    QWorld *fresh=NULL;
+    for (unsigned t=1; t<=50; t++) {
+        uint64_t seed=1+(t%2);
+        CHECK(!qw_input_set(w,"p.seed",seed));
+        CHECK(!qo_sample(stream,w,NULL,&frame) && !qo_apply(reader,frame));
+        CHECK(qw_get_set(w,"p.final")==((t%2) ? 2u:3u));
+        CHECK(qo_support(reader,table,key)==(int)(t%2));
+        CHECK(!qi_instantiate(ir,1,NULL,&fresh,NULL));
+        CHECK(!qw_input_set(fresh,"p.seed",seed) && !qw_run(fresh,0));
+        for (uint32_t i=0; i<ir->ncells; i++)
+            CHECK(qn_get_set(qw_network(fresh),i)==qn_get_set(qw_network(w),i));
+        qw_free(fresh);
+    }
+    qo_unsubscribe(stream); qo_release(reader);
+    qi_free(ir);
+    CHECK(!qw_input_set(w,"p.seed",2) && qw_get_set(w,"p.final")==2);
+    qw_free(w);
+}

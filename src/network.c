@@ -1184,6 +1184,7 @@ QnStatus qn_propagate(QNet *net)
 }
 
 void qn_set_budget(QNet *net, uint64_t runs) { net->budget = runs; }
+bool qn_settled(const QNet *net) { return !net->propagating && !net->qcount && !net->contradicted; }
 uint64_t qn_runs(const QNet *net) { return net->runs; }
 
 /* --- groups ------------------------------------------------------------------------- */

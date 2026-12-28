@@ -202,6 +202,7 @@ QnStatus qn_propagate(QNet *net);
  * the default. */
 void     qn_set_budget(QNet *net, uint64_t runs);
 uint64_t qn_runs(const QNet *net);   /* all propagator runs so far */
+bool qn_settled(const QNet *net);
 bool     qn_contradicted(const QNet *net, QnCell *where);
 /* The propagator that ran when the contradiction came: its number in the
  * order in which the propagators were added, from 0. False if the network has

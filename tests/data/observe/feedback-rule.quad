@@ -1,0 +1,18 @@
+// A proof of a->c sets reached. The value propagates to an alias,
+// which supplies c->d. The final path also supports the original claim.
+#Node:#Phenomenon & {
+    seed:bool, edge:bool, reached:bool, relay:bool, final:bool
+    rule: .relay == .reached
+}
+p:#Node & {edge:true}
+a:#Observe & {path:"p.seed"}
+b:#Observe & {path:"p.edge"}
+c:#Observe & {path:"p.relay"}
+d:#Observe & {path:"p.final"}
+one:#Fact & {field:"a",row:{source:"a",target:"b"}}
+two:#Fact & {field:"b",row:{source:"b",target:"c"}}
+three:#Fact & {field:"c",row:{source:"c",target:"d"}}
+four:#Fact & {field:"d",row:{source:"a",target:"b"}}
+paths:#Rule & {body:#Follow,timing:"closure",support:"presence"}
+feed:#Entail & {from:"paths",row:{source:"a",target:"c"},path:"p.reached"}
+finish:#Entail & {from:"paths",row:{source:"a",target:"d"},path:"p.final"}

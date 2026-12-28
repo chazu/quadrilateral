@@ -40,6 +40,7 @@ void *qf_xrealloc(void *p, size_t n);
 
 typedef struct QfArena QfArena;
 QfArena *qf_arena_new(void);
+void     qf_arena_retain(QfArena *a);
 void     qf_arena_free(QfArena *a);
 void    *qf_alloc(QfArena *a, size_t n);   /* zeroed; freed with the arena */
 void    *qf_alloc_raw(QfArena *a, size_t n);   /* not zeroed */

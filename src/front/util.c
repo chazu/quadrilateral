@@ -1,6 +1,7 @@
 #include "front/front.h"
 
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +34,7 @@ typedef struct Chunk {
     char          data[];
 } Chunk;
 
-struct QfArena { Chunk *top; Chunk *spare; };   /* spare: one released chunk, kept for reuse */
+struct QfArena { Chunk *top; Chunk *spare; atomic_uint references; };   /* spare: one released chunk, kept for reuse */
 
 void *qf_xmalloc(size_t n)
 {
@@ -58,12 +59,17 @@ void *qf_xrealloc(void *p, size_t n)
 
 QfArena *qf_arena_new(void)
 {
-    return qf_xcalloc(1, sizeof(QfArena));
+    QfArena *a = qf_xcalloc(1, sizeof(QfArena));
+    atomic_init(&a->references, 1);
+    return a;
 }
+
+/* Worlds with rule feedback retain the immutable program arena. */
+void qf_arena_retain(QfArena *a) { atomic_fetch_add(&a->references, 1); }
 
 void qf_arena_free(QfArena *a)
 {
-    if (!a) return;
+    if (!a || atomic_fetch_sub(&a->references, 1) != 1) return;
     Chunk *ch = a->top;
     while (ch) {
         Chunk *prev = ch->prev;

@@ -164,6 +164,7 @@ static bool expired(const QoStream *s, const QWorld *w, const QiObservation *q)
 QwStatus qo_sample(QoStream *s, const QWorld *w, const bool *demand, const QoFrame **out)
 {
     if (!s || !w || !out) return QW_ENAME;
+    if (!qn_settled(qw_network(w))) return QW_EINAPPLICABLE;
     QoReplica *r = s->head;
     if (r->revision == UINT64_MAX) return QW_ETIME;
     bool reset = r->lineage != qw_lineage(w);

@@ -21,10 +21,16 @@ typedef struct {
     QiMatchIndex left, right, result;
 } QiRule;
 
+typedef struct {
+    const char *name;
+    uint32_t table, key, cell;
+} QiEntailment;
 typedef struct QiRelations {
     uint32_t size, keys, nfacts, tables;
     const char **names;
     QiFact *facts;
+    uint32_t entails;
+    QiEntailment *tells;
     uint32_t *order;        /* same-boundary topological order */
     QiRule *rules; /* table 1 is rules[0] */
 } QiRelations;

@@ -20,4 +20,5 @@ void qi_composition_text(Buf *out, const QIr *ir);
 bool qi_compile_facts(Front *f, QIr *ir, const InstInfo **order);
 void qi_facts_text(Buf *b, const QIr *ir);
 bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order);
+bool qi_feedback(Front *f, QIr *ir, const InstInfo **order);
 #endif

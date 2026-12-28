@@ -130,3 +130,14 @@ grep -q 'same-time rule cycle' "$d/log"
 sed 's/timing:"closure"/timing:"negation"/' "$dir/counts.quad" >"$d/negate"
 if "$quad" check "$d/negate" >"$d/log" 2>&1; then exit 1; fi
 grep -q 'unsupported relation' "$d/log"
+for order in forward reverse; do
+    if [ "$order" = forward ]; then cp "$dir/feedback-rule.quad" "$d/rule"
+    else sed -e 's/^feed:/zfeed:/' -e 's/^finish:/afinish:/' "$dir/feedback-rule.quad" >"$d/rule"; fi
+    "$quad" run "$d/rule" --changes --until 2 --every 1 \
+        --set p.seed=true@1 --set p.seed=false@2 >"$d/$order"
+done
+cmp "$d/forward" "$d/reverse"
+grep -q '^relation=paths source=a target=d delta=-1' "$d/reverse"
+sed 's/timing:"closure"/timing:"next"/' "$dir/feedback-rule.quad" >"$d/future"
+if "$quad" check "$d/future" >"$d/err" 2>&1; then exit 1; fi
+grep -q 'positive current rule' "$d/err"
