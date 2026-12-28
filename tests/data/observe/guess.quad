@@ -1,0 +1,14 @@
+// A path exists for every finite word. The next input must match the
+// chosen bit. No causal strategy can choose it before seeing that input.
+#Guess: #Phenomenon & {
+    data:bool, ready:bool, input:bool, valid:bool
+    next:bool, keep:bool
+    accept: .valid == (.ready || (.data && .input) || (!.data && !.input))
+}
+law: #Guess & {valid:true, keep:false}
+population: #Population & {lanes:1, history:64}
+data: #Register & {before:"law.data", after:"law.next", initial:false}
+ready: #Register & {before:"law.ready", after:"law.keep", initial:true}
+bit: #Command & {path:"law.input"}
+answer: #Observe & {path:"law.data"}
+owner: #Authority & {inputs:"all", reads:"state", choose:"successor", publish:"batch"}

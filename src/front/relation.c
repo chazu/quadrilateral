@@ -144,4 +144,5 @@ void qi_relation_text(Buf *b, const QIr *ir)
                   (unsigned long long)r->search_nodes);
     qi_recovery_text(b,ir);
     qi_composition_text(b,ir);
+    qi_authority_text(b,ir);
 }

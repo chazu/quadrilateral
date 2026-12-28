@@ -162,3 +162,11 @@ printf 'sample 10 0 0\nsample 20 0 0\ncorrect 1 ?\ncorrect 1 10 10\nseal\n' | \
     "$quad" run "$dir/clock.quad" --trace - --verify >"$d/history-event"
 grep -q '^+ warning history possible' "$d/history-event"
 grep -q '^+ warning sealed forced' "$d/history-event"
+"$quad" explain "$dir/guess.quad" >"$d/guess"
+grep -q 'strategy=refused' "$d/guess"
+grep -q '^state=2 removed=2 defeating-command=' "$d/guess"
+sed 's/inputs:"all"/inputs:"set",allowed:1/' "$dir/guess.quad" >"$d/known"
+"$quad" ir "$d/known" | grep -q 'strategy=causal'
+sed 's/reads:"state"/reads:"output"/' "$dir/authority.quad" >"$d/norights"
+if "$quad" check "$d/norights" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'authority requires' "$d/log"

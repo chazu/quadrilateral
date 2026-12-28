@@ -255,3 +255,9 @@ A timeline keeps a bounded suffix of endpoint evidence and a compacted summary b
 Use `correct INDEX LOW HIGH` to replace a reading, or `correct INDEX ?` to withdraw it. Indices start at one. The evaluator privately replays the suffix before accepting the edit. Impossible evidence or an expired record leaves the public state unchanged. `seal` closes the current interval against further edits. It succeeds only when every level has a forced or excluded answer. A possible hit prevents sealing.
 
 World snapshots include rates, scheduled inputs, evidence, prefix summaries and seals. Restore revokes prior forecast permissions. The state hash includes this evidence and excludes tentative permissions. The supported speed range is zero through one million quanta per tick. The compiler and runtime enforce bounded integer arithmetic. Use a fresh prediction after a restore.
+
+## Authority over a successor
+
+A declaration of `#Authority` must specify `reads:"state"`, `choose:"successor"` and `publish:"batch"`. Use `inputs:"all"` or `inputs:"set"` with a positive command mask called `allowed`. The environment supplies the current command before the evaluator chooses. The production profile requires one lane and a known initial state.
+
+Inspect the [causal choice](../tests/data/observe/authority.quad) and the [future guess](../tests/data/observe/guess.quad) with `quad explain`. The first program can stay within a set of states that always admit a successor. The second can answer any given finite sequence offline. It cannot commit a first choice that survives both possible next commands. The compiler reports the defeating command and removal round. The C API offers `qa_strategy` and `qa_choose` in `quad/authority.h`.

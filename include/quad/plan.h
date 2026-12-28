@@ -59,6 +59,7 @@ typedef struct QiRelation {
     bool total, deterministic;
     QpRecovery recovery;
     const QiComposition *composition;
+    const struct QiAuthority *authority;
     const QiRelations *relations;
 } QiRelation;
 

@@ -19,7 +19,8 @@ const char qi_query_prelude[] =
     "#Pipe: #Rule & {from:text}\n"
     "#Entail: {from:text, row:#Arc, path:text}\n"
     "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text}\n"
-    "#Crossing: {timeline:text,level:%count}\n";
+    "#Crossing: {timeline:text,level:%count}\n"
+    "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count}\n";
 
 bool qi_has_role(Front *f, const InstInfo *in, const char *type)
 {
@@ -344,6 +345,7 @@ bool qi_compile_queries(Front *f, QIr *ir)
             qf_diag(f,true,order[0]->decls.v[0]->loc,"%s: invalid timeline dependency %s",t->name,t->watch);
     }
     bool ok = !f->nerrors && qi_compile_relation(f, ir, order);
+    if (ok) ok = qi_compile_authority(f, ir, order);
     if (ok) ok = qi_compile_facts(f, ir, order) && qi_compile_rules(f, ir, order) && qi_feedback(f, ir, order);
     free(order);
     return ok && !f->nerrors;
