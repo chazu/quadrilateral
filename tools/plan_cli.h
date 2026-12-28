@@ -3,7 +3,7 @@
 #include "quad/plan.h"
 typedef struct {
     const char *from, *to, *input;
-    const char *trace;
+    const char *trace, *policy;
     bool joint, verify, quiet;
 } PlanArgs;
 int plan_run(const QIr *ir, const PlanArgs *opt);

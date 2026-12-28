@@ -136,3 +136,11 @@ The monitor advances a prefix checkpoint before expiring a frame. It replays all
 Replay has a separate guarantee. Enumerate the possible sets of states after every legal prefix, including omitted packets. Merge sets only when all future observations and refusals agree. Then follow pairs under common complete packets. Removing pairs without predecessors gives the least suffix length for each field projection, the entire possible set and predictive behavior. An incoming cycle permits arbitrarily long ambiguous suffixes.
 
 `QP_PERSISTENT` means that ambiguity can last indefinitely. `QP_UNKNOWN` means no proof. The `proof` field limits the number of reachable sets. Zero disables inference. The compiler also bounds partition work and graph size. The direct evaluator remains available. Inspect `QiRelation.recovery` in C. The witness gives two prefixes, a common suffix and a distinguishing continuation. The common word can repeat in a persistence witness.
+
+### Execution policies
+
+`qp_open` uses continuous evaluation. Pass `QpOptions` to `qp_open_with` or use `--policy` on a CLI trace. Available choices include `continuous`, `incremental`, `deferred` and `auto`. The CLI currently selects automatically. Use `--verify` to check ordered changes and corrected answers against the continuous evaluator and a separate replica.
+
+A stable lane can skip a repeated input if it previously kept the same state set. Deferred evaluation drops the live vector. Before the first full window, it uses the actual prior. Later it tries reachable prefixes until one accepts the complete suffix. The certificate proves agreement on future answers and refusals for every successful start. Current projections can use a shorter bound. A request for the detailed state from `qp_state` can still return `QW_EINAPPLICABLE` when the retained histories disagree.
+
+A missing packet can break the suffix guarantee. The evaluator restores live state before evicting the necessary evidence. It can resume replay after a full window of complete packets. Every reading must pass validation before eviction. `qp_storage` reports live, evidence, validation, selected view and delivery storage separately.

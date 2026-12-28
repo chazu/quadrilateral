@@ -6,6 +6,12 @@ struct QpMonitor {
     const QIr *ir;
     const QiRelation *law;
     QpHistory *history;
+    QpOptions opt;
+    uint32_t complete;
+    uint8_t *stable;
+    QpEvidence previous;
+    bool projected;
+    size_t delta_cap, retro_cap;
     uint64_t *live, *anchor;
     QpRevision *retro;
     QpRow *view;

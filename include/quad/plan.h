@@ -96,6 +96,16 @@ QwStatus qp_between(const QpHistory *history, uint32_t lane, int64_t from, int64
 /* A joint subscription. An empty selection withdraws all answers.
  * A field change withdraws the previous schema before inserting the new
  * tuples, even if their integer encodings coincide. */
+typedef enum { QP_CONTINUOUS, QP_INCREMENTAL, QP_DEFERRED, QP_AUTO } QpPolicy;
+typedef struct {
+    QpPolicy policy;
+    unsigned workers;
+    uint64_t promotion_limit; /* maximum recommended replay work, zero for no limit */
+} QpOptions;
+typedef struct {
+    size_t live, evidence, validation, view, delivery;
+} QpStorage;
+const char *qp_policy_name(QpPolicy policy);
 typedef struct { uint32_t lane; uint64_t tuples; } QpRow;
 typedef struct { uint32_t lane; uint64_t remove, add; } QpDelta;
 typedef struct {
@@ -109,7 +119,9 @@ typedef struct {
     unsigned old_fields, fields;
     uint32_t count;
     const QpDelta *changes;
-    uint64_t work, restored;
+    uint64_t work, restored, validations, promoted;
+    QpPolicy policy;
+    const char *reason;
     uint32_t corrections;
     const QpRevision *revised;     /* signed changes at their original valid times */
 } QpFrame;
@@ -123,6 +135,8 @@ typedef struct QpMonitor QpMonitor;
 typedef struct QpReplica QpReplica;
 
 QpMonitor *qp_open(const QIr *ir, uint64_t subscription);
+QwStatus qp_open_with(const QIr *ir, uint64_t subscription, const QpOptions *opt, QpMonitor **out);
+QpStorage qp_storage(const QpMonitor *m);
 void qp_close(QpMonitor *m);
 const QpHistory *qp_history(const QpMonitor *m);
 const QpRow *qp_view(const QpMonitor *m, uint32_t *count);

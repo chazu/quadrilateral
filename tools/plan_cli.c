@@ -87,7 +87,8 @@ int plan_run(const QIr *ir, const PlanArgs *opt)
 
 typedef struct {
     const QIr *ir;
-    QpMonitor *m;
+    QpMonitor *m, *control;
+    const QpFrame *expected;
     QpReplica *replica;
     unsigned fields;
     uint64_t revision, steps, work, changes;
@@ -150,6 +151,7 @@ static QwStatus select_lanes(Run *run, const QpFrame **out, bool fields)
     }
     v.lanes=list;
     QwStatus st=qp_select(run->m,&v,out);
+    if (run->control && qp_select(run->control,&v,&run->expected)!=st) st=QW_ESNAPSHOT;
     free(list);
     return st;
 }
@@ -181,6 +183,7 @@ static QwStatus take_step(Run *run, const QpFrame **out)
     }
     input.overrides=overrides;
     QwStatus st=qp_advance(run->m,&input,out);
+    if (run->control && qp_advance(run->control,&input,&run->expected)!=st) st=QW_ESNAPSHOT;
     free(overrides);
     return st;
 }
@@ -194,14 +197,28 @@ static QwStatus correct(Run *run, const QpFrame **out)
     const QiRelation *r=run->ir->relation;
     if (!v || strtok(NULL,space) || !parse_time(when,&step) || !number(subject,strlen(subject),r->lanes-1,&lane) ||
         !bits(v,strlen(v),r->readings,&reading)) return QW_ETYPE;
-    return qp_correct(run->m,(uint64_t)step,lane,reading,out);
+    QwStatus st=qp_correct(run->m,(uint64_t)step,lane,reading,out);
+    if (run->control && qp_correct(run->control,(uint64_t)step,lane,reading,&run->expected)!=st)
+        return QW_ESNAPSHOT;
+    return st;
 }
 
 static bool verify_view(const Run *run, const QpFrame *f)
 {
-    if (qp_apply(run->replica,f)) return false;
+    const QpFrame *ref=run->expected;
+    if (!ref || ref->count!=f->count || ref->revision!=f->revision || ref->time!=f->time ||
+        ref->fields!=f->fields || ref->corrections!=f->corrections || qp_apply(run->replica,f)) return false;
+    for (uint32_t i=0; i<f->count; i++) {
+        QpDelta x=ref->changes[i],y=f->changes[i];
+        if (x.lane!=y.lane || x.add!=y.add || x.remove!=y.remove) return false;
+    }
+    for (uint32_t i=0; i<f->corrections; i++) {
+        QpRevision x=ref->revised[i],y=f->revised[i];
+        if (x.step!=y.step || x.time!=y.time || x.delta.lane!=y.delta.lane ||
+            x.delta.remove!=y.delta.remove || x.delta.add!=y.delta.add) return false;
+    }
     uint32_t n=0, j=0;
-    const QpRow *rows=qp_view(run->m,&n);
+    const QpRow *rows=qp_view(run->control,&n);
     for (uint32_t i=0; i<run->ir->relation->lanes; i++) {
         uint64_t expected=0;
         if (j<n && rows[j].lane==i) expected=rows[j++].tuples;
@@ -213,8 +230,8 @@ static bool verify_view(const Run *run, const QpFrame *f)
 static void output_frame(const QpFrame *f)
 {
     printf("@%" PRIu64 " previous=%" PRIu64 " step=%" PRIu64 " tick=%" PRId64
-           " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 "\n",
-           f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored);
+           " fields=%x changed=%u work=%" PRIu64 " restored=%" PRIu64 " policy=%s reason=%s\n",
+           f->revision,f->previous,f->step,f->time,f->fields,f->count,f->work,f->restored,qp_policy_name(f->policy),f->reason);
     for (uint32_t j=0; j<f->corrections; j++) {
         const QpRevision *r=&f->revised[j];
         printf("revise step=%" PRIu64 " tick=%" PRId64 " lane=%u remove=%" PRIx64 " add=%" PRIx64 "\n",
@@ -232,13 +249,22 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     FILE *in=!strcmp(opt->trace,"-") ? stdin : fopen(opt->trace,"rb");
     if (!in) { perror(opt->trace); return 2; }
     Run run={.ir=ir,.opt=opt,.fields=(1u<<ir->relation->outputs)-1};
-    run.m=qp_open(ir,1);
-    if (opt->verify) run.replica=qp_replica(ir->relation,1);
+    QpOptions options={.policy=QP_AUTO};
+    if (opt->policy) {
+        unsigned mode=0;
+        while (mode<=QP_AUTO && strcmp(opt->policy,qp_policy_name(mode))) mode++;
+        options.policy=(QpPolicy)mode;
+    }
+    QwStatus open_status=qp_open_with(ir,1,&options,&run.m);
+    if (opt->verify) {
+        run.control=qp_open(ir,1);
+        run.replica=qp_replica(ir->relation,1);
+    }
     size_t capacity=0, lineno=0;
     char *line=NULL;
     int rc=0;
-    if (!run.m || (opt->verify && !run.replica)) {
-        fprintf(stderr,"quad: no feasible prior or cannot allocate observation plan\n");
+    if (!run.m || (opt->verify && (!run.replica || !run.control))) {
+        fprintf(stderr,"quad: cannot open observation plan: %s\n",qw_status_str(open_status ? open_status : QW_ENOMEM));
         rc=1;
     }
     ssize_t len;
@@ -285,6 +311,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
     free(line);
     if (in!=stdin) fclose(in);
     qp_release(run.replica);
+    qp_close(run.control);
     qp_close(run.m);
     return rc;
 }

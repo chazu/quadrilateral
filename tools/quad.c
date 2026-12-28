@@ -52,7 +52,7 @@ static void usage(void)
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
           "                        [--laws] [--check-kernels] [--observe NAME,NAME] [--changes] [--scan]\n"
           "       quad run FILE... --joint [--from X|*] [--input C[:R]] [--to Y|*]\n"
-          "       quad run FILE... --trace FILE|- [--verify] [--quiet]\n"
+          "       quad run FILE... --trace FILE|- [--verify] [--quiet] [--policy NAME]\n"
           "A time is a number and a unit: 1000s, 20min, 2h, 1d.\n",
           stderr);
 }
@@ -364,7 +364,8 @@ int main(int argc, char **argv)
             usage();
             return 2;
         }
-        if (!strcmp(a, "--trace")) plan.trace = argv[++i];
+        if (!strcmp(a, "--policy")) plan.policy = argv[++i];
+        else if (!strcmp(a, "--trace")) plan.trace = argv[++i];
         else if (!strcmp(a, "--from")) plan.from = argv[++i];
         else if (!strcmp(a, "--to")) plan.to = argv[++i];
         else if (!strcmp(a, "--input")) plan.input = argv[++i];
@@ -432,9 +433,9 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.verify || plan.quiet) {
+    if (plan.joint || plan.from || plan.to || plan.input || plan.trace || plan.verify || plan.quiet || plan.policy) {
         bool bad = (plan.trace ? (plan.joint || plan.from || plan.to || plan.input) :
-                    (!plan.joint || plan.verify || plan.quiet)) || nsw || until_text || every_text || show || observe || changes || group;
+                    (!plan.joint || plan.verify || plan.quiet || plan.policy)) || nsw || until_text || every_text || show || observe || changes || group;
         if (bad) usage();
         int result = bad ? 2 : plan_run(ir,&plan);
         qi_free(ir);

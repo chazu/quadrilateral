@@ -1,4 +1,5 @@
 #include "observe/monitor.h"
+#include "observe/recovery.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,24 +63,65 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
     return QW_OK;
 }
 
-QpMonitor *qp_open(const QIr *ir, uint64_t id)
+const char *qp_policy_name(QpPolicy policy)
 {
-    const QiRelation *r = ir ? ir->relation : NULL;
-    if (!r || !id || !(r->prior & r->legal)) return NULL;
-    QpMonitor *m = calloc(1,sizeof *m);
-    if (!m) return NULL;
+    static const char *const names[]={"continuous","incremental","deferred","auto"};
+    return (unsigned)policy <= QP_AUTO ? names[policy] : "invalid";
+}
+
+QpStorage qp_storage(const QpMonitor *m)
+{
+    size_t n=m->law->lanes;
+    return (QpStorage){
+        .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0),
+        .evidence=qp_history_bytes(m->history),
+        .validation=m->anchor ? n*sizeof *m->anchor : 0,
+        .view=m->count*sizeof *m->view,
+        .delivery=m->delta_cap*sizeof *m->delta + m->retro_cap*sizeof *m->retro
+    };
+}
+
+static bool eligible(const QiRelation *r)
+{
+    return !r->edits && r->recovery.observer && r->recovery.predictive <= r->history;
+}
+
+QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonitor **out)
+{
+    if (!out) return QW_ENAME;
+    *out=NULL;
+    QpOptions options=opt ? *opt : (QpOptions){0};
+    const QiRelation *r=ir ? ir->relation : NULL;
+    if (!r || !id || (unsigned)options.policy>QP_AUTO || options.workers>1) return QW_ETYPE;
+    if (!(r->prior & r->legal)) return QW_ECONTRADICTION;
+    if (options.policy==QP_DEFERRED && !eligible(r)) return QW_EINAPPLICABLE;
+    bool cold=(options.policy==QP_AUTO || options.policy==QP_DEFERRED) && eligible(r);
+    QpMonitor *m=calloc(1,sizeof *m);
+    if (!m) return QW_ENOMEM;
     m->ir=ir;
     m->law=r;
+    m->opt=options;
     m->history=qp_history_new(r);
-    m->live=malloc(r->lanes*sizeof *m->live);
-    if (!m->history || !m->live) { qp_close(m); return NULL; }
-    for (unsigned i=0; i<r->lanes; i++) m->live[i]=r->prior & r->legal;
+    if (!m->history) { qp_close(m); return QW_ENOMEM; }
+    if (!cold) {
+        m->live=malloc(r->lanes*sizeof *m->live);
+        if (!m->live) { qp_close(m); return QW_ENOMEM; }
+        for (unsigned i=0; i<r->lanes; i++) m->live[i]=r->prior & r->legal;
+    }
     if (r->edits) {
         m->anchor=malloc(r->lanes*sizeof *m->anchor);
-        if (!m->anchor) { qp_close(m); return NULL; }
+        if (!m->anchor) { qp_close(m); return QW_ENOMEM; }
         memcpy(m->anchor,m->live,r->lanes*sizeof *m->anchor);
     }
-    m->frame=(QpFrame){.subscription=id, .fields=qp_fields(r)};
+    m->frame=(QpFrame){.subscription=id, .fields=qp_fields(r), .policy=cold ? QP_DEFERRED : QP_CONTINUOUS};
+    *out=m;
+    return QW_OK;
+}
+
+QpMonitor *qp_open(const QIr *ir, uint64_t id)
+{
+    QpMonitor *m=NULL;
+    qp_open_with(ir,id,NULL,&m);
     return m;
 }
 
@@ -88,6 +130,7 @@ void qp_close(QpMonitor *m)
     if (!m) return;
     qp_history_free(m->history);
     free(m->anchor);
+    free(m->stable);
     free(m->retro);
     free(m->live);
     free(m->view);
@@ -103,16 +146,50 @@ const QpRow *qp_view(const QpMonitor *m, uint32_t *count)
     return m ? m->view : NULL;
 }
 
+/* A complete suffix synchronizes the proved projection, but the
+ * original seed may reject it. Try reachable prefixes until one fits.
+ * A caller asking for physical state must check uniqueness instead. */
+static uint64_t recover(const QpMonitor *m, uint32_t lane, uint32_t depth, bool exact,
+                        QpFrame *f)
+{
+    const QiRelation *r=m->law;
+    const QpHistory *h=m->history;
+    const QpAutomaton *a=r->recovery.observer;
+    bool prefix=h->used==h->steps;
+    uint32_t n=h->used;
+    if (!exact && m->complete>=depth && n>depth) n=depth;
+    bool seed=prefix && n==h->used;
+    if (!seed && !a) return 0;
+    uint64_t accepted=0;
+    uint32_t candidates=seed ? 1 : a->n;
+    if (f) f->restored++;
+    for (unsigned i=1; i<=candidates; i++) {
+        uint64_t states=seed ? r->prior & r->legal : a->sets[i];
+        for (uint64_t j=h->steps-n+1; j<=h->steps && states; j++) {
+            const QpRecord *row=qp_row(h,j);
+            states=qp_image(r,states,qp_decode(r,row,lane),f ? &f->work : NULL);
+        }
+        if (states) {
+            if (!exact) return states;
+            if (accepted && states!=accepted) return 0;
+            accepted=states;
+        }
+    }
+    return accepted;
+}
+
 QwStatus qp_state(const QpMonitor *m, uint32_t lane, uint64_t *states)
 {
     if (!m || !states || lane>=m->law->lanes) return QW_ENAME;
-    *states=m->live[lane];
+    uint64_t value=m->live && !m->projected ? m->live[lane] : recover(m,lane,0,true,NULL);
+    if (!value) return QW_EINAPPLICABLE;
+    *states=value;
     return QW_OK;
 }
 
 static QpFrame next_frame(const QpMonitor *m)
 {
-    return (QpFrame){.subscription=m->frame.subscription, .previous=m->frame.revision,
+    return (QpFrame){.policy=m->frame.policy,.reason="selection",.subscription=m->frame.subscription, .previous=m->frame.revision,
         .revision=m->frame.revision+1, .step=m->history->steps, .time=m->history->now,
         .old_fields=m->frame.fields, .fields=m->frame.fields};
 }
@@ -137,6 +214,8 @@ static QwStatus publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const 
     free(m->delta);
     free(m->retro);
     m->retro=NULL;
+    m->retro_cap=0;
+    m->delta_cap=cap;
     m->view=view;
     m->count=n;
     m->delta=delta;
@@ -161,7 +240,9 @@ QwStatus qp_select(QpMonitor *m, const QpSelection *v, const QpFrame **out)
             free(fresh);
             return QW_ENAME;
         }
-        fresh[i]=(QpRow){lane,qp_answers(m->law,m->live[lane],f.fields)};
+        uint64_t states=m->live ? m->live[lane] : recover(m,lane,m->law->recovery.fields[f.fields],false,&f);
+        if (!states) { free(fresh); return QW_ESNAPSHOT; }
+        fresh[i]=(QpRow){lane,qp_answers(m->law,states,f.fields)};
     }
     QwStatus st=publish(m,f,fresh,count,out);
     if (st) free(fresh);
@@ -181,6 +262,70 @@ static QwStatus from_states(QpMonitor *m, QpFrame f, const uint64_t *states, con
     return st;
 }
 
+static bool same_evidence(QpEvidence a, QpEvidence b);
+
+static unsigned complete_suffix(const QpMonitor *m, const QpInput *in)
+{
+    if (in->count<m->law->lanes && !qp_complete(m->law,in->base)) return 0;
+    for (unsigned i=0; i<in->count; i++)
+        if (!qp_complete(m->law,in->overrides[i].data)) return 0;
+    return m->complete<m->history->capacity ? m->complete+1 : m->complete;
+}
+
+static QpPolicy policy(const QpMonitor *m, unsigned complete, QpFrame *f)
+{
+    const QiRelation *r=m->law;
+    unsigned h=r->recovery.predictive;
+    QpPolicy requested=m->opt.policy;
+    if (requested==QP_CONTINUOUS || requested==QP_INCREMENTAL) {
+        f->reason="fixed";
+        return requested;
+    }
+    bool prefix=m->history->steps<r->history;
+    if (!eligible(r)) f->reason=r->edits ? "editable" : !r->recovery.observer ? "unproved" :
+        h==QP_PERSISTENT ? "persistent" : "capacity";
+    else if (!prefix && complete<h) f->reason="incomplete-suffix";
+    else if (requested==QP_AUTO && m->opt.promotion_limit &&
+             (uint64_t)r->lanes*h>m->opt.promotion_limit) f->reason="promotion-budget";
+    else if (requested==QP_AUTO && (uint64_t)(h+1)*m->count>=r->lanes) f->reason="broad-demand";
+    else { f->reason=complete<h ? "prior" : "certified"; return QP_DEFERRED; }
+    return QP_INCREMENTAL;
+}
+
+static uint64_t advance_lane(const QpMonitor *m, unsigned lane, QpEvidence data, QpFrame *f)
+{
+    uint64_t old=m->live ? m->live[lane] : recover(m,lane,m->law->recovery.predictive,false,f);
+    return qp_image(m->law,old,data,&f->work);
+}
+
+static QwStatus cold_step(QpMonitor *m, const QpRecord *row, QpFrame f, const QpFrame **out)
+{
+    const QiRelation *r=m->law;
+    if (!r->total || r->readings) {
+        bool shared=!row->count;
+        for (unsigned i=0; shared && i<m->history->used; i++) shared=!m->history->rows[i].count;
+        /* A shared retained suffix permits a single validation only
+         * when the certificate covers it, or it starts at the prior. */
+        shared &= m->history->used==m->history->steps || m->complete>=r->recovery.predictive;
+        for (uint32_t i=0; i<(shared ? 1 : r->lanes); i++) {
+            QpEvidence data=qp_decode(r,row,i);
+            f.validations++;
+            if (!advance_lane(m,i,data,&f)) return QW_ECONTRADICTION;
+        }
+    }
+    QpRow *view=m->count ? malloc(m->count*sizeof *view) : NULL;
+    if (m->count && !view) return QW_ENOMEM;
+    for (unsigned i=0; i<m->count; i++) {
+        unsigned lane=m->view[i].lane;
+        uint64_t after=advance_lane(m,lane,qp_decode(r,row,lane),&f);
+        if (!after) { free(view); return QW_ECONTRADICTION; }
+        view[i]=(QpRow){lane,qp_answers(r,after,f.fields)};
+    }
+    QwStatus status=publish(m,f,view,m->count,out);
+    if (status) free(view);
+    return status;
+}
+
 QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
 {
     if (!m || !out) return QW_ENAME;
@@ -191,18 +336,39 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
     QpFrame f=next_frame(m);
     f.time=in->time;
     f.step++;
-    uint64_t *next=malloc(r->lanes*sizeof *next);
-    if (!next) { free(row.data); return QW_ENOMEM; }
-    unsigned j=0;
-    for (unsigned i=0; i<r->lanes; i++) {
-        QpEvidence e=j<in->count && in->overrides[j].lane==i ? in->overrides[j++].data : in->base;
-        next[i]=qp_image(r,m->live[i],e,&f.work);
-        if (!next[i]) { st=QW_ECONTRADICTION; break; }
+    unsigned complete=complete_suffix(m,in);
+    f.policy=policy(m,complete,&f);
+    uint64_t *next=NULL;
+    uint8_t *stable=NULL;
+    bool projected=m->projected;
+    if (f.policy==QP_DEFERRED) {
+        st=cold_step(m,&row,f,out);
+        if (f.step>m->history->capacity) projected=true;
+    } else {
+        next=malloc(r->lanes*sizeof *next);
+        if (f.policy==QP_INCREMENTAL) stable=calloc(r->lanes,1);
+        if (!next || (f.policy==QP_INCREMENTAL && !stable)) st=QW_ENOMEM;
+        unsigned j=0;
+        if (!m->live) { f.promoted=r->lanes; projected=true; }
+        bool reuse=stable && m->stable && same_evidence(m->previous,in->base);
+        for (unsigned i=0; !st && i<r->lanes; i++) {
+            bool patch=j<in->count && in->overrides[j].lane==i;
+            QpEvidence e=patch ? in->overrides[j++].data : in->base;
+            if (!patch && reuse && m->stable[i]) {
+                next[i]=m->live[i];
+                stable[i]=1;
+            } else {
+                next[i]=advance_lane(m,i,e,&f);
+                if (!next[i]) { st=QW_ECONTRADICTION; break; }
+                if (stable && !patch && m->live && next[i]==m->live[i]) stable[i]=1;
+            }
+        }
+        if (!st) st=from_states(m,f,next,out);
     }
-    if (!st) st=from_states(m,f,next,out);
     if (st) {
         free(row.data);
         free(next);
+        free(stable);
         return st;
     }
     if (m->anchor && m->history->used==m->history->capacity) {
@@ -211,8 +377,13 @@ QwStatus qp_advance(QpMonitor *m, const QpInput *in, const QpFrame **out)
             m->anchor[i]=qp_image(r,m->anchor[i],qp_decode(r,expired,i),&m->frame.work);
     }
     qp_accept(m->history,row);
+    m->complete=complete;
+    m->projected=projected;
+    m->previous=in->base;
     free(m->live);
+    free(m->stable);
     m->live=next;
+    m->stable=stable;
     return QW_OK;
 }
 
@@ -299,6 +470,9 @@ QwStatus qp_correct(QpMonitor *m, uint64_t step, uint32_t lane, QpBits reading, 
     }
     if (status) { free(changes); free(replacement.data); return status; }
     m->retro=changes;
+    m->retro_cap=changes ? last-step+1 : 0;
+    m->frame.reason="correction";
+    if (m->stable) m->stable[lane]=0;
     qp_replace(m->history,step,replacement);
     m->live[lane]=fresh;
     return QW_OK;

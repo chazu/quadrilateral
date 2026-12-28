@@ -61,3 +61,9 @@ grep -q 'commands.state=persistent .*evidence.state=1' "$d/history"
 sed 's/edits:3/edits:3,proof:0/' "$dir/history.quad" >"$d/unknown"
 "$quad" ir "$d/unknown" | grep -q 'predictive=unknown'
 "$quad" run "$d/unknown" --joint --input 1:1 | grep -q 'answers=2'
+sed 's/history: 3/history: 2/' "$dir/shift.quad" >"$d/short"
+if "$quad" run "$d/short" --trace - --policy deferred </dev/null >"$d/log" 2>&1; then exit 1; fi
+printf 'step 0\nstep 0\nstep 1\nwatch all\n' | "$quad" run "$d/short" --trace - --policy auto --verify --quiet | grep -q 'verified=yes'
+printf 'watch 0\nstep 0\nstep 1\nstep 0\nstep 1\nstep ?\nfields latest\nfields *\n' | \
+    "$quad" run "$dir/shift.quad" --trace - --policy deferred --verify >"$d/log"
+grep -q 'reason=incomplete-suffix' "$d/log"
