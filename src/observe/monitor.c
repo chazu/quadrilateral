@@ -1,10 +1,12 @@
 #include "observe/monitor.h"
+#include "observe/facts.h"
 #include "observe/recovery.h"
 #include <stdlib.h>
 #include <string.h>
 
 struct QpReplica {
     const QiRelation *r;
+    QrelStore *relations;
     uint64_t id, revision, step, lineage;
     int64_t time;
     unsigned fields;
@@ -15,11 +17,17 @@ QpReplica *qp_replica(const QiRelation *r, uint64_t id)
 {
     if (!r || !id || r->lanes > QP_LANES) return NULL;
     QpReplica *v = calloc(1,sizeof *v + r->lanes*sizeof *v->tuples);
+    if (v && r->relations && !(v->relations=qrel_new(r->relations))) { free(v); return NULL; }
     if (v) { v->r=r; v->id=id; v->lineage=1; v->fields=qp_fields(r); }
     return v;
 }
 
-void qp_release(QpReplica *v) { free(v); }
+void qp_release(QpReplica *v) { if (v) qrel_free(v->relations); free(v); }
+
+int64_t qp_support(const QpReplica *v, uint32_t table, uint32_t key)
+{
+    return v ? qrel_support(v->relations,table,key) : 0;
+}
 uint64_t qp_tuples(const QpReplica *v, uint32_t lane)
 {
     return v && lane < v->r->lanes ? v->tuples[lane] : 0;
@@ -53,6 +61,9 @@ QwStatus qp_apply(QpReplica *v, const QpFrame *f)
             else if (v->tuples[i]) return QW_ESNAPSHOT;
         }
     }
+    QwStatus checked=qrel_validate(v->relations,&f->relations,false);
+    if (checked) return checked;
+    qrel_accept(v->relations,&f->relations,false);
     for (uint32_t i=0; i<f->count; i++) {
         const QpDelta *d=&f->changes[i];
         v->tuples[d->lane] = (v->tuples[d->lane] & ~d->remove) | d->add;
@@ -78,8 +89,8 @@ QpStorage qp_storage(const QpMonitor *m)
         .live=(m->live ? n*sizeof *m->live : 0)+(m->stable ? n : 0)+qp_groups_bytes(m->groups),
         .evidence=qp_history_bytes(m->history),
         .validation=m->anchor ? n*sizeof *m->anchor : 0,
-        .view=m->count*sizeof *m->view,
-        .delivery=m->delta_cap*sizeof *m->delta + m->retro_cap*sizeof *m->retro
+        .view=m->count*sizeof *m->view+qrel_bytes(m->relations),
+        .delivery=m->frame.relations.count*sizeof(QrelChange)+m->delta_cap*sizeof *m->delta + m->retro_cap*sizeof *m->retro
     };
 }
 
@@ -110,6 +121,8 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     m->ir=ir;
     m->law=r;
     m->opt=options;
+    m->relations=qrel_new(r->relations);
+    if (r->relations && !m->relations) { qp_close(m); return QW_ENOMEM; }
     m->history=qp_history_new(r);
     if (!m->history) { qp_close(m); return QW_ENOMEM; }
     if (options.policy==QP_COMPOSED && r->composition && !r->composition->joint_reason && !r->edits) {
@@ -140,6 +153,8 @@ QpMonitor *qp_open(const QIr *ir, uint64_t id)
 void qp_close(QpMonitor *m)
 {
     if (!m) return;
+    qrel_free(m->relations);
+    qrel_dispose(&m->frame.relations);
     qp_history_free(m->history);
     qp_groups_free(m->groups);
     free(m->anchor);
@@ -227,6 +242,10 @@ QwStatus qp_publish(QpMonitor *m, QpFrame f, QpRow *view, uint32_t n, const QpFr
         if (!replace && old==now) continue;
         delta[f.count++] = (QpDelta){a<b ? a:b, replace ? old : old&~now, replace ? now : now&~old};
     }
+    QwStatus st=qrel_project(m->relations,view,n,f.fields,!f.restart && f.step>m->frame.step,&f.relations);
+    if (st) { free(delta); return st; }
+    qrel_accept(m->relations,&f.relations,false);
+    qrel_dispose(&m->frame.relations);
     free(m->view);
     free(m->delta);
     free(m->retro);

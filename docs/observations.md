@@ -191,3 +191,9 @@ Read the base table with `qo_support(replica, QREL_BASE, qrel_key(ir->relations,
 In [the join example](../tests/data/observe/joins.quad), the same facts answer two questions. A path shares the endpoint of the left row with the start of the right. Peers share an endpoint. The output fields select the projected result. `#Follow` supplies the path pattern. A different subtype of `#Join` can express other identifications.
 
 The compiler unifies ground triples against the declared pattern. It evaluates inherited guards over fixed counts, integer constants and checked sums, differences and products. A false guard leaves zero matches. An unresolved expression or unsupported operator fails compilation. Use `qrel_find` to look up a result table and `qrel_key` to look up a row. The base table has the name `facts`.
+
+### Counts and retractions
+
+An immediate join declares `timing:"once"` and `support:"count"` or `support:"presence"`. With two witnesses a counted result has value two and a distinct result has value one. Only the final removal retracts membership. Simultaneous changes to both operands include their cross term. Counts use nonnegative signed 64-bit integers. A negative result or overflow rejects the complete request.
+
+A C caller can use `qrel_new` and `qrel_revise` to supply base edits directly. The same declaration runs on a scalar subscription or a joint monitor. A lane contributes only if every selected tuple makes the fact true. Read the result with `qp_support` or consume the signed rows from the frame. See [the population example](../tests/data/observe/counts.quad).

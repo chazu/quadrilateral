@@ -43,6 +43,7 @@ QwStatus qp_family_open(const QIr *ir, const QpOptions *opt, QpFamily **out)
 {
     if (!out) return QW_ENAME;
     *out=NULL;
+    if (ir && ir->relations) return QW_EINAPPLICABLE;
     QpFamily *f=calloc(1,sizeof *f);
     if (!f) return QW_ENOMEM;
     QwStatus st=qp_open_with(ir,1,opt,&f->shared);

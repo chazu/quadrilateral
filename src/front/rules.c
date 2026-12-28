@@ -121,14 +121,14 @@ bool qi_compile_rules(Front *f, QIr *ir, const InstInfo **order)
         const char *timing=qi_string(f,ir,in->node,"timing"), *support=qi_string(f,ir,in->node,"support");
         const QfNode *body=qi_field(f,in->node,"body");
         bool admit;
-        if (!body || !timing || !support || strcmp(timing,"once") || strcmp(support,"presence") ||
+        if (!body || !timing || !support || strcmp(timing,"once") || (strcmp(support,"presence") && strcmp(support,"count")) ||
             !strcmp(in->name,"facts") || !guards(f,in,&admit)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: unsupported relation timing, support, name or guard",in->name);
             return false;
         }
         QiRule *rule=&s->rules[s->tables++ - 1];
         rule->name=qi_keep_string(ir,in->name);
-        rule->mode=QREL_PRESENT;
+        rule->mode=!strcmp(support,"count") ? QREL_COUNT : QREL_PRESENT;
         if (admit && !ground(f,ir,body,rule)) {
             qf_diag(f,true,in->decls.v[0]->loc,"%s: join exceeds the finite match budget",in->name);
             return false;

@@ -148,6 +148,7 @@ typedef struct {
     QpPolicy policy;
     unsigned groups[3]; /* continuous, incremental and deferred groups */
     const char *reason;
+    QrelFrame relations;
     uint32_t corrections;
     const QpRevision *revised;     /* signed changes at their original valid times */
 } QpFrame;
@@ -192,6 +193,7 @@ QwStatus qp_recall(const QpMonitor *m, uint64_t step, uint32_t lane, uint64_t *s
 QpReplica *qp_replica(const QiRelation *r, uint64_t subscription);
 void qp_release(QpReplica *v);
 QwStatus qp_apply(QpReplica *v, const QpFrame *f);
+int64_t qp_support(const QpReplica *v, uint32_t table, uint32_t key);
 uint64_t qp_tuples(const QpReplica *v, uint32_t lane);
 
 /* A family advances one history for multiple independently versioned

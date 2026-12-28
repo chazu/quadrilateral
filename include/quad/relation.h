@@ -40,4 +40,15 @@ typedef struct {
 uint32_t qrel_key(const QiRelations *schema, const char *source, const char *target);
 uint32_t qrel_find(const QiRelations *schema, const char *name);
 const char *qrel_table(const QiRelations *schema, uint32_t table);
+
+/* An explicit bag of supports for the same compiled rule program.
+ * Edits must address the base table. Consolidate the entire input batch
+ * before checking the new support. A failed update preserves the view. */
+typedef struct QrelStore QrelStore;
+QrelStore *qrel_new(const QiRelations *schema);
+void qrel_free(QrelStore *s);
+size_t qrel_bytes(const QrelStore *s);
+int64_t qrel_support(const QrelStore *s, uint32_t table, uint32_t key);
+QwStatus qrel_revise(QrelStore *s, const QrelChange *edits, uint32_t n,
+                     bool advance, const QrelFrame **out);
 #endif

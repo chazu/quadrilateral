@@ -68,3 +68,64 @@ void test_relations_join(void)
     qw_free(w);
     qi_free(ir);
 }
+
+static void support_pair(unsigned index, unsigned count, QrelChange *row)
+{
+    *row=(QrelChange){0,index,count};
+}
+
+void test_relations_signed(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/counts.quad");
+    if (!ir) return;
+    const QiRelations *s=ir->relations;
+    QrelStore *store=qrel_new(s);
+    const QrelFrame *f=NULL;
+    uint32_t paths=qrel_find(s,"paths"), pairs=qrel_find(s,"pairs");
+    int64_t prior[9]={0};
+    for (unsigned pattern=0; pattern<19683; pattern++) {
+        unsigned word=pattern;
+        QrelChange edits[9];
+        for (unsigned i=0; i<9; i++) {
+            unsigned n=word%3;
+            support_pair(i,n,edits+i);
+            edits[i].delta-=prior[i];
+            prior[i]=n;
+            word/=3;
+        }
+        CHECK(!qrel_revise(store,edits,9,false,&f));
+        for (unsigned i=0; i<3; i++) for (unsigned k=0; k<3; k++) {
+            int64_t expected=0;
+            for (unsigned j=0; j<3; j++) expected+=prior[3*i+j]*prior[3*j+k];
+            CHECK(qrel_support(store,paths,3*i+k)==expected);
+            CHECK(qrel_support(store,pairs,3*i+k)==!!expected);
+        }
+    }
+    QrelChange cancel[]={{0,1,-20},{0,1,20}};
+    CHECK(!qrel_revise(store,cancel,2,false,&f) && f->count==0);
+    CHECK(qrel_revise(store,cancel,1,false,&f)==QW_ECONTRADICTION && qrel_support(store,0,1)==2);
+    QrelChange huge={0,0,INT64_MAX-2};
+    CHECK(qrel_revise(store,&huge,1,false,&f)==QW_ETYPE);
+    CHECK(qrel_support(store,0,0)==2 && qrel_support(store,paths,0)==12);
+    qrel_free(store);
+    QpMonitor *m=qp_open(ir,23);
+    QpReplica *reader=qp_replica(ir->relation,23);
+    const QpFrame *view;
+    CHECK(!qp_select(m,&(QpSelection){.fields=3,.all=true},&view) && !qp_apply(reader,view));
+    unsigned ac=qrel_key(s,"a","c");
+    CHECK(qp_support(reader,paths,ac)==17161 && qp_support(reader,pairs,ac)==1);
+    QpOverride exceptions[]={{0,{{3,3},{0,0}}},{130,{{1,3},{0,0}}}};
+    QpInput input={.time=1,.base.command={0,3},.count=2,.overrides=exceptions};
+    CHECK(!qp_advance(m,&input,&view) && !qp_apply(reader,view));
+    CHECK(qp_support(reader,paths,ac)==2 && qp_support(reader,pairs,ac)==1);
+    input.time=2;
+    input.count=1;
+    CHECK(!qp_advance(m,&input,&view) && !qp_apply(reader,view));
+    CHECK(qp_support(reader,paths,ac)==1 && qp_support(reader,pairs,ac)==1);
+    input.time=3;
+    input.count=0;
+    CHECK(!qp_advance(m,&input,&view) && !qp_apply(reader,view));
+    CHECK(!qp_support(reader,paths,ac) && !qp_support(reader,pairs,ac));
+    qp_close(m); qp_release(reader);
+    qi_free(ir);
+}

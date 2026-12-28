@@ -213,6 +213,11 @@ static bool verify_view(const Run *run, const QpFrame *f)
         QpDelta x=ref->changes[i],y=f->changes[i];
         if (x.lane!=y.lane || x.add!=y.add || x.remove!=y.remove) return false;
     }
+    if (ref->relations.count!=f->relations.count) return false;
+    for (uint32_t i=0; i<f->relations.count; i++) {
+        QrelChange x=f->relations.changes[i],y=ref->relations.changes[i];
+        if (x.table!=y.table || x.key!=y.key || x.delta!=y.delta) return false;
+    }
     for (uint32_t i=0; i<f->corrections; i++) {
         QpRevision x=ref->revised[i],y=f->revised[i];
         if (x.step!=y.step || x.time!=y.time || x.delta.lane!=y.delta.lane ||
@@ -313,7 +318,7 @@ static int trace(const QIr *ir, const PlanArgs *opt)
             rc=1;
             break;
         }
-        if (!opt->quiet) output_frame(f);
+        if (!opt->quiet) { output_frame(f); print_relations(ir->relations,&f->relations); }
         run.fields=f->fields;
         run.revision=f->revision;
         run.steps=f->step;

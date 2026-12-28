@@ -1,4 +1,5 @@
 #include "observe/monitor.h"
+#include "observe/facts.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -133,6 +134,10 @@ QwStatus qp_restore(QpMonitor **owner, const QpCheckpoint *p, const QpFrame **ou
         m->view=malloc(old->count*sizeof *m->view);
         if (!m->view) { free(view); qp_close(m); return QW_ENOMEM; }
         memcpy(m->view,old->view,old->count*sizeof *m->view);
+    }
+    if (old->relations) {
+        const QiRelations *s=old->ir->relations;
+        memcpy(m->relations->counts,old->relations->counts,s->tables*s->keys*sizeof(int64_t));
     }
     st=qp_publish(m,f,view,count,out);
     if (st) { free(view); qp_close(m); return st; }
