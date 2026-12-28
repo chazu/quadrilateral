@@ -300,6 +300,8 @@ QwStatus qp_detail_select(QpMonitor *m, const QpSelection *v, uint32_t choice, c
     if (automatic_mode) target=automatic(m,need,&why);
     else if (choice==QI_NONE && (need&~target->proof.fields)) target=s->items+s->full;
     if (target->proof.refused || (need & ~target->proof.fields)) return QW_EINAPPLICABLE;
+    if (target!=s->items+s->full && m->opt.promotion_limit &&
+        promotion(m->law,target)>m->opt.promotion_limit) return QW_EINAPPLICABLE;
     QpFrame f={.subscription=m->frame.subscription, .lineage=m->frame.lineage,
                .revision=m->frame.revision+1, .previous=m->frame.revision, .fields=fields,
                .old_fields=m->frame.fields, .time=m->frame.time, .step=m->frame.step,

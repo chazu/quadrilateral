@@ -128,7 +128,7 @@ typedef struct {
     unsigned workers; /* maximum including caller, zero means one */
     uint64_t seed;
     const QiOptions *world_options; /* borrowed with the kernel registry */
-    uint64_t promotion_limit; /* maximum recommended replay work, zero for no limit */
+    uint64_t promotion_limit; /* replay work reserve, zero for no limit */
     bool measure; /* optional wall times for publication and worker waits */
 } QpOptions;
 typedef struct {
@@ -178,6 +178,9 @@ typedef struct {
     uint32_t replay, editable, required;
     bool prefix; /* a validation checkpoint must cover the earlier prefix */
 } QpRetention;
+/* Upper bound on table visits to rebuild the predictive state of all
+ * lanes. UINT64_MAX denotes a missing certificate or capacity. */
+uint64_t qp_reserve(const QiRelation *law);
 QpRetention qp_retention(const QiRelation *law);
 QwStatus qp_checkpoint(const QpMonitor *m, QpCheckpoint **out);
 void qp_forget(QpCheckpoint *saved);

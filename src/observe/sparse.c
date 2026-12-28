@@ -131,7 +131,7 @@ QwStatus qp_sparse_step(QpMonitor *m, const QpInput *in, QpFrame f, const QpFram
     if (!next) return QW_ENOMEM;
     *next=(QpSparse){.capacity=capacity,.common=__builtin_ctzll(m->law->next[common][in->base.command.value])};
     f.work++;
-    f.reason="shared state";
+    if (!m->opt.promotion_limit || qp_reserve(m->law)<=m->opt.promotion_limit) f.reason="shared state";
     for (unsigned i=0,j=0; i<count || j<in->count;) {
         unsigned a=i<count ? old->entries[i].lane : UINT32_MAX;
         unsigned b=j<in->count ? in->overrides[j].lane : UINT32_MAX;

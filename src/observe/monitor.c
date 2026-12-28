@@ -108,6 +108,20 @@ static bool eligible(const QiRelation *r)
     return !r->edits && r->recovery.observer && r->recovery.predictive <= r->history;
 }
 
+uint64_t qp_reserve(const QiRelation *r)
+{
+    if (!r || !eligible(r)) return UINT64_MAX;
+    if (!r->recovery.predictive) return 0;
+    /* A clipped complete suffix can reject some candidate starts.
+     * An incomplete prefix instead uses the declared prior, but may
+     * visit every command. Cover both cases before discarding detail. */
+    uint64_t states=UINT64_C(1)<<r->registers;
+    uint64_t starts=r->total && !r->readings ? 1 : r->recovery.beliefs;
+    uint64_t suffix=starts*states*r->recovery.predictive;
+    uint64_t prefix=states*(1u<<r->commands)*r->history;
+    return (suffix>prefix ? suffix : prefix)*r->lanes;
+}
+
 QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonitor **out)
 {
     if (!out) return QW_ENAME;
@@ -116,8 +130,9 @@ QwStatus qp_open_with(const QIr *ir, uint64_t id, const QpOptions *opt, QpMonito
     const QiRelation *r=ir ? ir->relation : NULL;
     if (!r || !id || (unsigned)options.policy>QP_FIDELITY || options.workers>QP_WORKERS) return QW_ETYPE;
     if (!(r->prior & r->legal)) return QW_ECONTRADICTION;
-    if (options.policy==QP_DEFERRED && !eligible(r)) return QW_EINAPPLICABLE;
-    bool cold=(options.policy==QP_AUTO || options.policy==QP_DEFERRED) && eligible(r);
+    bool can_replay=eligible(r) && (!options.promotion_limit || qp_reserve(r)<=options.promotion_limit);
+    if (options.policy==QP_DEFERRED && !can_replay) return QW_EINAPPLICABLE;
+    bool cold=(options.policy==QP_AUTO || options.policy==QP_DEFERRED) && can_replay;
     QpMonitor *m=calloc(1,sizeof *m);
     if (!m) return QW_ENOMEM;
     m->ir=ir;
@@ -372,7 +387,7 @@ static QpPolicy policy(const QpMonitor *m, unsigned complete, QpFrame *f)
         h==QP_PERSISTENT ? "persistent" : "capacity";
     else if (!prefix && complete<h) f->reason="incomplete-suffix";
     else if (requested==QP_AUTO && m->opt.promotion_limit &&
-             (uint64_t)r->lanes*h>m->opt.promotion_limit) f->reason="promotion-budget";
+             qp_reserve(r)>m->opt.promotion_limit) f->reason="promotion-budget";
     else if (requested==QP_AUTO && (uint64_t)(h+1)*m->count>=r->lanes) f->reason="broad-demand";
     else { f->reason=complete<h ? "prior" : "certified"; return QP_DEFERRED; }
     return QP_INCREMENTAL;

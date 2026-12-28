@@ -62,6 +62,7 @@ char *qp_explain(const QIr *ir, unsigned fields)
         r->history<p->predictive ? "insufficient history" :
         r->edits ? "editable prefix needs a checkpoint" : NULL;
     qf_buf_printf(&text,"deferred %s%s\n",reason ? "unavailable: " : "eligible",reason ? reason : "");
+    if (!reason) qf_buf_printf(&text,"predictive replay reserve=%llu visits\n",(unsigned long long)qp_reserve(r));
     if (p->observer) qf_buf_puts(&text,
         "assumptions: common complete suffix or full retained prefix, including the declared prior\n"
         "policy: price the requested lanes and restoration separately from eligibility\n");

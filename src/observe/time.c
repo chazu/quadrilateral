@@ -316,6 +316,16 @@ static void append(QtSchedule *s, uint32_t id, Path *p, int64_t at, int64_t c, b
     }
 }
 
+size_t qt_storage(const QWorld *w)
+{
+    const QtSchedule *s=w ? qw_schedule(w) : NULL;
+    if (!s) return 0;
+    size_t bytes=sizeof *s+s->ir->ntimelines*sizeof(Path)+
+        (s->ir->nobservations+1)*(sizeof(QtEvent)+2*sizeof(Hit));
+    for (unsigned i=0; i<s->ir->ntimelines; i++) bytes+=s->ir->timelines[i].history*sizeof(QtRecord);
+    return bytes;
+}
+
 uint64_t qt_records(const QWorld *w, uint32_t id)
 {
     const QtSchedule *s=qw_schedule(w);

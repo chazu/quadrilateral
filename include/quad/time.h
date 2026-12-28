@@ -63,5 +63,6 @@ typedef struct {
 QwStatus qt_record(const QWorld *w, uint32_t id, uint64_t index, QtRecord *out);
 QwStatus qt_correct(QWorld *w, uint32_t id, uint64_t index, const QInterval *replacement);
 QwStatus qt_seal(QWorld *w, uint32_t id);
+size_t qt_storage(const QWorld *w); /* owned timeline arrays, excluding the physical world */
 uint64_t qt_records(const QWorld *w, uint32_t id);
 #endif

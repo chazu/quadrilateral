@@ -11,7 +11,7 @@ static bool test(QxEquation r,unsigned k)
     return r.y&bit(k-128);
 }
 
-bool qx_verify(QxDual *d,const QiAffine *a,bool step,unsigned cmd,unsigned reading,const QxBelief *b,QwStatus status)
+QwStatus qx_eliminate(QxDual *d,const QiAffine *a,bool step,unsigned cmd,unsigned reading)
 {
     QxEquation rows[2*QX_WIDTH+2]={0};
     unsigned n=d->n;
@@ -46,17 +46,29 @@ bool qx_verify(QxDual *d,const QiAffine *a,bool step,unsigned cmd,unsigned readi
             rows[i].rhs^=pivot.rhs;
         }
     }
-    for (unsigned i=pivots;i<n;i++) if (rows[i].rhs) return status==QW_ECONTRADICTION;
-    if (status || b->diff.n>a->width) return false;
+    for (unsigned i=pivots;i<n;i++) if (rows[i].rhs) return QW_ECONTRADICTION;
     QxDual next={0};
     for (unsigned i=0;i<pivots;i++) {
         QxEquation r=rows[i];
         if (r.old || r.noise) continue;
-        if ((unsigned)__builtin_parityll(r.y&b->point)!=r.rhs) return false;
-        for (unsigned j=0;j<b->diff.n;j++) if (__builtin_parityll(r.y&b->diff.v[j])) return false;
         next.row[next.n++]=r;
     }
-    if (next.n+b->diff.n!=a->width) return false;
+    *d=next;
+    return QW_OK;
+}
+
+bool qx_verify(QxDual *d, const QiAffine *a, bool step, unsigned cmd, unsigned reading,
+               const QxBelief *b, QwStatus status)
+{
+    QxDual next=*d;
+    if (qx_eliminate(&next,a,step,cmd,reading)!=status) return false;
+    if (status) return status==QW_ECONTRADICTION;
+    if (b->diff.n>a->width || next.n+b->diff.n!=a->width) return false;
+    for (unsigned i=0; i<next.n; i++) {
+        QxEquation r=next.row[i];
+        if ((unsigned)__builtin_parityll(r.y&b->point)!=r.rhs) return false;
+        for (unsigned j=0; j<b->diff.n; j++) if (__builtin_parityll(r.y&b->diff.v[j])) return false;
+    }
     *d=next;
     return true;
 }

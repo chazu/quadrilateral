@@ -529,3 +529,15 @@ Checkpoints retain the exact common state and exceptions.
 The clustered 65,536-lane comparison fell from 8,388,608 transition visits to 259,200.
 The benchmark also checks a case with different input encodings but zero decoded changes.
 Neither the command log nor this sharing scheme guarantees savings on dense changes.
+
+### Replay reserve and measurement scope
+
+A finite replay can try several candidate starting beliefs before a complete suffix succeeds.
+An incomplete prefix uses the declared prior and can visit multiple commands per step.
+`qp_reserve` bounds the larger cost for rebuilding predictive state on all lanes.
+It returns `UINT64_MAX` without an eligible proof. It excludes the next input, delivery and explicit queries for hidden physical state.
+A positive promotion limit below this bound keeps the automatic policy live. Fixed deferred execution refuses the request.
+Explicit representation changes must also respect their own recovery reserve.
+
+See [the production results](reports/production-performance.md) for the fixed controls, measured losses, worker costs and reproduction commands.
+The [symbolic and temporal measurements](reports/production-profiles.csv) use separate contracts.

@@ -1,4 +1,5 @@
 #include "plan_test.h"
+#include "quad/fidelity.h"
 
 static void equal_state(const QIr *ir, QpMonitor *m, QpMonitor *ref, const QpFrame *a, const QpFrame *b)
 {
@@ -55,5 +56,42 @@ void test_shared_states(void)
         qp_close(m);
         qp_close(ref);
     }
+    qi_free(ir);
+}
+
+void test_replay_reserve(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/checked.quad");
+    if (!ir) return;
+    const QiRelation *r=ir->relation;
+    uint64_t bound=qp_reserve(r);
+    CHECK(bound!=UINT64_MAX && bound>(uint64_t)r->lanes*r->recovery.predictive);
+    QpMonitor *m=NULL;
+    QpOptions options={.promotion_limit=bound-1,.policy=QP_DEFERRED};
+    CHECK(qp_open_with(ir,1,&options,&m)==QW_EINAPPLICABLE && !m);
+    options.policy=QP_AUTO;
+    CHECK(!qp_open_with(ir,1,&options,&m));
+    CHECK(qp_storage(m).live);
+    const QpFrame *f;
+    for (unsigned i=1; i<=8; i++) {
+        QpInput in={.time=i,.base={{1,1},{i%2,1}}};
+        CHECK(!qp_advance(m,&in,&f) && !f->promoted && !strcmp(f->reason,"promotion-budget"));
+    }
+    qp_close(m);
+    options.promotion_limit=bound;
+    CHECK(!qp_open_with(ir,1,&options,&m));
+    for (unsigned i=1; i<=8; i++) {
+        QpInput in={.time=i,.base={{1,1},{i%2,1}}};
+        CHECK(!qp_advance(m,&in,&f) && !qp_storage(m).live);
+    }
+    CHECK(!qp_select(m,&(QpSelection){.all=true,.fields=1},&f) && f->work<=bound);
+    qp_close(m);
+    qi_free(ir);
+    ir=t_fixture("tests/data/observe/models.quad");
+    if (!ir) return;
+    options=(QpOptions){.promotion_limit=1,.policy=QP_FIDELITY};
+    CHECK(!qp_open_with(ir,1,&options,&m));
+    CHECK(qp_switch(m,"thin",&f)==QW_EINAPPLICABLE && !strcmp(qp_active(m)->name,"full"));
+    qp_close(m);
     qi_free(ir);
 }

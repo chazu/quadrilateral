@@ -43,13 +43,13 @@ $(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c
 	$(CC) $(CFLAGS) tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c tools/symbolic_cli.c $(BUILD)/libquadkernels.a $(BUILD)/libquad.a -lm -o $@
 
 .PHONY: production-test
-production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory
+production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory $(BUILD)/profile-bench
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
 	sh tests/workers.sh ./$(BUILD)/quad
 	sh tests/combined.sh ./$(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
-	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench
+	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench ./$(BUILD)/profile-bench
 
 test: production-test research
 
@@ -246,3 +246,10 @@ $(BUILD)/plan-bench: $(BENCH_SRC) tools/plan_bench.h tools/bench_meter.h tools/p
 production-bench: $(BUILD)/plan-bench $(BUILD)/plan-memory
 	./$(BUILD)/plan-memory >$(BUILD)/plan-usage.txt
 	./$(BUILD)/plan-bench <$(BUILD)/plan-usage.txt
+
+$(BUILD)/profile-bench: tools/profile_bench.c tools/plan_bench.h tools/plan_workload.c $(BUILD)/libquad.a $(HDR)
+	$(CC) $(CFLAGS) tools/profile_bench.c tools/plan_workload.c $(BUILD)/libquad.a -lm -o $@
+
+.PHONY: profile-bench
+profile-bench: $(BUILD)/profile-bench
+	./$(BUILD)/profile-bench

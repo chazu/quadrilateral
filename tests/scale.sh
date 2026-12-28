@@ -28,3 +28,23 @@ awk 'NR==1 {$4=0} {print}' "$d/account" >"$d/wrong"
 if "$bench" --quick <"$d/wrong" >"$d/out" 2>"$d/log"; then exit 1; fi
 grep -q 'usage.hash==hash' "$d/log"
 echo 'Scale: 18 families, 166 configurations and deliberate answer and accounting mismatches passed'
+"$memory" --quick >"$d/again"
+"$bench" --quick <"$d/again" >"$d/repeat"
+awk -f tests/compare-bench.awk "$d/results" "$d/repeat"
+awk -F, 'BEGIN {OFS=","} NR==2 {$21+=1} {print}' "$d/repeat" >"$d/corrupt"
+if awk -f tests/compare-bench.awk "$d/results" "$d/corrupt" 2>"$d/error"; then exit 1; fi
+grep -q 'measurement mismatch' "$d/error"
+"$3" >"$d/profiles"
+awk -F, '
+NR==1 { if (NF!=20 || $NF!="verified") exit 1; next }
+{
+    if ($NF!="yes" || $3!=128 || $4!=5 || $8>$9 || $9>$10 || $10>$11) exit 1
+    if (!seen[$1]++) { count++; digest[$1]=$19 }
+    if (digest[$1]!=$19) exit 1
+    if ($1=="ring-total" && $2=="auto" && ($12 || $13)) exit 1
+    if ($1=="ring-switch" && $2=="auto" && $14!=8) exit 1
+    if ($1=="clock-32" && $12!=($2=="one-tick" ? 4096 : 128)) exit 1
+}
+END { if (count!=8 || NR!=27) exit 1 }
+' "$d/profiles"
+echo 'Profiles: affine, word and temporal alternatives agree on the requested outputs'
