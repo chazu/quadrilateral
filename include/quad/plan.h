@@ -95,6 +95,9 @@ typedef struct {
  * assignment to all other registers and a command that separates them. */
 bool qp_distinguish(const QiRelation *r, unsigned sender, unsigned consumer,
                     unsigned left, unsigned right, unsigned *context, unsigned *command);
+/* Explain source dependencies and admission. The caller frees the text.
+ * Runtime prices and choices appear on each QpFrame. */
+char *qp_explain(const QIr *ir, unsigned fields);
 unsigned qp_required(const QiRelation *r, unsigned fields);
 uint64_t qp_universe(const QiRelation *law);
 uint64_t qp_answers(const QiRelation *law, uint64_t states, unsigned fields);

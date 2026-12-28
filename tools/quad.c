@@ -47,6 +47,7 @@ static void usage(void)
 {
     fputs("usage: quad check FILE...\n"
           "       quad ir FILE...\n"
+          "       quad explain FILE... [--observe NAME,NAME]\n"
           "       quad transfers FILE...\n"
           "       quad run FILE... [--until TIME] [--every TIME] [--show PATH,PATH] [--seed N]\n"
           "                        [--switch PHENOMENON=MODEL@TIME]... [--set CELL=VALUE@TIME]... [--group]\n"
@@ -326,8 +327,8 @@ int main(int argc, char **argv)
     }
     const char *cmd = argv[1];
     bool check = !strcmp(cmd, "check"), show_ir = !strcmp(cmd, "ir"), run = !strcmp(cmd, "run");
-    bool transfers = !strcmp(cmd, "transfers");
-    if (!check && !show_ir && !run && !transfers) {
+    bool transfers = !strcmp(cmd, "transfers"), explain = !strcmp(cmd,"explain");
+    if (!check && !show_ir && !run && !transfers && !explain) {
         usage();
         return 2;
     }
@@ -360,7 +361,7 @@ int main(int argc, char **argv)
             continue;
         }
         bool opt = !strncmp(a, "--", 2);
-        if (opt && (!run || i + 1 >= argc)) {
+        if (opt && ((!run && !(explain && !strcmp(a,"--observe"))) || i + 1 >= argc)) {
             usage();
             return 2;
         }
@@ -425,6 +426,31 @@ int main(int argc, char **argv)
         free(text);
         qi_free(ir);
         return 0;
+    }
+
+    if (explain) {
+        const QiRelation *r = ir->relation;
+        unsigned mask = r ? (1u<<r->outputs)-1 : 0;
+        bool ok = true;
+        if (observe && strcmp(observe,"*")) {
+            mask = 0;
+            char *names = strdup(observe);
+            if (!names || !r) ok=false;
+            for (char *name = ok ? strtok(names,",") : NULL; name; name=strtok(NULL,",")) {
+                uint32_t q = qo_find(ir,name), j=0;
+                while (j<r->outputs && r->field[j]!=q) j++;
+                if (j==r->outputs || (mask & (1u<<j))) { ok=false; break; }
+                mask |= 1u<<j;
+            }
+            free(names);
+            if (!mask) ok=false;
+        }
+        char *text = !ok ? NULL : r ? qp_explain(ir,mask) : qi_text(ir);
+        if (text) fputs(text,stdout);
+        else { fprintf(stderr,"quad: invalid observation selection\n"); ok=false; }
+        free(text);
+        qi_free(ir);
+        return ok ? 0 : 2;
     }
 
     if (transfers) {

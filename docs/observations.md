@@ -168,3 +168,14 @@ The [coupled trace](../tests/data/observe/coupled.trace) uses all three methods 
 `qp_family_open` creates one monitor for several subscribers. Use increasing identities when adding new readers with `qp_family_select`. A reader can move or change fields under its existing identity. A selection updates just that reader. A family advance delivers a separate revision to each reader. Withdraw all lanes and consume the removal frame before detaching a reader. A retired identity cannot be reused.
 
 Run `QUAD_MEASURE_SHARED=1 build/test observe_family` for the comparison. Two stationary readers requested 2,048 lane answers across 128 steps. They required 1,024 distinct lane reads. Shared replay used 4,048 transition lookups against 8,096 independently. Moving the readers apart and together required 1,408 distinct reads and 6,736 lookups against 8,576 independently. Selection changes count toward work. Sharing retains a union view and separate delivery buffers. Inspect the reported peak bytes at revision boundaries alongside work. Sharing can use more space.
+
+## Explain a plan
+
+```sh
+build/quad explain tests/data/observe/shift.quad --observe latest
+build/quad explain tests/data/observe/coupled.quad
+```
+
+Use `qp_explain` to obtain the same text from C. A request for the latest value needs only `unit.c`. A complete suffix of length one answers that request. Widening to the oldest value requires three steps. The counterexample for predictive replay includes two legal prefixes, a two-step common suffix and a distinguishing continuation. A zero result mask indicates a rejected continuation. A repeatable word returns to the same pair of alternatives, possibly in reverse order.
+
+Proofs depend on the declared relation and allowed evidence. Pricing depends on demand and the execution policy. Inspect the policy and reason in the trace for the runtime decision.

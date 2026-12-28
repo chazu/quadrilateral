@@ -87,3 +87,14 @@ for src in "$d/swapped" "$dir/feedback.quad"; do
     if [ "$src" = "$d/swapped" ]; then cp "$d/result" "$d/reference"; fi
     cmp "$d/result" "$d/reference"
 done
+"$quad" explain "$dir/shift.quad" --observe latest >"$d/why"
+grep -qx 'causes unit.c' "$d/why"
+grep -qx 'complete suffix for this projection: 1' "$d/why"
+grep -Eq '^common [^ ]+ [^ ]+$' "$d/why"
+grep -q 'counterexample for predictive replay' "$d/why"
+"$quad" explain "$d/short" | grep -q 'deferred unavailable: insufficient history'
+"$quad" explain "$d/unknown" | grep -q 'proof unavailable'
+"$quad" explain "$dir/coupled.quad" | grep -q '^repeat '
+"$quad" explain "$dir/feedback.quad" >"$d/refplan"
+"$quad" explain "$d/swapped" >"$d/plan"
+cmp "$d/refplan" "$d/plan"
