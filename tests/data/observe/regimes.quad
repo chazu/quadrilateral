@@ -1,0 +1,14 @@
+// Each fixed command erases both bits in two steps.
+// Switching commands can preserve the original bit forever.
+#Route: #Phenomenon & {
+    a:bool, b:bool, u:bool, first:bool, second:bool
+    laws:[.first == (.u && .b), .second == (!.u && .a)]
+}
+unit: #Route
+population: #Population & {lanes:2, history:8}
+a: #Register & {before:"unit.a", after:"unit.first", initial:true}
+b: #Register & {before:"unit.b", after:"unit.second", initial:false}
+mode: #Command & {path:"unit.u"}
+signal: #Observe & {path:"unit.a"}
+fine: #Representation & {keep:"*", cost:2}
+absent: #Representation & {keep:"-", cost:1}

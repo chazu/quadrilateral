@@ -289,3 +289,9 @@ A `QaReader` applies the signed changes in position order. It checks the parent 
 The [combined authority fixture](../tests/data/observe/transaction.quad) ties a joint choice to recursive and delayed rules and a watched timeline. Run `build/quad run tests/data/observe/transaction.quad --commit tests/data/observe/transaction.trace --verify`. The `ahead` field requests a forecast after each accepted command in an active lifetime.
 
 A session privately stages the actual state, command history, observations, forecast and derived rows before checking the postcondition. The published `QaFrame` contains the ordered journal changes, live tuple change and signed observation and rule frames. Its reader checks them before accepting the revision. `qa_evidence` exposes the current command log. `qa_observations` gives the replica's settled answers. Corrections recompute every dependent answer. Restoring a checkpoint replaces the delayed state without taking another temporal step. A renewed forecast has a fresh identity even at the same tick.
+
+## Exact fidelity
+
+Declare an explicit `#Representation` for each storage choice. The `keep` list names registers separated by spaces. Use `*` for the required full representation and `-` for no registers. A positive `cost` ranks choices. A `when` guard names a truth field available in that representation. Use `#Invariant` to name an observation that must remain constant on every admitted step.
+
+The [example](../tests/data/observe/fidelity.quad) includes a hidden input to the proposed reduced transition, a missing invariant and a persistent ambiguity. Inspect the reasons with `quad explain`. A valid projection has one projected successor per code and command. Recovery of the original state also requires that no two distinct endpoints have the same code after a common suffix. Test a projection through `qp_certify` in `quad/fidelity.h`. This certificate concerns representations of a single physical law.

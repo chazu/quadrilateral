@@ -145,4 +145,5 @@ void qi_relation_text(Buf *b, const QIr *ir)
     qi_recovery_text(b,ir);
     qi_composition_text(b,ir);
     qi_authority_text(b,ir);
+    qi_fidelity_text(b,ir);
 }

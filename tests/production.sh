@@ -189,3 +189,13 @@ grep -q '^revisions=2 tick=2 journal=3 refused=1 verified=yes' "$d/window"
 "$quad" run "$dir/transaction.quad" --commit "$dir/transaction.trace" --verify >"$d/transaction"
 grep -q 'revisions=5 tick=1 journal=3 refused=1 verified=yes' "$d/transaction"
 awk '/^@/{v=$1} /^relation=reach source=a target=c delta=-1/{if (v=="@3") ok=1} END{exit !ok}' "$d/transaction"
+"$quad" explain "$dir/fidelity.quad" >"$d/fidelity"
+grep -q 'coarse .*depth=3 preserves cycle identity' "$d/fidelity"
+grep -q 'unstable .*hidden causal dependency' "$d/fidelity"
+grep -q 'missing .*missing invariant' "$d/fidelity"
+grep -q 'forgetful .*persistent ambiguity' "$d/fidelity"
+sed 's/history:3/history:2/' "$dir/fidelity.quad" >"$d/tiny"
+"$quad" explain "$d/tiny" | grep -q 'coarse .*insufficient history'
+sed 's/field:"identity"/field:"cycle"/' "$dir/fidelity.quad" >"$d/false-invariant"
+if "$quad" check "$d/false-invariant" >"$d/log" 2>&1; then exit 1; fi
+grep -q 'preserving every invariant' "$d/log"

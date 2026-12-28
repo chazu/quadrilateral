@@ -60,6 +60,7 @@ typedef struct QiRelation {
     QpRecovery recovery;
     const QiComposition *composition;
     const struct QiAuthority *authority;
+    const struct QiFidelity *fidelity;
     const QiRelations *relations;
 } QiRelation;
 
