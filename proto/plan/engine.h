@@ -3,7 +3,7 @@
 
 #include "plan.h"
 
-typedef enum { AUTO, CONTINUOUS, INCREMENTAL, DEFERRED, POLICIES } Policy;
+typedef enum { AUTO, CONTINUOUS, INCREMENTAL, DEFERRED, COMPOSED, POLICIES } Policy;
 extern const char *const policy_name[POLICIES];
 
 typedef struct { unsigned lane, symbol; } Patch;
@@ -15,6 +15,7 @@ typedef struct { unsigned lane; uint64_t remove, add; } Delta;
 typedef struct {
     uint64_t tick, revision, transitions, restored, validations, guard_work;
     Policy policy;
+    unsigned parts[POLICIES];
     const char *reason;
     unsigned count, previous_fields, fields, demand, history, packed;
     const Delta *changes;

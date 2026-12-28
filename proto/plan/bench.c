@@ -43,7 +43,8 @@ static bool trial(const Model *m,const Proof *p,const Action *actions,size_t cou
             break;
         }
         if (oracle) compare_reference(oracle,in,e,&f);
-        if (in->step) sample->steps[f.policy]++;
+        if (in->step && f.policy!=COMPOSED) sample->steps[f.policy]++;
+        for (unsigned i=CONTINUOUS;i<=DEFERRED;i++) sample->steps[i]+=f.parts[i];
         sample->changes+=f.count;
         uint64_t work=f.transitions+f.validations+f.guard_work;
         sample->work+=work;
@@ -79,21 +80,26 @@ bool benchmark(const Model *m,const Proof *p,const Action *actions,size_t count)
     if (!count) { fprintf(stderr,"bench requires a nonempty trace\n"); return false; }
     Sample samples[POLICIES];
     double times[POLICIES][TRIALS];
-    unsigned n=p->blocked ? DEFERRED:POLICIES;
-    for (unsigned mode=0;mode<n;mode++) {
+    unsigned modes[POLICIES]={AUTO,CONTINUOUS,INCREMENTAL};
+    unsigned n=3;
+    if (!p->blocked) modes[n++]=DEFERRED;
+    if (!p->branching && !m->readings && !(m->initial&(m->initial-1))) modes[n++]=COMPOSED;
+    for (unsigned k=0;k<n;k++) {
+        unsigned mode=modes[k];
         if (!trial(m,p,actions,count,mode,&samples[mode],NULL)) return false;
         CHECK(samples[mode].digest==samples[AUTO].digest);
         CHECK(samples[mode].changes==samples[AUTO].changes);
     }
     for (unsigned j=0;j<TRIALS;j++) for (unsigned i=0;i<n;i++) {
-        unsigned mode=(i+j)%n;
+        unsigned mode=modes[(i+j)%n];
         Sample sample;
         CHECK(trial(m,p,actions,count,mode,&sample,&times[mode][j]));
         CHECK(sample.digest==samples[mode].digest && sample.work==samples[mode].work);
     }
     printf("lanes=%u revisions=%zu changed_lanes=%" PRIu64 " verified=yes trials=%u\n",
            m->lanes,count,samples[AUTO].changes,TRIALS);
-    for (unsigned i=0;i<n;i++) {
+    for (unsigned k=0;k<n;k++) {
+        unsigned i=modes[k];
         Sample *s=&samples[i];
         printf("%-11s us/revision=%9.3f work=%" PRIu64 " max_work=%" PRIu64
                " peak_state=%zu peak_engine=%zu steps=%" PRIu64 "/%" PRIu64 "/%" PRIu64 "\n",

@@ -1,6 +1,7 @@
 #include "reference.h"
 void proof_checks(void);
 void generated_sources(void);
+void component_checks(void);
 void field_checks(const Model *m,const Proof *p);
 
 static uint32_t draw(uint32_t *s)
@@ -165,10 +166,11 @@ static void pressure(void)
 int main(void)
 {
     generated_sources();
+    component_checks();
     proof_checks();
     refusal();
     pressure();
-    const char *files[]={"shift","ports","guard","constant","checked","identified","rotation","correlation","persistent"};
+    const char *files[]={"shift","coupled","feedback","ports","guard","constant","checked","identified","rotation","correlation","persistent"};
     unsigned revisions=0;
     for (unsigned j=0;j<sizeof files/sizeof *files;j++) {
         char name[96];

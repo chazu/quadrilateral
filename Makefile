@@ -176,6 +176,7 @@ $(BUILD)/plan-test: $(PLAN_CORE) $(PLAN_TESTS) $(PLAN_HEADERS) $(BUILD)/libquad.
 .PHONY: plan-test
 plan-test: $(BUILD)/quad-plan $(BUILD)/plan-test
 	sh proto/plan/test.sh ./$(BUILD)/quad-plan
+	sh proto/plan/tests/compose.sh ./$(BUILD)/quad-plan
 	./$(BUILD)/plan-test
 
 .PHONY: plan-bench
@@ -188,3 +189,7 @@ plan-demo: $(BUILD)/quad-plan
 	./$(BUILD)/quad-plan witness proto/plan/examples/shift.quad
 	./$(BUILD)/quad-plan run proto/plan/examples/shift.quad proto/plan/examples/switch.trace --decisions --verify
 	./$(BUILD)/quad-plan run proto/plan/examples/correlation.quad proto/plan/examples/narrow.trace --verify
+
+.PHONY: components-bench
+components-bench: $(BUILD)/quad-plan
+	sh proto/plan/tests/components-bench.sh ./$(BUILD)/quad-plan

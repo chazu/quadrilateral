@@ -112,3 +112,5 @@ Work in order. For each milestone retain an executable reference, a case that sh
 ## Evidence ledger
 
 The implementation reports below record the tested scope of each result. The criteria above are the starting contract for this series.
+
+1. [Compositional planning](../proto/plan/COMPOSITION.md) passed for the deterministic finite split, with a joint fallback. The sparse coupled case improved. Broad demand favored the whole evaluator.

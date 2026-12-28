@@ -1,0 +1,17 @@
+#Wire: #Port & {old: bool, next: bool}
+#Node: #Phenomenon & {
+    old: bool, next: bool
+    wire: #Wire & {old:.old,next:.next}
+}
+#Swap: #Phenomenon & {
+    left: #Wire, right: #Wire
+    laws: [.left.next == .right.old, .right.next == .left.old]
+}
+a: #Node
+b: #Node
+swap: #Swap & {left:a.wire, right:b.wire}
+first: #Register & {before:"a.old",after:"a.next",initial:true}
+second: #Register & {before:"b.old",after:"b.next",initial:false}
+left: #Observe & {path:"a.old"}
+right: #Observe & {path:"b.old"}
+pop: #Population & {lanes: 128, history: 3}

@@ -1,12 +1,13 @@
-#include "engine.h"
+#include "compose.h"
 
-const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred"};
+const char *const policy_name[POLICIES]={"auto","continuous","incremental","deferred","composed"};
 
 /* For a fixed program the exception count determines the representation.
  * A frame owns exactly one allocation of either patches or packed codes. */
 typedef struct { unsigned base,count; void *data; } Entry;
 struct Engine {
     const Proof *proof;
+    Network *net;
     unsigned n;
     Policy mode;
     uint8_t *state;
@@ -55,7 +56,12 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
     e->proof=p;
     e->packed_bytes=(m->lanes*p->code_bits+7)/8;
     e->fields=p->fields;
+    if (mode==COMPOSED) {
+        e->net=network_new(m,p);
+        if (!e->net) mode=AUTO;
+    }
     e->mode=mode;
+    if (e->net) { e->frame.policy=COMPOSED; return e; }
     e->headers_fit=mode!=AUTO || p->blocked ||
         p->recovery*sizeof(Entry)<=e->n+e->words*sizeof *e->again;
     if (e->headers_fit && (mode==AUTO || mode==DEFERRED) && !p->blocked && p->recovery) {
@@ -74,6 +80,7 @@ Engine *start_engine(const Model *m,const Proof *p,Policy mode)
 void stop_engine(Engine *e)
 {
     if (!e) return;
+    if (e->net) network_free(e->net);
     discard(e);
     for (unsigned i=0;i<e->length;i++) free(e->log[i].data);
     free(e->log);
@@ -86,13 +93,14 @@ void stop_engine(Engine *e)
  * demanded view and delivery buffer shared by all methods. */
 size_t retained(const Engine *e)
 {
+    if (e->net) return network_bytes(e->net);
     return (e->state ? e->n:0)+(e->again ? e->words*sizeof *e->again:0)
         +e->length*sizeof *e->log+e->log_bytes;
 }
 
 size_t allocated(const Engine *e)
 {
-    return sizeof *e+retained(e)+e->demand*sizeof(Row)+e->room*sizeof(Delta);
+    return sizeof *e+(e->net ? network_overhead():0)+retained(e)+e->demand*sizeof(Row)+e->room*sizeof(Delta);
 }
 
 const Row *current_view(const Engine *e,unsigned *count)
@@ -232,6 +240,7 @@ static void forget_log(Engine *e)
 static uint64_t result(Engine *e,unsigned lane)
 {
     const Proof *p=e->proof;
+    if (e->net) return network_read(e->net,lane,&e->frame);
     unsigned i=e->state ? e->state[lane]:replay(e,lane,p->window[e->fields]);
     return e->fields==p->fields ? p->result[i]:project_tuples(p->result[i],e->fields);
 }
@@ -515,7 +524,11 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
              .policy=e->frame.policy,.reason="demand"};
     if (!validate(e,in,&f,why,length)) return false;
     e->frame=f;
-    if (in->step) {
+    if (in->step && e->net) {
+        e->frame.reason="components";
+        network_step(e->net,in,e->demand,&e->frame);
+        for (unsigned i=0;i<e->demand;i++) refresh(e,&e->view[i]);
+    } else if (in->step) {
         /* Coalesce equivalent inputs before pricing or retaining them. */
         const uint8_t *symbol=e->proof->symbol;
         Request effective=*in;
@@ -538,7 +551,7 @@ bool execute(Engine *e,const Request *in,Frame *out,char *why,size_t length)
     else watch(e,in);
     e->frame.changes=e->delta;
     e->frame.demand=e->demand;
-    e->frame.history=e->used;
+    e->frame.history=e->net ? network_history(e->net):e->used;
     e->frame.packed=e->packed;
     *out=e->frame;
     return true;

@@ -1,12 +1,13 @@
 #include "reference.h"
 #include "bench.h"
+#include "compose.h"
 #include <inttypes.h>
 
 static int usage(FILE *out)
 {
     fprintf(out,"usage: quad-plan explain PROGRAM.quad\n       quad-plan witness PROGRAM.quad\n"
                 "       quad-plan run PROGRAM.quad [TRACE|-] [--verify] [--quiet|--decisions]\n"
-                "                     [--policy auto|continuous|incremental|deferred]\n"
+                "                     [--policy auto|continuous|incremental|deferred|composed]\n"
                 "       quad-plan bench PROGRAM.quad [TRACE|-]\n"
                 "Trace: watch all | watch none | watch LANE ...\n"
                 "       fields NAME ... | fields *\n"
@@ -109,6 +110,9 @@ static void print_frame(const Model *m,const Frame *f,size_t bytes,bool decision
            " bytes=%zu watching=%u history=%u packed=%u changed=%u\n",f->revision,f->tick,
            policy_name[f->policy],f->reason,f->transitions,f->restored,
            f->validations,f->guard_work,bytes,f->demand,f->history,f->packed,f->count);
+    if (f->policy==COMPOSED)
+        printf("  groups continuous=%u incremental=%u deferred=%u\n",
+               f->parts[CONTINUOUS],f->parts[INCREMENTAL],f->parts[DEFERRED]);
     if (decisions) return;
     for (unsigned i=0;i<f->count;i++) {
         const Delta *d=&f->changes[i];
@@ -190,6 +194,7 @@ static bool run(const Model *m,const Proof *p,FILE *file,Policy mode,bool verify
         free(action.request.patch);
     }
     bool ok=status==0;
+    if (ok && steps[COMPOSED]) printf("composed=%" PRIu64 " ",steps[COMPOSED]);
     if (ok) printf("revisions=%" PRIu64 " continuous=%" PRIu64 " incremental=%" PRIu64
                    " deferred=%" PRIu64 " transitions=%" PRIu64 " changed_lanes=%" PRIu64
                    " validation_work=%" PRIu64 " peak_bytes=%zu verified=%s\n",revisions,steps[CONTINUOUS],
@@ -227,7 +232,7 @@ int main(int argc,char **argv)
     Proof p;
     if (!compile_model(&m,argv[2])) return 1;
     bool ok=analyze(&m,&p);
-    if (ok && show) explain(&m,&p,stdout);
+    if (ok && show) { explain(&m,&p,stdout); network_explain(&m,&p,stdout); }
     else if (ok && counter) witness(&m,&p,stdout);
     else if (ok) {
         bool opened=trace && strcmp(trace,"-");
