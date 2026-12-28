@@ -10,7 +10,7 @@ Given current and resistance, the same law determines voltage. Ranges of inputs 
 ## Build and run
 
 Use GNU Make, a C11 compiler with `__int128` support such as Clang or GCC, and a POSIX environment with threads.
-Run these commands from the repository root.
+Run these commands from the repository root. Use `make help` to list targets and build options.
 
 ```sh
 make -j6 all

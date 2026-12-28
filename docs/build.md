@@ -16,6 +16,7 @@ make observer-example
 
 | Target | Result |
 | --- | --- |
+| `make help` | List targets by task and show examples of variable overrides. This target builds no files. |
 | `make` or `make all` | Build the two static libraries, `build/quad` and `build/test`. |
 | `make build/quad` | Build the [command-line tool](cli.md) and its library dependencies. |
 | `make build/libquad.a` | Build the compiler and runtime for a [C client](production.md#public-interfaces). |
