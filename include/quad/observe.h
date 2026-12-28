@@ -25,7 +25,7 @@ typedef struct {
     const QIr *ir;
     uint64_t subscription, lineage, previous, revision;
     int64_t time;
-    bool snapshot;
+    bool snapshot, rebranch;
     uint32_t count, reads, invalidations;
     const QoChange *changes;
     QrelFrame relations;

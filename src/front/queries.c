@@ -18,7 +18,7 @@ const char qi_query_prelude[] =
     "#Rule: {body:#Join, timing:text, support:text}\n"
     "#Pipe: #Rule & {from:text}\n"
     "#Entail: {from:text, row:#Arc, path:text}\n"
-    "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text}\n"
+    "#Timeline: {low:%count,high:%count,rate:%count,history:%count,watch:text,ahead:%count}\n"
     "#Crossing: {timeline:text,level:%count}\n"
     "#Authority: {inputs:text,reads:text,choose:text,publish:text,allowed:%count,corrections:%count}\n";
 
@@ -283,7 +283,8 @@ bool qi_compile_queries(Front *f, QIr *ir)
         if (!qi_structural(f,in) || !lo || !hi || lo->lo!=lo->hi || hi->lo!=hi->hi || lo->lo>hi->hi ||
             lo->lo < -INT64_MAX/4 || hi->hi > INT64_MAX/4 ||
             !qi_count(f,in->node,"rate",0,1000000,UINT32_MAX,&t->rate) ||
-            !qi_count(f,in->node,"history",0,4096,64,&t->history))
+            !qi_count(f,in->node,"history",0,4096,64,&t->history) ||
+            !qi_count(f,in->node,"ahead",0,1000000,0,&t->ahead))
             qf_diag(f,true,in->decls.v[0]->loc,"%s: invalid timeline interval, rate or history",in->name);
         else t->initial=(QInterval){lo->lo,hi->hi};
     }

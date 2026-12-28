@@ -1,6 +1,7 @@
 #include "quad/authority.h"
 #include "observe/finite.h"
 #include "batch.h"
+#include "observe/facts.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,6 +9,9 @@ typedef struct {
     QWorld *w;
     QwPhen subject;
     QaRecord *log;
+    QrelStore *relations;
+    QpHistory *history;
+    QoValue *values;
     uint32_t length;
     uint64_t highest;
 } Branch;
@@ -23,12 +27,18 @@ struct QaSession {
     size_t bytes;
     uint32_t saved_length;
     QaRecord *saved;
+    QrelStore *saved_relations;
+    QpHistory *saved_history;
+    QoChange *changes;
 };
 
 static void discard(Branch *b)
 {
     qw_free(b->w);
     free(b->log);
+    free(b->values);
+    qp_history_free(b->history);
+    qrel_free(b->relations);
     *b=(Branch){0};
 }
 
@@ -36,7 +46,13 @@ static QwStatus build(const QaSession *s, Branch *b)
 {
     const QiRelation *r=s->ir->relation;
     b->log=calloc(r->history,sizeof *b->log);
-    if (!b->log) return QW_ENOMEM;
+    b->values=calloc(s->ir->nobservations+1,sizeof *b->values);
+    b->history=qp_history_new(r);
+    b->relations=qrel_new(s->ir->relations);
+    if (!b->log || !b->values || !b->history || (s->ir->relations && !b->relations)) {
+        discard(b);
+        return QW_ENOMEM;
+    }
     QwStatus st=qi_instantiate(s->ir,s->seed,&s->opt,&b->w,NULL);
     if (!st && !qw_isolated(b->w)) st=QW_EKERNEL;
     if (!st) st=qw_instance(b->w,r->authority->name,&b->subject);
@@ -74,10 +90,15 @@ void qa_close(QaSession *s)
     free(s->delta);
     free(s->snapshot);
     free(s->saved);
+    free(s->changes);
+    qrel_dispose(&s->frame.observations.relations);
+    qrel_free(s->saved_relations);
+    qp_history_free(s->saved_history);
     free(s);
 }
 
 const QWorld *qa_world(const QaSession *s) { return s ? s->current.w : NULL; }
+const QpHistory *qa_evidence(const QaSession *s) { return s ? s->current.history : NULL; }
 uint64_t qa_revision(const QaSession *s) { return s ? s->frame.revision : 0; }
 
 const QaRecord *qa_history(const QaSession *s, uint32_t *size)
@@ -125,6 +146,59 @@ static QwStatus assign(const QIr *ir, QWorld *w, bool active, unsigned x, int u,
     return qw_stage_sets(w,a.cell,a.value,a.n);
 }
 
+/* Stage derived rows inside the same private branch as the choice.
+ * Advancing the rule clock is an explicit consequence of a step.
+ * A same-time selection, restore or rebranch only rebinds the view. */
+static QwStatus derive(const QaSession *s, Branch *b, bool advance, bool forecasts)
+{
+    const QIr *ir=s->ir;
+    QaRecord actual=live(b);
+    QwStatus st;
+    if (forecasts && actual.lifetime) {
+        for (uint32_t j=0; j<ir->nobservations; j++) if (ir->observations[j].mode==QI_FORECAST) {
+            st=qw_preview(b->w,ir->observations[j].owner,false);
+            if (st && st!=QW_EINAPPLICABLE) return st;
+        }
+        for (uint32_t j=0; j<ir->ntimelines; j++) if (ir->timelines[j].ahead) {
+            QtPermit permit;
+            int64_t t=qw_now(b->w);
+            if (t>INT64_MAX-ir->timelines[j].ahead) return QW_ETIME;
+            st=qt_predict(b->w,j,t+ir->timelines[j].ahead,NULL,&permit);
+            if (st) return st;
+        }
+    }
+    for (uint32_t i=0; i<ir->nobservations; i++) {
+        QoValue v={0};
+        if (actual.lifetime) {
+            st=qo_read(ir,b->w,i,&v);
+            if (st) return st;
+            if (v.kind!=QO_ABSENT && !v.lifetime) v.lifetime=actual.lifetime;
+        }
+        b->values[i]=v;
+    }
+    QrelFrame result={0};
+    QoFrame inputs={.ir=ir};
+    st=qrel_sample(b->relations,b->values,&inputs,advance,&result);
+    if (!st) qrel_accept(b->relations,&result,false);
+    qrel_dispose(&result);
+    return st;
+}
+
+static QwStatus copy_history(Branch *b, const QpHistory *history, const QrelStore *relations)
+{
+    QpHistory *log=qp_clone_history(history);
+    QrelStore *copy=relations ? qrel_clone(relations) : NULL;
+    if (!log || (relations && !copy)) {
+        qp_history_free(log); qrel_free(copy);
+        return QW_ENOMEM;
+    }
+    qp_history_free(b->history);
+    qrel_free(b->relations);
+    b->history=log;
+    b->relations=copy;
+    return QW_OK;
+}
+
 static QwStatus perform(const QaSession *s, Branch *b, QaCommand cmd, uint64_t identity)
 {
     const QiRelation *r=s->ir->relation;
@@ -152,14 +226,19 @@ static QwStatus perform(const QaSession *s, Branch *b, QaCommand cmd, uint64_t i
             if (!st) st=assign(s->ir,b->w,true,prior.state,cmd.input,result.state);
             if (!st) st=qw_run(b->w,qw_now(b->w)+1);
             if (!st) st=assign(s->ir,b->w,true,result.state,-1,-1);
-            if (!st && cmd.check && result.state!=cmd.expected) st=QW_ECONTRADICTION;
         }
     }
     if (st) return st;
     result.tick=qw_now(b->w);
     result.answer=r->value[result.state];
     b->log[b->length++]=result;
-    return QW_OK;
+    if (cmd.action==QA_STEP) {
+        QpInput packet={.time=result.tick,.base.command={cmd.input,(1u<<r->commands)-1}};
+        st=qp_append(b->history,&packet);
+    }
+    if (!st) st=derive(s,b,cmd.action==QA_STEP,true);
+    if (!st && cmd.check && result.state!=cmd.expected) st=QW_ECONTRADICTION;
+    return st;
 }
 
 static bool equal(QaRecord a, QaRecord b)
@@ -182,6 +261,26 @@ static QwStatus publish(QaSession *s, Branch *b, const QaFrame **out)
         QaRecord y=i<b->length ? b->log[i] : (QaRecord){0};
         if (!equal(x,y)) rows[f.count++]=(QaChange){i+1,x,y};
     }
+    const QIr *ir=s->ir;
+    QoChange *delta=calloc(ir->nobservations+1,sizeof *delta);
+    if (!delta) { free(rows); return QW_ENOMEM; }
+    f.observations=(QoFrame){.ir=ir,.subscription=1,.lineage=qw_lineage(b->w),.time=f.time,
+        .previous=f.previous,.revision=f.revision,.changes=delta,.snapshot=!f.previous,
+        .rebranch=f.previous && qw_lineage(b->w)!=qw_lineage(a->w)};
+    for (unsigned i=0; i<ir->nobservations; i++)
+        if (!qo_equal(a->values[i],b->values[i]))
+            delta[f.observations.count++]=(QoChange){i,a->values[i],b->values[i]};
+    if (b->relations) {
+        QwStatus st=qrel_difference(b->relations,a->relations,&f.observations.relations);
+        if (st) { free(rows); free(delta); return st; }
+    }
+    uint64_t left=f.prior.lifetime ? qp_bit(f.prior.answer) : 0;
+    uint64_t right=f.live.lifetime ? qp_bit(f.live.answer) : 0;
+    bool replace=f.prior.lifetime!=f.live.lifetime;
+    f.joint=(QpDelta){0,replace ? left : left&~right, replace ? right : right&~left};
+    free(s->changes);
+    s->changes=delta;
+    qrel_dispose(&s->frame.observations.relations);
     discard(a);
     *a=*b;
     *b=(Branch){0};
@@ -201,6 +300,7 @@ QwStatus qa_commit(QaSession *s, uint64_t parent, const QaCommand *cmd, size_t n
     QwStatus st=build(s,&b);
     if (st) return st;
     st=qw_stage_world(s->current.w,b.w);
+    if (!st) st=copy_history(&b,s->current.history,s->current.relations);
     b.highest=s->current.highest;
     b.length=s->current.length;
     memcpy(b.log,s->current.log,b.length*sizeof *b.log);
@@ -222,6 +322,31 @@ bool qa_verify(const QaSession *s)
     ok=ok && qw_hash(b.w)==qw_hash(s->current.w) && qw_now(b.w)==qw_now(s->current.w) &&
         qw_alive(b.w,b.subject)==qw_alive(s->current.w,s->current.subject) &&
         qw_lifetime(b.w,b.subject)==qw_lifetime(s->current.w,s->current.subject);
+    const Branch *a=&s->current;
+    if (ok && a->relations) {
+        QrelFrame diff={0};
+        ok=a->relations->step==b.relations->step && !qrel_difference(a->relations,b.relations,&diff) && !diff.count;
+        qrel_dispose(&diff);
+    }
+    for (uint32_t i=0; ok && i<s->ir->nobservations; i++) {
+        QoValue x=a->values[i],y=b.values[i];
+        if (x.kind==QO_EVENT && y.kind==QO_EVENT) {
+            x.event.permit.revision=y.event.permit.revision;
+            x.event.permit.lineage=y.event.permit.lineage;
+        } else if (x.kind==QO_FORECAST && y.kind==QO_FORECAST) {
+            x.forecast.revision=y.forecast.revision;
+            x.forecast.lineage=y.forecast.lineage;
+            x.forecast.issued=y.forecast.issued;
+        }
+        ok=qo_equal(x,y);
+    }
+    if (ok) ok=qp_steps(a->history)==qp_steps(b.history);
+    for (uint64_t j=1; ok && j<=qp_steps(a->history); j++) {
+        QpEvent x,y;
+        ok=!qp_event(a->history,j,0,&x) && !qp_event(b.history,j,0,&y) &&
+            x.before==y.before && x.after==y.after && x.data.command.known==y.data.command.known &&
+            x.data.command.value==y.data.command.value;
+    }
     discard(&b);
     return ok;
 }
@@ -237,8 +362,15 @@ QwStatus qa_mark(QaSession *s)
     QwStatus st=qw_snapshot(s->current.w,&data,&bytes);
     if (st) { free(saved); return st; }
     if (n) memcpy(saved,s->current.log,n*sizeof *saved);
+    Branch copy={0};
+    st=copy_history(&copy,s->current.history,s->current.relations);
+    if (st) { free(saved); free(data); return st; }
     free(s->snapshot);
     free(s->saved);
+    qrel_free(s->saved_relations);
+    qp_history_free(s->saved_history);
+    s->saved_relations=copy.relations;
+    s->saved_history=copy.history;
     s->snapshot=data;
     s->bytes=bytes;
     s->saved_length=n;
@@ -260,7 +392,9 @@ QwStatus qa_restore(QaSession *s, uint64_t parent, const QaFrame **out)
         b.highest=s->current.highest;
         b.length=s->saved_length;
         if (b.length) memcpy(b.log,s->saved,b.length*sizeof *b.log);
-        st=publish(s,&b,out);
+        st=copy_history(&b,s->saved_history,s->saved_relations);
+        if (!st) st=derive(s,&b,false,true);
+        if (!st) st=publish(s,&b,out);
     }
     discard(&b);
     return st;
@@ -269,6 +403,7 @@ QwStatus qa_restore(QaSession *s, uint64_t parent, const QaFrame **out)
 struct QaReader {
     const QiRelation *law;
     uint64_t revision;
+    QoReplica *answers;
     uint32_t n;
     QaRecord *log;
 };
@@ -286,8 +421,10 @@ QaReader *qa_reader(const QiRelation *law)
 
 void qa_reader_free(QaReader *r)
 {
-    if (r) { free(r->log); free(r); }
+    if (r) { qo_release(r->answers); free(r->log); free(r); }
 }
+
+const QoReplica *qa_observations(const QaReader *r) { return r ? r->answers : NULL; }
 
 const QaRecord *qa_replica_log(const QaReader *r, uint32_t *length)
 {
@@ -337,6 +474,14 @@ QwStatus qa_apply(QaReader *r, const QaFrame *f)
             (row->command.check && row->command.expected!=x)) goto invalid;
     }
     if (tick!=f->time || !equal(live(&(Branch){.log=copy,.length=f->length}),f->live)) goto invalid;
+    if (!f->observations.ir || f->observations.ir->relation!=r->law ||
+        f->observations.revision!=f->revision || f->observations.time!=f->time) goto invalid;
+    uint64_t a=f->prior.lifetime ? qp_bit(f->prior.answer) : 0, b=f->live.lifetime ? qp_bit(f->live.answer) : 0;
+    bool replace=f->prior.lifetime!=f->live.lifetime;
+    if (f->joint.remove!=(replace ? a : a&~b) || f->joint.add!=(replace ? b : b&~a)) goto invalid;
+    if (!r->answers) r->answers=qo_replica(f->observations.ir,1);
+    if (!r->answers) { free(copy); return QW_ENOMEM; }
+    if (qo_apply(r->answers,&f->observations)) goto invalid;
     free(r->log);
     r->log=copy;
     r->n=f->length;
@@ -359,7 +504,8 @@ QwStatus qa_correct(QaSession *s, uint64_t parent, uint32_t position,
     Branch b={0};
     QwStatus st=build(s,&b);
     if (st) return st;
-    st=qw_run(b.w,0);
+    st=qw_rebranch(b.w,a->w);
+    if (!st) st=qw_run(b.w,0);
     b.highest=a->highest;
     /* Replay only declared inputs and start identities. Stored answers
      * and successor choices are outputs, never inputs to the new branch. */
@@ -368,7 +514,6 @@ QwStatus qa_correct(QaSession *s, uint64_t parent, uint32_t position,
         QaCommand cmd=i+1==position ? replacement : row->command;
         st=perform(s,&b,cmd,row->lifetime);
     }
-    if (!st) st=qw_rebranch(b.w,a->w);
     if (!st) st=publish(s,&b,out);
     discard(&b);
     return st;

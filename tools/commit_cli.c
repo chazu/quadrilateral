@@ -53,6 +53,21 @@ static void print_frame(const QaFrame *f)
         print_record('-',f->changes[i].position,f->changes[i].remove);
         print_record('+',f->changes[i].position,f->changes[i].add);
     }
+    const QoFrame *views=&f->observations;
+    for (unsigned j=0; j<views->count; j++) {
+        const QoChange *change=&views->changes[j];
+        const char *name=views->ir->observations[change->field].name;
+        char value[512];
+        if (change->remove.kind!=QO_ABSENT) {
+            qo_format(change->remove,value,sizeof value);
+            printf("- observation=%s %s\n",name,value);
+        }
+        if (change->add.kind!=QO_ABSENT) {
+            qo_format(change->add,value,sizeof value);
+            printf("+ observation=%s %s\n",name,value);
+        }
+    }
+    print_relations(views->ir->relations,&views->relations);
     if (f->live.answer!=f->prior.answer || f->live.lifetime!=f->prior.lifetime) {
         if (f->prior.lifetime) printf("- live=%" PRIu64 " answer=%u\n",f->prior.lifetime,f->prior.answer);
         if (f->live.lifetime) printf("+ live=%" PRIu64 " answer=%u\n",f->live.lifetime,f->live.answer);

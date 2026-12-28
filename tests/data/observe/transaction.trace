@@ -1,0 +1,7 @@
+batch start 1
+mark
+try batch 1 0:3
+batch 0
+correct 2 0
+restore
+batch end

@@ -492,7 +492,7 @@ void qt_save(const QtSchedule *s, void (*put)(void *,uint64_t), void *ctx, bool 
         const QiTimeline *law=ir->timelines+i;
         const Path *p=s->paths+i;
         put(ctx,identifier(law->name)); put(ctx,identifier(law->watch));
-        put(ctx,law->initial.lo); put(ctx,law->initial.hi); put(ctx,law->rate); put(ctx,law->history);
+        put(ctx,law->initial.lo); put(ctx,law->initial.hi); put(ctx,law->rate); put(ctx,law->history); put(ctx,law->ahead);
         if (delivery) put(ctx,p->revision);
         put(ctx,p->anchor_time); put(ctx,p->anchor.lo); put(ctx,p->anchor.hi);
         put(ctx,p->rate); put(ctx,p->records); put(ctx,p->sealed); put(ctx,p->sealed_time);
@@ -526,7 +526,7 @@ QtSchedule *qt_restore(const QtSchedule *program, uint64_t (*get)(void *), void 
         Path *p=s->paths+i;
         if (get(ctx)!=identifier(law->name) || get(ctx)!=identifier(law->watch) ||
             (int64_t)get(ctx)!=law->initial.lo || (int64_t)get(ctx)!=law->initial.hi ||
-            get(ctx)!=law->rate || get(ctx)!=law->history) goto bad;
+            get(ctx)!=law->rate || get(ctx)!=law->history || get(ctx)!=law->ahead) goto bad;
         p->revision=get(ctx);
         p->at=p->anchor_time=(int64_t)get(ctx);
         p->anchor.lo=(int64_t)get(ctx);

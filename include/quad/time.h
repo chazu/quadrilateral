@@ -9,7 +9,7 @@ typedef struct { QtVerdict verdict; int64_t earliest, latest; } QtWindow;
 typedef struct QiTimeline {
     const char *name;
     QInterval initial;
-    uint32_t rate, history;
+    uint32_t rate, history, ahead;
     const char *watch;
     uint32_t dependency;
 } QiTimeline;

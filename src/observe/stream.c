@@ -103,8 +103,8 @@ QwStatus qo_apply(QoReplica *r, const QoFrame *f)
     if (f->revision <= r->revision || f->lineage < r->lineage || f->time < 0 ||
         (f->lineage == r->lineage && f->time < r->time)) return QW_ETIME;
     if (f->snapshot) {
-        if (f->previous) return QW_ESNAPSHOT;
-    } else if (f->lineage != r->lineage || f->previous != r->revision ||
+        if (f->previous || f->rebranch) return QW_ESNAPSHOT;
+    } else if (f->lineage != r->lineage + f->rebranch || f->previous != r->revision ||
                f->revision != f->previous + 1) return QW_ESNAPSHOT;
     for (uint32_t j = 0; j < f->count; j++) {
         const QoChange *c = &f->changes[j];

@@ -1,0 +1,22 @@
+// A successor with ready=false gives the next command a veto.
+// The evaluator can always choose ready=true instead.
+#Choice: #Phenomenon & {
+    data:bool, ready:bool, input:bool, valid:bool
+    next:bool, keep:bool
+    accept: .valid == (.ready || (.data && .input) || (!.data && !.input))
+    flip: .next == ((.data && !.input) || (!.data && .input))
+}
+law: #Choice & {valid:true}
+population: #Population & {lanes:1, history:64}
+data: #Register & {before:"law.data", after:"law.next", initial:false}
+ready: #Register & {before:"law.ready", after:"law.keep", initial:true}
+toggle: #Command & {path:"law.input"}
+answer: #Observe & {path:"law.data"}
+owner: #Authority & {inputs:"all", reads:"state", choose:"successor", publish:"batch"}
+open:#Observe & {path:"law.ready"}
+ab:#Fact & {field:"answer",row:{source:"a",target:"b"}}
+bc:#Fact & {field:"open",row:{source:"b",target:"c"}}
+reach:#Rule & {body:#Follow,timing:"closure",support:"presence"}
+previous:#Rule & {body:#Follow,timing:"next",support:"presence"}
+timeline:#Timeline & {low:0,high:0,rate:1,history:4,ahead:8,watch:"answer"}
+contact:#Crossing & {level:5}

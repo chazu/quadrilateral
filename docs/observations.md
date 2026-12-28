@@ -283,3 +283,9 @@ A `QaReader` applies the signed changes in position order. It checks the parent 
 ### Replacing a command
 
 `correct POSITION COMMAND` replaces one step. Journal positions start at one and include starts and ends. Set `corrections` on the authority to bound the editable suffix in rows. The default equals the journal capacity. The session replays the declared inputs and the original start identities. It derives every successor again and checks all later assertions. A stale parent, an expired position or a failing assertion cancels the edit. The saved checkpoint remains available.
+
+### Atomic derived results
+
+The [combined authority fixture](../tests/data/observe/transaction.quad) ties a joint choice to recursive and delayed rules and a watched timeline. Run `build/quad run tests/data/observe/transaction.quad --commit tests/data/observe/transaction.trace --verify`. The `ahead` field requests a forecast after each accepted command in an active lifetime.
+
+A session privately stages the actual state, command history, observations, forecast and derived rows before checking the postcondition. The published `QaFrame` contains the ordered journal changes, live tuple change and signed observation and rule frames. Its reader checks them before accepting the revision. `qa_evidence` exposes the current command log. `qa_observations` gives the replica's settled answers. Corrections recompute every dependent answer. Restoring a checkpoint replaces the delayed state without taking another temporal step. A renewed forecast has a fresh identity even at the same tick.

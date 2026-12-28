@@ -40,6 +40,8 @@ typedef struct {
     uint32_t length, count;
     const QaChange *changes;
     QaRecord prior, live;
+    QoFrame observations;
+    QpDelta joint; /* lane zero, projected over all declared fields */
 } QaFrame;
 typedef struct QaSession QaSession;
 
@@ -63,5 +65,7 @@ QaReader *qa_reader(const QiRelation *law);
 void qa_reader_free(QaReader *reader);
 QwStatus qa_apply(QaReader *reader, const QaFrame *frame);
 const QaRecord *qa_replica_log(const QaReader *reader, uint32_t *length);
+const QpHistory *qa_evidence(const QaSession *s);
+const QoReplica *qa_observations(const QaReader *reader);
 bool qa_verify(const QaSession *s);
 #endif

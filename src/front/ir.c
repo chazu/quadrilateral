@@ -243,8 +243,8 @@ char *qi_text(const QIr *ir)
     }
     for (uint32_t i=0; i<ir->ntimelines; i++) {
         const QiTimeline *t=ir->timelines+i;
-        qf_buf_printf(&b,"timeline %s range=[%lld,%lld] speed=%u per tick history=%u watch=%s\n",
-                      t->name,(long long)t->initial.lo,(long long)t->initial.hi,t->rate,t->history,t->watch?t->watch:"none");
+        qf_buf_printf(&b,"timeline %s range=[%lld,%lld] speed=%u per tick history=%u ahead=%u watch=%s\n",
+                      t->name,(long long)t->initial.lo,(long long)t->initial.hi,t->rate,t->history,t->ahead,t->watch?t->watch:"none");
     }
     for (uint32_t i = 0; i < ir->nlifetimes; i++)
         qf_buf_printf(&b, "lifetime %s when %s\n", ir->lifetimes[i].name,

@@ -193,3 +193,45 @@ void test_authority_correct(void)
     qa_reader_free(reader);
     qi_free(ir);
 }
+
+void test_authority_observations(void)
+{
+    QIr *ir=t_fixture("tests/data/observe/transaction.quad");
+    if (!ir) return;
+    QaReader *r=qa_reader(ir->relation);
+    QaSession *s=NULL;
+    CHECK(!qa_open(ir,1,NULL,&s));
+    if (!s) { qi_free(ir); qa_reader_free(r); return; }
+    unsigned reach=qrel_find(ir->relations,"reach"), next=qrel_find(ir->relations,"previous");
+    unsigned ac=qrel_key(ir->relations,"a","c"),bc=qrel_key(ir->relations,"b","c");
+    unsigned event=qo_find(ir,"contact");
+    const QaFrame *f=NULL;
+    QaCommand start[]={{.action=QA_START},{.action=QA_STEP,.input=1}};
+    CHECK(!qa_commit(s,0,start,2,&f) && !qa_apply(r,f));
+    CHECK(qo_support(qa_observations(r),reach,ac)==1 && qo_support(qa_observations(r),next,bc)==1);
+    const QoValue *forecast=qo_at(qa_observations(r),event);
+    QtPermit token=forecast->event.permit;
+    CHECK(forecast->kind==QO_EVENT && qt_valid(qa_world(s),&token));
+    CHECK(!qa_mark(s));
+    uint64_t hash=qw_hash(qa_world(s));
+    QaCommand bad[]={{QA_STEP,1,false,0},{QA_STEP,0,true,3}};
+    CHECK(qa_commit(s,1,bad,2,&f)==QW_ECONTRADICTION && qa_revision(s)==1);
+    CHECK(qw_hash(qa_world(s))==hash && qt_valid(qa_world(s),&token) && qp_steps(qa_evidence(s))==1);
+    CHECK(qo_support(qa_observations(r),reach,ac)==1 && qo_support(qa_observations(r),next,bc)==1);
+    QaCommand hold={.action=QA_STEP};
+    CHECK(!qa_commit(s,1,&hold,1,&f) && !qa_apply(r,f) && qa_verify(s));
+    CHECK(!qo_support(qa_observations(r),next,bc));
+    token=qo_at(qa_observations(r),event)->event.permit;
+    CHECK(!qa_correct(s,2,2,hold,&f));
+    CHECK(f->joint.remove==8 && f->joint.add==4 && f->observations.rebranch);
+    CHECK(!qa_apply(r,f) && qa_verify(s) && !qt_valid(qa_world(s),&token));
+    CHECK(!qo_support(qa_observations(r),reach,ac) && !qo_support(qa_observations(r),next,bc));
+    CHECK(qt_valid(qa_world(s),&qo_at(qa_observations(r),event)->event.permit));
+    QpEvent first;
+    CHECK(!qp_event(qa_evidence(s),1,0,&first) && first.data.command.value==0);
+    CHECK(!qa_restore(s,3,&f) && !qa_apply(r,f) && qa_verify(s));
+    CHECK(qw_hash(qa_world(s))==hash && qp_steps(qa_evidence(s))==1);
+    CHECK(qo_support(qa_observations(r),reach,ac)==1 && qo_support(qa_observations(r),next,bc)==1);
+    CHECK(!qa_commit(s,4,&hold,1,&f) && !qa_apply(r,f) && !qo_support(qa_observations(r),next,bc));
+    qa_close(s); qa_reader_free(r); qi_free(ir);
+}
