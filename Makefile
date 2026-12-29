@@ -85,6 +85,7 @@ production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/legacy-client $(BUILD)/obs
 	sh tests/integration.sh ./$(BUILD)/quad
 	sh tests/compat.sh ./$(BUILD)/quad ./$(BUILD)/legacy-client
 	sh tests/adoption.sh ./$(BUILD)/quad ./$(BUILD)/observer-example
+	sh tests/fair.sh ./$(BUILD)/quad
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench ./$(BUILD)/profile-bench
 

@@ -7,6 +7,10 @@ The compiler connects the records. The runtime narrows the possible values, adva
 A law can answer several questions. Given voltage and resistance, Ohm's law determines current.
 Given current and resistance, the same law determines voltage. Ranges of inputs give ranges of possible answers.
 
+**Start with [Run the goblin fair with Quadrilateral](docs/getting-started.md).**
+Time a clockwork snail race, control a slime dunk tank and find a ghost with a missing reading.
+The guide includes [runnable simulations and traces](examples/fair/).
+
 ## Build and run
 
 Use GNU Make, a C11 compiler with `__int128` support such as Clang or GCC, and a POSIX environment with threads.

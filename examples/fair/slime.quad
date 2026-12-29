@@ -1,0 +1,25 @@
+%slime: { base: "scoop", scale: 0, conserved: true }
+
+#Hose: #Port & { amount: %slime }
+
+#Vat: #Phenomenon & {
+    amount: %slime & >=0scoop
+    hose:   #Hose & { amount: .amount }
+}
+
+#Pump: #Phenomenon & {
+    inlet:  #Hose
+    outlet: #Hose
+    speed:  %slime / %time
+    move:   #Interaction & {
+        source: .inlet.amount
+        sink:   .outlet.amount
+        rate:   .speed
+    }
+}
+
+barrel: #Vat & { amount: 120scoop }
+tank:   #Vat & { amount: 0scoop }
+pump:   #Pump & {
+    inlet: barrel.hose, outlet: tank.hose, speed: 2scoop/s
+}

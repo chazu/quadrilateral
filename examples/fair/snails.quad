@@ -1,0 +1,10 @@
+#Race: #Phenomenon & {
+    distance: %length
+    speed:    %length / %time
+    duration: %time
+    travel:   .distance == .speed * .duration
+}
+
+pip:  #Race & { distance: 120cm, speed: 2cm/s }
+bolt: #Race & { distance: 120cm, duration: 40s }
+mist: #Race & { distance: 120cm, speed: >=2cm/s & <=4cm/s }

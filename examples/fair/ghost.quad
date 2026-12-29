@@ -1,0 +1,18 @@
+#Booth: #Phenomenon & {
+    red: bool, blue: bool
+    swap: bool, next: bool
+
+    oneHat: .blue == !.red
+    move:   .next == ((.red && !.swap) || (!.red && .swap))
+}
+
+booth: #Booth
+game:  #Population & { lanes: 1, history: 3, edits: 2 }
+hat:   #Register & {
+    before: "booth.red", after: "booth.next", initial: true
+}
+lever: #Command & { path: "booth.swap" }
+peek:  #Reading & { path: "booth.red" }
+
+red:  #Observe & { path: "booth.red" }
+blue: #Observe & { path: "booth.blue" }

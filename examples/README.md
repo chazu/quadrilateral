@@ -8,6 +8,12 @@ build/quad check examples/ohm.quad
 build/quad run examples/ohm.quad
 ```
 
+## Start at the goblin fair
+
+Follow [the beginner’s guide](../docs/getting-started.md) to build and run the [fair simulations](fair/).
+Use one law to predict race times, connect two stocks through a pump and test a controller against a leak.
+The haunted booth uses two traces to show what a reader can infer from incomplete evidence.
+
 ## Pick an example
 
 | Question | Source | Command or input |

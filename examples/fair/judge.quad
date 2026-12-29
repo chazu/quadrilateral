@@ -1,0 +1,6 @@
+ready: #Observe & {
+    path:      "tank.amount"
+    mode:      "at_least"
+    kind:      "%slime"
+    threshold: %slime & 60scoop
+}

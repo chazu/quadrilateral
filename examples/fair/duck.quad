@@ -1,0 +1,16 @@
+#Duck: #Phenomenon & {
+    inlet:        #Hose
+    outlet:       #Hose
+    timeConstant: %time
+    flow:         %slime / %time
+    leak: .flow == .inlet.amount / .timeConstant
+    drain: #Interaction & {
+        source: .inlet.amount
+        sink:   .outlet.amount
+        rate:   .flow
+    }
+}
+
+duck: #Duck & {
+    inlet: tank.hose, outlet: barrel.hose, timeConstant: 15s
+}

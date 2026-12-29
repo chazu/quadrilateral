@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 346" width="940" height="346" role="img" aria-labelledby="title desc">
+  <title id="title">Dunk tank contents from 20 to 40 seconds</title>
+  <desc id="desc">The pump supplies five scoops per second until 30 seconds. With rates of zero or three after that, the tank falls below 60 scoops. A rate of four leaves 63 scoops at 40 seconds. Points show measurements every second.</desc>
+  <rect width="940" height="346" rx="14" fill="#FAF9F4"/>
+  <rect x="357" y="52" width="295" height="232" fill="#E3EFE9"/>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#172E40">
+    <text x="22" y="29" font-weight="bold">Tank (scoops)</text>
+    <text x="505" y="29" text-anchor="middle" font-weight="bold" fill="#006759">11 checks, one per second</text>
+    <text x="699" y="29" font-weight="bold">Pump setting</text>
+    <text x="909" y="29" text-anchor="end" font-weight="bold">At 40 s</text>
+    <line x1="62.0" y1="52" x2="62.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="62.0" y="307" text-anchor="middle">20</text>
+    <line x1="180.0" y1="52" x2="180.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="180.0" y="307" text-anchor="middle">24</text>
+    <line x1="298.0" y1="52" x2="298.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="298.0" y="307" text-anchor="middle">28</text>
+    <line x1="357.0" y1="52" x2="357.0" y2="284" stroke="#172E40" stroke-width="1.5"/>
+    <text x="357.0" y="307" text-anchor="middle">30</text>
+    <line x1="416.0" y1="52" x2="416.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="416.0" y="307" text-anchor="middle">32</text>
+    <line x1="534.0" y1="52" x2="534.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="534.0" y="307" text-anchor="middle">36</text>
+    <line x1="652.0" y1="52" x2="652.0" y2="284" stroke="#D1DAD8" stroke-width="1"/>
+    <text x="652.0" y="307" text-anchor="middle">40</text>
+    <line x1="62" x2="652" y1="284.0" y2="284.0" stroke="#D1DAD8"/>
+    <text x="46" y="289.0" text-anchor="end">30</text>
+    <line x1="62" x2="652" y1="226.0" y2="226.0" stroke="#D1DAD8"/>
+    <text x="46" y="231.0" text-anchor="end">40</text>
+    <line x1="62" x2="652" y1="168.0" y2="168.0" stroke="#D1DAD8"/>
+    <text x="46" y="173.0" text-anchor="end">50</text>
+    <line x1="62" x2="652" y1="110.0" y2="110.0" stroke="#D1DAD8"/>
+    <text x="46" y="115.0" text-anchor="end">60</text>
+    <line x1="62" x2="652" y1="52.0" y2="52.0" stroke="#D1DAD8"/>
+    <text x="46" y="57.0" text-anchor="end">70</text>
+    <text x="357" y="335" font-weight="bold" text-anchor="middle">Time (s)</text>
+    <line x1="62" x2="655" y1="110" y2="110" stroke="#856615" stroke-dasharray="6 4" stroke-width="2"/>
+    <text x="699" y="116" fill="#765916">Lamp threshold</text>
+    <text x="909" y="116" font-weight="bold" text-anchor="end" fill="#765916">60</text>
+    <polyline fill="none" stroke="#172E40" stroke-width="3" stroke-linejoin="round" points="62,133.2 91.5,127.4 121,121.6 150.5,115.8 180,104.2 209.5,104.2 239,98.4 268.5,92.6 298,86.8 327.5,81 357,81"/>
+    <circle cx="62" cy="133.2" r="4.3" fill="#172E40"/>
+    <circle cx="91.5" cy="127.4" r="4.3" fill="#172E40"/>
+    <circle cx="121" cy="121.6" r="4.3" fill="#172E40"/>
+    <circle cx="150.5" cy="115.8" r="4.3" fill="#172E40"/>
+    <circle cx="180" cy="104.2" r="4.3" fill="#172E40"/>
+    <circle cx="209.5" cy="104.2" r="4.3" fill="#172E40"/>
+    <circle cx="239" cy="98.4" r="4.3" fill="#172E40"/>
+    <circle cx="268.5" cy="92.6" r="4.3" fill="#172E40"/>
+    <circle cx="298" cy="86.8" r="4.3" fill="#172E40"/>
+    <circle cx="327.5" cy="81" r="4.3" fill="#172E40"/>
+    <circle cx="357" cy="81" r="4.3" fill="#172E40"/>
+    <text x="181" y="67" text-anchor="middle" font-size="16" font-weight="bold">5 scoops/s</text>
+    <polyline fill="none" stroke="#B33820" stroke-width="3" stroke-linejoin="round" points="357,81 386.5,104.2 416,127.4 445.5,144.8 475,168 504.5,185.4 534,202.8 563.5,220.2 593,237.6 622.5,249.2 652,266.6"/>
+    <rect x="382.5" y="100.2" width="8" height="8" fill="#B33820"/>
+    <rect x="412" y="123.4" width="8" height="8" fill="#B33820"/>
+    <rect x="441.5" y="140.8" width="8" height="8" fill="#B33820"/>
+    <rect x="471" y="164" width="8" height="8" fill="#B33820"/>
+    <rect x="500.5" y="181.4" width="8" height="8" fill="#B33820"/>
+    <rect x="530" y="198.8" width="8" height="8" fill="#B33820"/>
+    <rect x="559.5" y="216.2" width="8" height="8" fill="#B33820"/>
+    <rect x="589" y="233.6" width="8" height="8" fill="#B33820"/>
+    <rect x="618.5" y="245.2" width="8" height="8" fill="#B33820"/>
+    <rect x="648" y="262.6" width="8" height="8" fill="#B33820"/>
+    <line x1="662" x2="689" y1="266.6" y2="266.6" stroke="#B33820" stroke-width="2"/>
+    <text x="699" y="271.6" font-weight="bold" fill="#B33820">Off</text>
+    <text x="909" y="271.6" text-anchor="end" font-weight="bold" fill="#B33820">33</text>
+    <polyline fill="none" stroke="#69429C" stroke-width="3" stroke-linejoin="round" points="357,81 386.5,86.8 416,92.6 445.5,98.4 475,104.2 504.5,110 534,115.8 563.5,121.6 593,127.4 622.5,133.2 652,133.2"/>
+    <path d="M386.5,81.8 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M416,87.6 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M445.5,93.4 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M475,99.2 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M504.5,105 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M534,110.8 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M563.5,116.6 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M593,122.4 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M622.5,128.2 l5,9 h-10 z" fill="#69429C"/>
+    <path d="M652,128.2 l5,9 h-10 z" fill="#69429C"/>
+    <line x1="662" x2="689" y1="133.2" y2="133.2" stroke="#69429C" stroke-width="2"/>
+    <text x="699" y="138.2" font-weight="bold" fill="#69429C">3 scoops/s</text>
+    <text x="909" y="138.2" text-anchor="end" font-weight="bold" fill="#69429C">56</text>
+    <polyline fill="none" stroke="#006759" stroke-width="3" stroke-linejoin="round" points="357,81 386.5,81 416,81 445.5,86.8 475,86.8 504.5,86.8 534,86.8 563.5,92.6 593,92.6 622.5,92.6 652,92.6"/>
+    <circle cx="386.5" cy="81" r="4.3" fill="#006759"/>
+    <circle cx="416" cy="81" r="4.3" fill="#006759"/>
+    <circle cx="445.5" cy="86.8" r="4.3" fill="#006759"/>
+    <circle cx="475" cy="86.8" r="4.3" fill="#006759"/>
+    <circle cx="504.5" cy="86.8" r="4.3" fill="#006759"/>
+    <circle cx="534" cy="86.8" r="4.3" fill="#006759"/>
+    <circle cx="563.5" cy="92.6" r="4.3" fill="#006759"/>
+    <circle cx="593" cy="92.6" r="4.3" fill="#006759"/>
+    <circle cx="622.5" cy="92.6" r="4.3" fill="#006759"/>
+    <circle cx="652" cy="92.6" r="4.3" fill="#006759"/>
+    <line x1="662" x2="689" y1="92.6" y2="92.6" stroke="#006759" stroke-width="2"/>
+    <text x="699" y="97.6" font-weight="bold" fill="#006759">4 scoops/s</text>
+    <text x="909" y="97.6" text-anchor="end" font-weight="bold" fill="#006759">63</text>
+    <circle cx="357" cy="81" r="4.3" fill="#172E40"/>
+  </g>
+</svg>

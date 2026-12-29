@@ -1,0 +1,2 @@
+puck: #Timeline & { low: 0, high: 0, rate: 1 }
+bell: #Crossing & { timeline: "puck", level: 5 }
