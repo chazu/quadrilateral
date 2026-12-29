@@ -16,7 +16,7 @@ HDR   := $(wildcard include/quad/*.h) $(wildcard src/*.h) $(wildcard src/front/*
 .DEFAULT_GOAL := all
 
 ##@ Build
-.PHONY: all help clean observer-example
+.PHONY: all help clean observer-example village-example
 all: $(BUILD)/libquad.a $(BUILD)/libquadkernels.a $(BUILD)/test $(BUILD)/quad ## Build both libraries, the CLI and C tests (default)
 
 # Use ##@ for sections and a trailing ## for targets or shared recipe list entries.
@@ -72,12 +72,18 @@ $(BUILD)/quad: tools/quad.c tools/plan_cli.c tools/time_cli.c tools/commit_cli.c
 observer-example: $(BUILD)/observer-example ## Run the C client on an editable history
 	./$(BUILD)/observer-example
 
+$(BUILD)/village: examples/village/village.c $(BUILD)/libquad.a $(HDR) ## Build the village simulation and planner
+	$(CC) $(CFLAGS) $< $(BUILD)/libquad.a -lm -o $@
+
+village-example: $(BUILD)/village ## Run six shifts in Puddlewick with seeded weather
+	./$(BUILD)/village
+
 clean: ## Remove the entire build/ directory
 	rm -rf build
 
 ##@ Tests
 .PHONY: test production-test standalone-test asan tsan
-production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/legacy-client $(BUILD)/observer-example $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory $(BUILD)/profile-bench ## Run the C and CLI suites without research code
+production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/legacy-client $(BUILD)/observer-example $(BUILD)/village $(BUILD)/observer-bench $(BUILD)/plan-bench $(BUILD)/plan-memory $(BUILD)/profile-bench ## Run the C and CLI suites without research code
 	./$(BUILD)/test
 	sh tests/production.sh ./$(BUILD)/quad
 	sh tests/workers.sh ./$(BUILD)/quad
@@ -86,6 +92,7 @@ production-test: $(BUILD)/test $(BUILD)/quad $(BUILD)/legacy-client $(BUILD)/obs
 	sh tests/compat.sh ./$(BUILD)/quad ./$(BUILD)/legacy-client
 	sh tests/adoption.sh ./$(BUILD)/quad ./$(BUILD)/observer-example
 	sh tests/fair.sh ./$(BUILD)/quad
+	sh tests/village.sh ./$(BUILD)/quad ./$(BUILD)/village
 	sh tests/serial.sh ./$(BUILD)/quad ./$(BUILD)/observer-bench
 	sh tests/scale.sh ./$(BUILD)/plan-memory ./$(BUILD)/plan-bench ./$(BUILD)/profile-bench
 

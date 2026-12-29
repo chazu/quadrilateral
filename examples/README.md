@@ -14,6 +14,32 @@ Follow [the beginner’s guide](../docs/getting-started.md) to build and run the
 Use one law to predict race times, connect two stocks through a pump and test a controller against a leak.
 The haunted booth uses two traces to show what a reader can infer from incomplete evidence.
 
+## Plan supper in Puddlewick
+
+Follow the [village guide](../docs/village.md) to simulate six shifts before supper.
+The [model](village/supper.quad) defines how jobs change four stocks.
+The [C program](village/village.c) draws the weather and tests possible jobs in private copies of the village.
+Change `fig.prefersGathering` in a copy of the model to see how Fig breaks a tie between two plans.
+
+```sh
+make -s village-example
+build/village --seed 7 --depth 2 --explain
+build/village --weather RDDRDR --depth 3
+sh examples/village/survey.sh 2
+```
+
+| Option for `build/village` | Effect |
+| --- | --- |
+| `--seed N` | Use an unsigned 64-bit seed. The default is 1. Each shift has a one in three chance of rain. |
+| `--weather PATTERN` | Supply six letters, `D` for dry and `R` for rain. Omit `--seed` with this option. |
+| `--depth N` | Consider 1 to 6 shifts, including the current shift. The default is 2. |
+| `--explain` | Show the proposed jobs, predicted scores and number of trial shifts. |
+| `--model FILE` | Read a variant of `examples/village/supper.quad` with the same inputs, observations and job costs. |
+| `--help` | List the options. |
+
+The [survey](village/survey.sh) takes a planning horizon and an optional model path. It checks all 64 weather patterns.
+If you build in another directory, set `VILLAGE` to the path of the executable.
+
 ## Pick an example
 
 | Question | Source | Command or input |

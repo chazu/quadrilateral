@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="329" viewBox="0 0 940 329" role="img" aria-labelledby="title desc">
+  <title id="title">Fig keeps moving supper to a later shift</title>
+  <desc id="desc">Each row gives Fig's plan at the start of a shift with three shifts of lookahead. Only the first job runs. Fig postpones the stew from shift four to five to six.</desc>
+  <rect width="940" height="329" rx="14" fill="#FAF9F4"/>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="19" fill="#172E40">
+    <text x="20" y="33" font-weight="bold">Fig's plan</text>
+    <g text-anchor="middle">
+      <text x="212" y="33" font-weight="bold">Shift 1</text>
+      <text x="340" y="33" font-weight="bold">Shift 2</text>
+      <text x="468" y="33" font-weight="bold">Shift 3</text>
+      <text x="596" y="33" font-weight="bold">Shift 4</text>
+      <text x="724" y="33" font-weight="bold">Shift 5</text>
+      <text x="852" y="33" font-weight="bold">Shift 6</text>
+      <text x="70" y="75">Before 1</text>
+      <rect x="152" y="49" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="212" y="74" font-weight="bold" fill="#FFFFFF">pickle</text>
+      <rect x="280" y="49" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="340" y="74" fill="#864015">pickle</text>
+      <rect x="408" y="49" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="468" y="74" fill="#864015">pickle</text>
+      <text x="70" y="120">Before 2</text>
+      <rect x="280" y="94" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="340" y="119" font-weight="bold" fill="#FFFFFF">pickle</text>
+      <rect x="408" y="94" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="468" y="119" fill="#864015">gather</text>
+      <rect x="536" y="94" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="596" y="119" fill="#864015">stew</text>
+      <text x="70" y="165">Before 3</text>
+      <rect x="408" y="139" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="468" y="164" font-weight="bold" fill="#FFFFFF">pickle</text>
+      <rect x="536" y="139" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="596" y="164" fill="#864015">gather</text>
+      <rect x="664" y="139" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="724" y="164" fill="#864015">stew</text>
+      <text x="70" y="210">Before 4</text>
+      <rect x="536" y="184" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="596" y="209" font-weight="bold" fill="#FFFFFF">pickle</text>
+      <rect x="664" y="184" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="724" y="209" fill="#864015">gather</text>
+      <rect x="792" y="184" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="852" y="209" fill="#864015">stew</text>
+      <text x="70" y="255">Before 5</text>
+      <rect x="664" y="229" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="724" y="254" font-weight="bold" fill="#FFFFFF">gather</text>
+      <rect x="792" y="229" width="120" height="37" rx="6" fill="#FFE9C3"/>
+      <text x="852" y="254" fill="#864015">stew</text>
+      <text x="70" y="300">Before 6</text>
+      <rect x="792" y="274" width="120" height="37" rx="6" fill="#006857"/>
+      <text x="852" y="299" font-weight="bold" fill="#FFFFFF">stew</text>
+    </g>
+    <rect x="157" y="226" width="34" height="24" rx="5" fill="#006857"/>
+    <text x="206" y="245" font-weight="bold">Job that Fig does</text>
+    <rect x="157" y="269" width="34" height="24" rx="5" fill="#FFE9C3"/>
+    <text x="206" y="288">Job that Fig plans for later</text>
+  </g>
+</svg>

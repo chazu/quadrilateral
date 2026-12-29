@@ -1,0 +1,79 @@
+// Six shifts until supper in Puddlewick. One simulation second represents one shift.
+// Set the weather and the jobs to 0 or 1 at the start of each shift.
+%wood:      { base: "log",    scale: 0, conserved: true }
+%mushrooms: { base: "basket", scale: 0, conserved: true }
+%food:      { base: "meal",   scale: 0, conserved: true }
+%furniture: { base: "bench",  scale: 0, conserved: true }
+
+#Woodpile: #Port & { logs: %wood }
+
+#Joinery: #Reaction & {
+    plank: #Interaction & { ratio: 1, conserved: false }
+    seat:  #Interaction & { ratio: 1bench/log, conserved: false }
+}
+
+#Carpenter: #Phenomenon & {
+    logs:    %wood
+    benches: %furniture
+    pile:    #Woodpile & { logs: .logs }
+
+    rain:  %count
+    chop:  %count
+    build: %count
+    haul:  %wood / %time
+    cut:   %wood / %time
+    forest: .haul == .chop * (2 - .rain) * 1log / 1s
+    saw:    .cut == .build * 1log / 1s
+
+    bring: #Interaction & { sink: .logs, rate: .haul, conserved: false }
+    work: #Joinery & {
+        rate:  .cut
+        plank: { source: .logs }
+        seat:  { sink: .benches }
+    }
+}
+
+#Stew: #Reaction & {
+    caps:  #Interaction & { ratio: 1, conserved: false }
+    fire:  #Interaction & { ratio: 1log/basket, conserved: false }
+    bowls: #Interaction & { ratio: 4meal/basket, conserved: false }
+}
+
+#Cook: #Phenomenon & {
+    pile:    #Woodpile
+    baskets: %mushrooms
+    meals:   %food
+    prefersGathering: bool
+
+    gather: %count
+    stew:   %count
+    pickle: %count
+    picked: %mushrooms / %time
+    pots:   %mushrooms / %time
+    cold:   %food / %time
+    woods:  .picked == .gather * 1basket / 1s
+    stove:  .pots == .stew * 1basket / 1s
+    pantry: .cold == .pickle * 1meal / 1s
+
+    find: #Interaction & { sink: .baskets, rate: .picked, conserved: false }
+    pack: #Interaction & { sink: .meals, rate: .cold, conserved: false }
+    cook: #Stew & {
+        rate:  .pots
+        caps:  { source: .baskets }
+        fire:  { source: .pile.logs }
+        bowls: { sink: .meals }
+    }
+}
+
+peg: #Carpenter & { logs: 0log, benches: 0bench, rain: 0, chop: 0, build: 0 }
+fig: #Cook & {
+    pile: peg.pile, baskets: 0basket, meals: 0meal
+    gather: 0, stew: 0, pickle: 0
+    prefersGathering: false
+}
+
+preference: #Observe & { path: "fig.prefersGathering" }
+logs:    #Observe & { path: "peg.logs", kind: "%wood", mode: "quanta" }
+benches: #Observe & { path: "peg.benches", kind: "%furniture", mode: "quanta" }
+baskets: #Observe & { path: "fig.baskets", kind: "%mushrooms", mode: "quanta" }
+meals:   #Observe & { path: "fig.meals", kind: "%food", mode: "quanta" }

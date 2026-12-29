@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="272" viewBox="0 0 1040 272" role="img" aria-labelledby="title desc">
+  <title id="title">Supper in Puddlewick</title>
+  <desc id="desc">Rain falls on the woods near the village. Fig stirs mushroom stew while Peg builds a bench. A clockwork snail tests the seat.</desc>
+  <rect width="1040" height="272" rx="16" fill="#D4EDE9"/>
+  <!-- Rain on the forest and sunshine on the square. -->
+  <g stroke-linecap="round">
+    <path fill="#98BCCD" d="M0 61Q12 40 39 45Q44 14 84 25Q115-9 151 29Q182 16 203 39Q227 33 235 61Z"/>
+    <path fill="#E9F6F4" d="M315 44q9-18 35-14q16-31 48-9q27-1 37 23zM687 23q7-11 26-9q14-18 35 0q14-4 23 9z"/>
+    <path stroke="#48798B" stroke-width="4" d="M24 72l-7 14m39-9-8 16m46-23-5 12m32-3-7 14m46-22-7 15m53-14-9 18M73 99l-8 15m74-11-7 15"/>
+    <g stroke="#F4B539" stroke-width="6">
+      <circle cx="914" cy="67" r="38" fill="#FFD76A"/>
+      <path d="M914 8v8m0 102v9m-59-60h8m102 0h9m-104-43 8 8m72 72 7 6m-1-86-7 7m-71 72-7 7"/>
+    </g>
+  </g>
+  <path fill="#89C7B6" d="M0 138Q113 81 231 132Q339 58 493 125Q645 59 801 132Q922 78 1040 116V220H0Z"/>
+  <path fill="#449B8C" d="M0 110l40 63 33-38 23 25 22-60 43 68 41-55 45 60 110-31 59 27 31-47 26 31 116-6 73-56 59 72 52-67 44 73 57-31 56 33 31-57 24 37 15-15v80H0Z"/>
+  <!-- The village hall and the cottages. -->
+  <g stroke="#24445A" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M60 197v-56h133v56m636 0v-67h157v67" fill="#FFF0C8"/>
+    <path d="M149 117V87h18v36m779-15V83h19v39" fill="#C3734F"/>
+    <path d="M40 148q64-84 98-43l70 43H40Z" fill="#E86A41"/>
+    <path d="M841 124l56-49q19 28 48 32l53 31H814z" fill="#8066A9"/>
+    <path d="M74 138q36-40 55-28m725 10 41-32 16 16" fill="none" stroke="#FFCC8E"/>
+    <path d="M111 197v-24a14 14 0 0 1 28 0v24m754 0v-30a16 16 0 0 1 32 0v30" fill="#478B82"/>
+    <path d="M74 158h19v18H74zM154 158h19v18h-19zM851 151h21v21h-21zM944 151h21v21h-21z" fill="#FFD35B"/>
+    <path d="M83 158v18m81-18v18m697-25v21m94-21v21" fill="none"/>
+    <path d="M477 186V93h117v93m-97-95V64h63v27" fill="#FCE7B0"/>
+    <path d="M485 69q28-17 45-51q14 28 43 51z" fill="#098674"/>
+    <path d="M530 20V5l36 7-36 9" fill="#E65737"/>
+    <path d="M466 125l30-36h75l37 36Z" fill="#D85738"/>
+    <circle cx="530" cy="81" r="13" fill="#FFFBEB"/>
+    <path d="M530 72v9l7 3" fill="none"/>
+    <path d="M511 184v-32a19 19 0 0 1 38 0v32m-63-49h13v20h-13zm76 0h14v20h-14z" fill="#C58D52"/>
+    <path d="M615 183v-50h67v50" fill="#FFEAC3"/>
+    <path d="M600 136q41-62 96 0Z" fill="#EDAA29"/>
+    <path d="M627 146h16v18h-16Z" fill="#59989F"/>
+    <path d="M29 197v-59m977 59v-66" fill="none" stroke-width="6"/>
+    <path fill="#007B6F" d="M29 80L8 123h10L3 155h52l-18-32h11zM1006 79l-22 43h11l-20 36h58l-17-36h12z"/>
+  </g>
+  <path d="M0 192q130-26 253-7q190-32 281 0q198-28 280 3q112-23 226 2v66q0 16-16 16H16Q0 272 0 256Z" fill="#ACCF83"/>
+  <path d="M0 219q120-25 267-11q89-29 257-22q105-4 211 13q88 7 159 4q84 1 146 25v28q0 16-16 16H16Q0 272 0 256Z" fill="#FDE3A9"/>
+  <g fill="#D5AD69">
+    <ellipse cx="338" cy="247" rx="168" ry="12"/><ellipse cx="708" cy="246" rx="192" ry="12"/>
+    <ellipse cx="145" cy="248" rx="54" ry="8"/><ellipse cx="945" cy="242" rx="44" ry="6"/>
+  </g>
+  <g stroke="#172E40" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Fig and the soup ladle. -->
+    <path d="M244 218l-11 11q-20 2-18 16h48l7-25m24-4 4 27h47q5-13-21-15l-4-15" fill="#92533C"/>
+    <path d="M246 157q-27-2-45 32l19 11 23-18m66-21 30 27 30-17-6-19-23 10-13-11" fill="#FFFBED"/>
+    <path d="M224 196q-10 22-24 6-7-10 7-16Z" fill="#8AC778"/>
+    <path d="M241 150h77l12 70q-42 10-99 0Z" fill="#E8623A"/>
+    <path d="M256 162q24 16 47 0l7 23h-59Z" fill="#FFDD83"/>
+    <path d="M256 196h47q-6 33-41 14Z" fill="#FFFAE8" stroke-width="3"/>
+    <path d="M345 125l63 67" fill="none" stroke-width="10"/>
+    <path d="M345 125l63 67" fill="none" stroke="#CE864A" stroke-width="4.5"/>
+    <path d="M351 148q7-11 14-6l11 14q7 12-10 17-12 3-16-12l-5-7q-1-6 6-6Z" fill="#8AC778"/>
+    <path d="M241 110l-55-11q17 46 54 42 15 28 56 25 37-3 44-36l28-32-34 7q-11-29-56-29-27 3-37 34Z" fill="#85C974"/>
+    <path d="M208 112l23 10m60 22q13 7 24-6" fill="none" stroke-width="3.5"/>
+    <path d="M297 142l7 9 4-9" fill="white" stroke-width="2.4"/>
+    <ellipse cx="279" cy="120" rx="9.3" ry="12" fill="#FFFEF4"/>
+    <ellipse cx="316" cy="116" rx="9" ry="11.5" fill="#FFFEF4"/>
+    <circle cx="282" cy="121" r="4.4" fill="#172E40" stroke="none"/><circle cx="319" cy="117" r="4.4" fill="#172E40" stroke="none"/>
+    <path d="M295 124l11 3-10 6" stroke-width="3" fill="#71B364"/>
+    <path d="M240 104l-7-29q-36-18-16-43 15-15 38-7 13-32 49-9 34-10 46 19 12 21-18 36l-2 22Q279 87 240 104Z" fill="#FFFEF6"/>
+    <path d="M237 84q40-12 95-9m-70-15 6 14m38-22-5 20" fill="none" stroke-width="3"/>
+    <!-- A pot of mushroom stew. -->
+    <path d="M380 244l101-10m-3 11-94-15" stroke-width="12"/>
+    <path d="M380 244l101-10m-3 11-94-15" stroke="#C88147" stroke-width="5"/>
+    <path d="M405 237q-23-26 4-38l11 15 11-27 15 26 11-8q22 28-6 35z" fill="#F57335"/>
+    <path d="M419 236l12-23 11 23" fill="#FFE17B" stroke="none"/>
+    <path d="M388 189q-37 5-33-17h18m111 0h20q5 18-34 18" fill="none" stroke-width="6"/>
+    <path d="M372 170q-8 54 56 54t58-54Z" fill="#38566A"/>
+    <ellipse cx="429" cy="170" rx="59" ry="10" fill="#FFC450"/>
+    <path d="M391 190q4 12 17 15" stroke="#7EACBE" fill="none" stroke-width="5"/>
+    <path d="M403 166q13-19 29 2m3 2q9-20 31-1" fill="#FFF3D1" stroke-width="3"/>
+    <path d="M413 147q10-9 1-18t0-19m24 35q12-10 3-23t3-22m13 49q11-7 4-15" stroke="#FFFEF4" stroke-width="6" fill="none"/>
+    <!-- Peg with a hammer and a pencil. -->
+    <path d="M701 221l-5 8q-21 1-21 15h50l4-23m18-1 4 25h49q0-15-24-17l-4-12" fill="#985434"/>
+    <path d="M696 156l-27 15-15-28-18 9q6 48 40 44l31-16m68-27q30 7 32 34l-17 4-21-18" fill="#FBBF41"/>
+    <path d="M686 217l8-67h78l12 74q-40 8-98-7Z" fill="#008B78"/>
+    <path d="M716 162v23h36v-23" fill="#F8BC44"/>
+    <path d="M704 191h51v20h-51Z" fill="#F9C756" stroke-width="3"/>
+    <path d="M795 185q20 5 14 20-5 9-19 0l-3-11Z" fill="#9FCB69"/>
+    <path d="M621 105l35 72" fill="none" stroke-width="11"/>
+    <path d="M621 105l35 72" fill="none" stroke="#E39B54" stroke-width="5"/>
+    <path d="M596 111l36-18 12 2-10 12-30 18Z" fill="#9DB7C6"/>
+    <path d="M654 151q-12-12-22 0-7 7 2 18 12 11 21 0l5-6q4-8-6-12Z" fill="#9FCB69"/>
+    <path d="M681 104l-34-3 30 33q2 23 36 30 48 7 62-25 32 6 56-40l-55 12q-13-37-66-28Z" fill="#9FCB69"/>
+    <path d="M808 112l-24 11m-82 15q13 12 31 2" stroke-width="3.4" fill="none"/>
+    <path d="M716 144l5 8 6-9" fill="white" stroke-width="2.4"/>
+    <ellipse cx="696" cy="117" rx="9" ry="11.5" fill="#FFFEF4"/>
+    <ellipse cx="735" cy="122" rx="9.3" ry="12" fill="#FFFEF4"/>
+    <circle cx="693" cy="118" r="4.4" fill="#172E40" stroke="none"/><circle cx="732" cy="123" r="4.4" fill="#172E40" stroke="none"/>
+    <path d="M716 124l-11 5 10 5" stroke-width="3" fill="#80B765"/>
+    <path d="M683 90q4-44 43-49 58-1 55 65Z" fill="#8F79BD"/>
+    <path d="M683 82q-46 10-27 19 41-8 121 11l5-16q-38-17-99-14Z" fill="#B79AD9"/>
+    <path d="M759 99l25-39 6 6-26 36Z" fill="#FFCA42" stroke-width="3"/>
+    <!-- The first customer. -->
+    <path d="M530 211l-8 34h16l10-34m81 0 8 34h-16l-10-34" fill="#B77543"/>
+    <path d="M504 199h150v16H504Z" fill="#DC914C"/>
+    <path d="M516 206h43m49 0h30" stroke="#FAD08A" stroke-width="3"/>
+    <g stroke-width="3.3">
+      <path d="M568 161l-6-12" fill="none"/>
+      <circle cx="556" cy="146" r="6.5" fill="#F8C045"/><circle cx="568" cy="141" r="6.5" fill="#F8C045"/>
+      <path d="M536 198q-7-7 14-10l36-2q13 0 15-14 2-14 13-11 14 2 7 17l-4 9q15 3 5 11Z" fill="#94CFAF"/>
+      <path d="M604 166l-4-13m17 9 3-12" fill="none"/>
+      <circle cx="599" cy="151" r="5" fill="#FFFEF4"/><circle cx="621" cy="149" r="5" fill="#FFFEF4"/>
+      <circle cx="600" cy="151" r="1.8" fill="#172E40" stroke="none"/><circle cx="622" cy="149" r="1.8" fill="#172E40" stroke="none"/>
+      <path d="M552 188q-11-28 16-33 25-2 25 26l-3 6z" fill="#F2774C"/>
+      <path d="M565 187q-19-22 7-24 16 5 7 15-12 7-13-4l6-3" fill="none" stroke-width="2.7"/>
+    </g>
+    <!-- The mushroom basket and the woodpile. -->
+    <path d="M115 228l-8-29 13-3 10 27m21-2 11-27 13 5-10 26m-27-4-2-39h11v37" fill="#FFFBEB" stroke-width="3"/>
+    <path d="M88 205q7-35 40-12Zm56-9q33-22 45 15Zm-27-10q17-34 48-8Z" fill="#DE5B3B" stroke-width="3"/>
+    <path d="M91 215h103l-14 33h-75Z" fill="#BB7541"/>
+    <path d="M101 226h83m-80 10h77m-59-20 5 30m17-30v30m20-30-6 30" fill="none" stroke="#F7C160" stroke-width="3"/>
+    <g stroke-width="3.6">
+      <path d="M844 207l60-26q20-7 26 22l-62 33M880 218l65-29q31-4 31 26l-68 29" fill="#AA6946"/>
+      <path d="M862 177l62-17q24-1 26 30l-66 22" fill="#CA8453"/>
+      <g fill="#F8C879">
+        <circle cx="854" cy="225" r="21"/><circle cx="897" cy="225" r="21"/><circle cx="875" cy="194" r="21"/>
+      </g>
+      <path d="M862 226q-3-16-15-6-5 11 6 14m51-1q12-9-1-17-15-3-14 10m-8-24q9-17-7-17-12 3-6 14" fill="none" stroke="#A45C35" stroke-width="3"/>
+    </g>
+  </g>
+</svg>

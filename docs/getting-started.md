@@ -503,3 +503,5 @@ The mayor asks for a towel.
 
 Try [the tank with a leak](../examples/tank.quad) or [the two rooms that exchange heat](../examples/heat-rooms.quad).
 See the [example catalogue](../examples/README.md) for larger worlds, the [command reference](cli.md) for options and the [observation guide](observations.md) for the underlying guarantees.
+
+Continue with [Plan supper in Puddlewick](village.md). Help two villagers share a woodpile, adapt to random weather and feed nine guests.

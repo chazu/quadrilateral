@@ -23,6 +23,8 @@ make observer-example
 | `make build/libquadkernels.a` | Build the standard kernel library. |
 | `make build/test` | Build the C test program. Run `build/test` for all cases or `build/test test_affine` for names containing `test_affine`. |
 | `make observer-example` | Build and run [the public client](../examples/observer.c) on a history with a late reading. |
+| `make build/village` | Build the [village planner](../examples/village/village.c). Run `build/village --help` for its options. |
+| `make village-example` | Build and run [six shifts in Puddlewick](village.md) with seed 1 and a two-shift planning horizon. |
 | `make clean` | Remove the entire `build/` tree, including any local files there. |
 
 Set `CC`, `CFLAGS` and `BUILD` on the Make command line to select the compiler, compiler flags and output directory.
