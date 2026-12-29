@@ -1,0 +1,7 @@
+#Sensor: #Phenomenon & {
+    wall: #ThermalPort
+    temperature: %temperature
+    observe: .temperature == .wall.temperature
+    reading: #Reading & { temperature: .temperature }
+}
+sensor: #Sensor & { wall: room.west }

@@ -1,0 +1,7 @@
+// The door supplies the game world's ventilation input.
+#AirPort: #Port & { available: %ratio }
+#Door: #Phenomenon & {
+    available: %ratio
+    air: #AirPort & { available: .available }
+}
+door: #Door & { available: 0 }

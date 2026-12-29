@@ -1,0 +1,1 @@
+second: #Reader & { boundary: sensor.reading, warning: 344K, crossing: 350K }

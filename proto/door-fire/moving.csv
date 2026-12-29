@@ -1,0 +1,65 @@
+layout,door,observers,policy,reader,warn_s,cross_s,reference_warn_s,reference_cross_s,warning_verdict,fine_calls,rate_calls
+near,opens,person,fine,person,739,,739,,false alarm,1964,1964
+near,opens,person,authored,person,,,739,,pass,34,1256
+near,opens,person,demand,person,739,,739,,false alarm,1216,1688
+near,opens,person,retained,person,722,728,739,,false alarm,0,1244
+near,opens,second,fine,second,,,,,pass,1964,1964
+near,opens,second,authored,second,,,,,pass,34,1256
+near,opens,second,demand,second,,,,,pass,0,1244
+near,opens,second,retained,second,,,,,pass,0,1244
+near,opens,person+second,fine,person,739,,739,,false alarm,1964,1964
+near,opens,person+second,fine,second,,,,,pass,1964,1964
+near,opens,person+second,authored,person,,,739,,pass,34,1256
+near,opens,person+second,authored,second,,,,,pass,34,1256
+near,opens,person+second,demand,person,739,,739,,false alarm,1216,1688
+near,opens,person+second,demand,second,,,,,pass,1216,1688
+near,opens,person+second,retained,person,722,728,739,,false alarm,0,1244
+near,opens,person+second,retained,second,,,,,pass,0,1244
+near,closed,person,fine,person,,,,,pass,1951,1951
+near,closed,person,authored,person,,,,,pass,0,1231
+near,closed,person,demand,person,,,,,pass,1214,1674
+near,closed,person,retained,person,,,,,pass,0,1231
+near,closed,second,fine,second,,,,,pass,1951,1951
+near,closed,second,authored,second,,,,,pass,0,1231
+near,closed,second,demand,second,,,,,pass,0,1231
+near,closed,second,retained,second,,,,,pass,0,1231
+near,closed,person+second,fine,person,,,,,pass,1951,1951
+near,closed,person+second,fine,second,,,,,pass,1951,1951
+near,closed,person+second,authored,person,,,,,pass,0,1231
+near,closed,person+second,authored,second,,,,,pass,0,1231
+near,closed,person+second,demand,person,,,,,pass,1214,1674
+near,closed,person+second,demand,second,,,,,pass,1214,1674
+near,closed,person+second,retained,person,,,,,pass,0,1231
+near,closed,person+second,retained,second,,,,,pass,0,1231
+far,opens,person,fine,person,,,,,pass,1964,1964
+far,opens,person,authored,person,,,,,pass,34,1256
+far,opens,person,demand,person,,,,,pass,1216,1688
+far,opens,person,retained,person,,,,,pass,0,1244
+far,opens,second,fine,second,,,,,pass,1964,1964
+far,opens,second,authored,second,,,,,pass,34,1256
+far,opens,second,demand,second,,,,,pass,0,1244
+far,opens,second,retained,second,,,,,pass,0,1244
+far,opens,person+second,fine,person,,,,,pass,1964,1964
+far,opens,person+second,fine,second,,,,,pass,1964,1964
+far,opens,person+second,authored,person,,,,,pass,34,1256
+far,opens,person+second,authored,second,,,,,pass,34,1256
+far,opens,person+second,demand,person,,,,,pass,1216,1688
+far,opens,person+second,demand,second,,,,,pass,1216,1688
+far,opens,person+second,retained,person,,,,,pass,0,1244
+far,opens,person+second,retained,second,,,,,pass,0,1244
+far,closed,person,fine,person,,,,,pass,1951,1951
+far,closed,person,authored,person,,,,,pass,0,1231
+far,closed,person,demand,person,,,,,pass,1214,1674
+far,closed,person,retained,person,,,,,pass,0,1231
+far,closed,second,fine,second,,,,,pass,1951,1951
+far,closed,second,authored,second,,,,,pass,0,1231
+far,closed,second,demand,second,,,,,pass,0,1231
+far,closed,second,retained,second,,,,,pass,0,1231
+far,closed,person+second,fine,person,,,,,pass,1951,1951
+far,closed,person+second,fine,second,,,,,pass,1951,1951
+far,closed,person+second,authored,person,,,,,pass,0,1231
+far,closed,person+second,authored,second,,,,,pass,0,1231
+far,closed,person+second,demand,person,,,,,pass,1214,1674
+far,closed,person+second,demand,second,,,,,pass,1214,1674
+far,closed,person+second,retained,person,,,,,pass,0,1231
+far,closed,person+second,retained,second,,,,,pass,0,1231

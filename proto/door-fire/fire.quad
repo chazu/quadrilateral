@@ -1,0 +1,10 @@
+// Ventilation controls heat release at the doorway during a game event.
+#Fire: #Phenomenon & {
+    air: #AirPort
+    boundary: #ThermalPort
+    output: %energy / %time
+    peak: %energy / %time
+    response: .output == .peak * .air.available
+    burn: #Interaction & { sink: .boundary.energy, rate: .output, conserved: false }
+}
+fire: #Fire & { air: door.air, boundary: room.west, peak: 2500W }

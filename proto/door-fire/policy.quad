@@ -1,0 +1,5 @@
+#TrialRoom: #DetailRoom & {
+    detailNeeded: *true | bool
+    refine: { when: .detailNeeded }
+    abstract: { when: !.detailNeeded }
+}

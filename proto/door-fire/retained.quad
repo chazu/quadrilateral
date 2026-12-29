@@ -1,0 +1,10 @@
+// The one bit nearHot records which end held the hot cell before abstraction.
+// Only the near cell receives heat. Its rise is four times the mean rise.
+#RetainedSensor: #Phenomenon & {
+    wall: #ThermalPort
+    nearHot: %ratio
+    temperature: %temperature
+    observe: .temperature == 288K + .nearHot * 24K + 4 * (.wall.temperature - 294K)
+    reading: #Reading & { temperature: .temperature }
+}
+sensor: #RetainedSensor & { wall: room.west }

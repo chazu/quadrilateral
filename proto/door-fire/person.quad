@@ -1,0 +1,1 @@
+person: #Reader & { boundary: sensor.reading, warning: 314K, crossing: 320K }

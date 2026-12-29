@@ -1,0 +1,12 @@
+// Both sensor implementations publish this port.
+#Reading: #Port & { temperature: %temperature }
+
+#Reader: #Phenomenon & {
+    boundary: #Reading
+    warning: %temperature
+    crossing: %temperature
+    toWarning: %temperature
+    toCrossing: %temperature
+    warn: .toWarning == .boundary.temperature - .warning
+    cross: .toCrossing == .boundary.temperature - .crossing
+}
