@@ -9,7 +9,7 @@ Given current and resistance, the same law determines voltage. Ranges of inputs 
 
 **Start with [Run the goblin fair with Quadrilateral](docs/getting-started.md).**
 Time a clockwork snail race, control a slime dunk tank and find a ghost with a missing reading.
-The guide includes [runnable simulations and traces](examples/fair/).
+The [printable guide](output/pdf/quadrilateral-goblin-fair.pdf) includes all eight [simulation and trace files](examples/fair/) as attachments.
 
 ## Build and run
 
